@@ -4,6 +4,11 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, eighth increment (R2-40 to R2-42)
+- R2-40: `Draft.ProtectedExternalBase`; `WriteExchange` with exclusive staging, link refusal and last-moment hash check; merge base from the stored base; plaintext notice on open; `LaunchExternalEditor` test seam.
+- R2-41: `DraftConflictParts` (bridge `draftConflict`), `HasConflictMarkers` checked by `ResolveDraftConflict` and `Submit`; both originals written to `draft_revs`; editor conflict dialog per part with live result and stale detection.
+- R2-42: editor save chain with sequence numbers, Retry toast, successor text after Send; host flush (`flushDrafts` / `drafts.flushed`, `Bridge.FlushDraftsAsync`) before exit.
+
 ### R2 audit, seventh increment (R2-33, R2-35 to R2-39)
 - R2-33: `FileReservation.Started`, `WriteEvidence.Started`; `Attribute` and `ConfirmRecent` ignore changes observed before the intent; new kind `external`; UI badges "outside" and "not recorded".
 - R2-35: `ResolveFileLink` follows renames, strips brackets/quotes; `FileLinkResult.NewestInProject` stops false "latest".

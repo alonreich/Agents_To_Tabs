@@ -89,7 +89,8 @@ public sealed partial class Coordinator
                     {
                         try
                         {
-                            d.ExternalBaseHash = WriteExchange(watch, text);
+                            d.ExternalBaseHash = WriteExchange(watch, text, diskHash);
+                            d.ProtectedExternalBase = P(d.AccountId, text);
                             d.ExternalState = "synced";
                         }
                         catch (IOException) { d.ExternalState = "pending"; }
@@ -173,7 +174,7 @@ public sealed partial class Coordinator
 
     public OpResult OpenInNotepadPlusPlus(string draftId)
     {
-        var npp = FindNotepadPlusPlus(Settings.NotepadPlusPlusPath);
+        var npp = LaunchExternalEditor is not null ? "test-editor" : FindNotepadPlusPlus(Settings.NotepadPlusPlusPath);
         if (npp is null) return OpResult.Fail("Notepad++ was not found. Install it from notepad-plus-plus.org or choose its location in Settings. The built-in editor stays fully usable.");
         string path;
         ExternalWatch? reconcile = null;
@@ -193,19 +194,26 @@ public sealed partial class Coordinator
             if (editedWhileAway) reconcile = watch;
             else if (diskHash is null || d.ExternalState is "none" or "synced" or "detached")
             {
-                d.ExternalBaseHash = WriteExchange(watch, text);
-                d.ExternalState = "synced";
+                try
+                {
+                    d.ExternalBaseHash = WriteExchange(watch, text, diskHash);
+                    d.ProtectedExternalBase = P(d.AccountId, text);
+                    d.ExternalState = "synced";
+                }
+                catch (IOException) { reconcile = watch; }
             }
             d.ExternalPath = path;
             SaveDraft(d);
             StartExchangeWatch(watch);
         }
         if (reconcile is not null) OnExternalSave(reconcile);
-        try { Process.Start(new ProcessStartInfo(npp) { ArgumentList = { path }, UseShellExecute = false }); }
+        try { if (LaunchExternalEditor is { } launch) launch(path); else Process.Start(new ProcessStartInfo(npp) { ArgumentList = { path }, UseShellExecute = false }); }
         catch (Exception e) { return OpResult.Fail("Could not open Notepad++: " + e.Message); }
         Changed();
-        return OpResult.Success(draftId, "Save in Notepad++ to sync");
+        return OpResult.Success(draftId, "Save in Notepad++ to sync. The Notepad++ file is plain text in the app's private data folder; other programs running as you can read it.");
     }
+
+    internal Action<string>? LaunchExternalEditor { get; set; }
 
     private static string SafeName(string s)
     {
@@ -213,13 +221,20 @@ public sealed partial class Coordinator
         return clean.Length == 0 ? "draft" : clean[..Math.Min(32, clean.Length)];
     }
 
-    private static string WriteExchange(ExternalWatch w, string text)
+    private static string WriteExchange(ExternalWatch w, string text, string? expectedDiskHash)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
         var hash = BlobStore.Hash(bytes);
-        w.LastWrittenHash = hash;
+        if (File.Exists(w.Path) && (File.GetAttributes(w.Path) & FileAttributes.ReparsePoint) != 0) throw new IOException("The Notepad++ file was replaced by a link.");
         var tmp = w.Path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
-        File.WriteAllBytes(tmp, bytes);
+        using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(bytes); fs.Flush(true); }
+        var now = File.Exists(w.Path) && ChangeCapture.StableRead(w.Path) is { } disk ? BlobStore.Hash(disk) : null;
+        if (now != expectedDiskHash)
+        {
+            File.Delete(tmp);
+            throw new IOException("Notepad++ saved the file just now. Its text is merged first.");
+        }
+        w.LastWrittenHash = hash;
         File.Move(tmp, w.Path, overwrite: true);
         var check = ChangeCapture.StableRead(w.Path);
         if (check is null || BlobStore.Hash(check) != hash) throw new IOException("The Notepad++ file could not be verified after writing.");
@@ -329,8 +344,8 @@ public sealed partial class Coordinator
                 return;
             }
             var current = U(d.AccountId, d.ProtectedText);
-            if (current == external) { d.ExternalBaseHash = hash; d.ExternalState = "synced"; SaveDraft(d); Changed(); return; }
-            var baseText = d.ExternalBaseHash is null ? current : (Db.Query("SELECT text FROM draft_revs WHERE draft_id=$d ORDER BY rev DESC LIMIT 400", r => r.GetString(0), ("$d", d.Id))
+            if (current == external) { d.ExternalBaseHash = hash; d.ProtectedExternalBase = P(d.AccountId, external); d.ExternalState = "synced"; SaveDraft(d); Changed(); return; }
+            var baseText = d.ProtectedExternalBase is not null ? U(d.AccountId, d.ProtectedExternalBase) : d.ExternalBaseHash is null ? current : (Db.Query("SELECT text FROM draft_revs WHERE draft_id=$d ORDER BY rev DESC LIMIT 400", r => r.GetString(0), ("$d", d.Id))
                 .Select(t => U(d.AccountId, t)).FirstOrDefault(t => BlobStore.Hash(Encoding.UTF8.GetBytes(t)) == d.ExternalBaseHash) ?? U(d.AccountId, d.ProtectedSavedText));
             string result;
             if (current == baseText) { result = external; d.ExternalState = "synced"; }
@@ -355,6 +370,7 @@ public sealed partial class Coordinator
             d.Revision++;
             d.ProtectedText = P(d.AccountId, result);
             d.ExternalBaseHash = hash;
+            if (d.ExternalState != "conflict") d.ProtectedExternalBase = P(d.AccountId, external);
             Db.Exec("INSERT INTO draft_revs(draft_id, account_id, rev, text, at, deliberate, expires) VALUES($d,$a,$r,$t,$at,0,$x)",
                 ("$d", d.Id), ("$a", d.AccountId), ("$r", d.Revision), ("$t", d.ProtectedText), ("$at", Now.ToUnixTimeMilliseconds()),
                 ("$x", Now.AddHours(Settings.RetentionHours).ToUnixTimeMilliseconds()));
@@ -367,15 +383,50 @@ public sealed partial class Coordinator
 
     public event Action<string>? DraftChanged;
 
-    public OpResult ResolveDraftConflict(string draftId, string resolvedText)
+    public static bool HasConflictMarkers(string text) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text, @"^<{7} ", System.Text.RegularExpressions.RegexOptions.Multiline)
+        && System.Text.RegularExpressions.Regex.IsMatch(text, @"^>{7} ", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+    public sealed record ConflictPart(int Index, string Base, string Mine, string Theirs);
+
+    public object? DraftConflictParts(string draftId)
     {
         lock (_gate)
         {
+            if (!Drafts.TryGetValue(draftId, out var d) || d.ProtectedConflictMine is null || d.ProtectedConflictTheirs is null) return null;
+            var mine = U(d.AccountId, d.ProtectedConflictMine);
+            var theirs = U(d.AccountId, d.ProtectedConflictTheirs);
+            var baseText = d.ProtectedExternalBase is null ? "" : U(d.AccountId, d.ProtectedExternalBase);
+            var merged = Merge3.Merge(baseText, mine, theirs);
+            return new
+            {
+                mine, theirs, hasBase = d.ProtectedExternalBase is not null, merged = merged.Text,
+                parts = merged.Conflicts.Select((c, i) => new ConflictPart(i, string.Join("\n", c.Base), string.Join("\n", c.Ours), string.Join("\n", c.Theirs))).ToList(),
+            };
+        }
+    }
+
+    public OpResult ResolveDraftConflict(string draftId, string resolvedText)
+    {
+        if (HasConflictMarkers(resolvedText)) return OpResult.Fail("The text still has conflict markers (<<<<<<< and >>>>>>>). Choose a version for each part first.");
+        lock (_gate)
+        {
             if (!Drafts.TryGetValue(draftId, out var d)) return OpResult.Fail("Unknown draft.");
+            foreach (var keep in new[] { d.ProtectedConflictMine, d.ProtectedConflictTheirs }.Where(x => x is not null))
+            {
+                d.Revision++;
+                Db.Exec("INSERT INTO draft_revs(draft_id, account_id, rev, text, at, deliberate, expires) VALUES($d,$a,$r,$t,$at,0,$x)",
+                    ("$d", d.Id), ("$a", d.AccountId), ("$r", d.Revision), ("$t", keep), ("$at", Now.ToUnixTimeMilliseconds()),
+                    ("$x", Now.AddHours(Settings.RetentionHours).ToUnixTimeMilliseconds()));
+            }
             d.ExternalState = "resolving";
             d.ProtectedConflictMine = null;
             d.ProtectedConflictTheirs = null;
-            if (d.ExternalPath is not null && File.Exists(d.ExternalPath) && ChangeCapture.StableRead(d.ExternalPath) is { } disk) d.ExternalBaseHash = BlobStore.Hash(disk);
+            if (d.ExternalPath is not null && File.Exists(d.ExternalPath) && ChangeCapture.StableRead(d.ExternalPath) is { } disk)
+            {
+                d.ExternalBaseHash = BlobStore.Hash(disk);
+                if (DecodeExchange(disk) is { } diskText) d.ProtectedExternalBase = P(d.AccountId, diskText);
+            }
             SaveDraft(d);
         }
         var r = SaveDraftText(draftId, resolvedText, Drafts[draftId].Revision, deliberate: true, 0, 0, 0);

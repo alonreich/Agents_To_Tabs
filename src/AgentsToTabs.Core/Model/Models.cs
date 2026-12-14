@@ -207,6 +207,7 @@ public sealed class Draft
     public double Scroll { get; set; }
     public string? ExternalPath { get; set; }
     public string? ExternalBaseHash { get; set; }
+    public string? ProtectedExternalBase { get; set; }
     public string ExternalState { get; set; } = "none";
     public string? ProtectedConflictMine { get; set; }
     public string? ProtectedConflictTheirs { get; set; }

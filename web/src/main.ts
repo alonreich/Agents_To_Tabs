@@ -977,6 +977,11 @@ on("navigate", (m) => {
   }, 500);
   pendingNav = { viewId: t.viewId, el, timer };
 });
+on("flushDrafts", async (m) => {
+  await Promise.all([...panes.values()].map((p) => p.editor.save(false).catch(() => false)));
+  call("drafts.flushed", { token: m.token });
+});
+
 on("command", (m) => {
   if (m.name === "finder") openFinder(S, toast, focusActive);
   else if (m.name === "settings") openSettings(S, toast);

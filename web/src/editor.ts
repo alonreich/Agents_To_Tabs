@@ -131,16 +131,33 @@ export class PromptEditor {
 
   private setStatus(s: string) { this.status.textContent = "• " + s; }
 
-  async save(deliberate: boolean): Promise<boolean> {
+  private saveSeq = 0;
+  private appliedSeq = 0;
+  private saveChain: Promise<unknown> = Promise.resolve();
+
+  save(deliberate: boolean): Promise<boolean> {
+    const run = this.saveChain.then(() => this.saveNow(deliberate));
+    this.saveChain = run.catch(() => false);
+    return run;
+  }
+
+  private async saveNow(deliberate: boolean): Promise<boolean> {
     if (!this.draft) return false;
     const draftId = this.draft.id;
     const text = this.view.state.doc.toString();
     const sel = this.view.state.selection.main;
+    const seq = ++this.saveSeq;
     const r = await call<any>("saveDraft", {
       draftId, text, baseRevision: this.draft.revision, deliberate, viewId: this.host.viewId(),
       caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop,
     });
-    if (!r.ok) { this.host.toast(r.error ?? "Save failed", "failure"); this.setStatus("Not saved"); return false; }
+    if (!r.ok) {
+      this.setStatus("Not saved · your text is still here");
+      this.host.toastAction(`Not saved: ${r.error ?? "the app could not store the draft"}. Your text stays in the editor.`, "Retry", () => { this.save(deliberate); });
+      return false;
+    }
+    if (seq < this.appliedSeq) return true;
+    this.appliedSeq = seq;
     if (this.draft?.id !== draftId) return true;
     if (r.data) {
       const merged = r.data as DraftView;
@@ -182,8 +199,16 @@ export class PromptEditor {
       if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
       const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction");
       if (ok && this.draft?.id === draft.id) {
+        const after = this.view.state.doc.toString();
+        const typedMeanwhile = after === text ? "" : after.startsWith(text) ? after.slice(text.length).replace(/^\r?\n/, "") : after;
         this.draft = null;
         await this.load();
+        if (typedMeanwhile.trim() && this.draft) {
+          const cur = this.view.state.doc.toString();
+          this.view.dispatch({ changes: { from: cur.length, insert: (cur && !cur.endsWith("\n") ? "\n" : "") + typedMeanwhile } });
+          await this.save(false);
+          this.host.toast("Sent. What you typed meanwhile is kept in the new draft.", "info");
+        }
       }
     } finally {
       this.sending = false;
@@ -230,30 +255,72 @@ export class PromptEditor {
     });
   }
 
-  private resolveConflict() {
+  private async resolveConflict() {
     if (!this.draft || document.querySelector(".modal.conflict")) return;
     const d = this.draft;
-    const mine = d.conflictMine ?? this.view.state.doc.toString();
-    const theirs = d.conflictTheirs ?? "";
-    const box = (label: string, text: string) => { const t = h("textarea", { class: "mono", rows: 12, readonly: true, "aria-label": label }) as HTMLTextAreaElement; t.value = text; return h("div", { class: "grow" }, h("strong", null, label), t); };
-    const ta = h("textarea", { class: "mono", rows: 10, "aria-label": "Merged draft text" }) as HTMLTextAreaElement;
-    ta.value = mine;
-    const mergeArea = h("div", { class: "hidden" }, h("strong", null, "Merged text"), ta);
+    const info = (await call<any>("draftConflict", { draftId: d.id })).data;
+    const mine: string = info?.mine ?? d.conflictMine ?? this.view.state.doc.toString();
+    const theirs: string = info?.theirs ?? d.conflictTheirs ?? "";
+    const merged: string = info?.merged ?? "";
+    const nl = merged.includes("\r\n") ? "\r\n" : "\n";
+    const parts: any[] = info?.parts ?? [];
+    const pick: string[] = parts.map(() => "mine");
+    const combine = () => {
+      const out: string[] = [];
+      let i = -1, mode = "", ours: string[] = [], other: string[] = [];
+      for (const line of merged.split(/\r?\n/)) {
+        if (mode === "" && line.startsWith("<<<<<<< ")) { mode = "ours"; i++; ours = []; other = []; continue; }
+        if (mode === "ours" && line === "=======") { mode = "theirs"; continue; }
+        if (mode === "theirs" && line.startsWith(">>>>>>> ")) {
+          mode = "";
+          const c = pick[i] ?? "mine";
+          if (c === "mine" || c === "both") out.push(...ours);
+          if (c === "theirs" || c === "both") out.push(...other);
+          continue;
+        }
+        if (mode === "ours") ours.push(line); else if (mode === "theirs") other.push(line); else out.push(line);
+      }
+      return out.join(nl);
+    };
+    const box = (label: string, text: string) => { const t = h("textarea", { class: "mono", rows: 10, readonly: true, "aria-label": label }) as HTMLTextAreaElement; t.value = text; return h("div", { class: "grow" }, h("strong", null, label), t); };
+    const result = h("textarea", { class: "mono", rows: 10, "aria-label": "Result that will be kept" }) as HTMLTextAreaElement;
+    let manual = false;
+    const refresh = () => { if (!manual) result.value = parts.length ? combine() : mine; };
+    result.addEventListener("input", () => { manual = true; });
+    const partRows = parts.map((p, i) => h("fieldset", { class: "conflict-part" },
+      h("legend", null, `Part ${i + 1}`),
+      h("div", { class: "row split-boxes" },
+        h("div", { class: "grow" }, h("div", { class: "muted small" }, "Workspace"), h("pre", { class: "preview small mine" }, p.mine || "(nothing)")),
+        h("div", { class: "grow" }, h("div", { class: "muted small" }, "Notepad++"), h("pre", { class: "preview small theirs" }, p.theirs || "(nothing)"))),
+      h("div", { class: "row", role: "radiogroup", "aria-label": `Part ${i + 1}` },
+        ...[["mine", "Workspace"], ["theirs", "Notepad++"], ["both", "Both, workspace first"]].map(([v, l]) =>
+          h("label", { class: "check" }, h("input", { type: "radio", name: `part-${d.id}-${i}`, checked: v === "mine", onchange: () => { pick[i] = v; refresh(); } }), " " + l)))));
     const keep = async (text: string) => {
       const r = await call("resolveConflict", { draftId: d.id, text, viewId: this.host.viewId() });
-      if (r.ok) { dlg.remove(); this.draft = null; await this.load(); }
+      if (!r.ok) { this.host.toast(r.error ?? "Not resolved", "failure"); return; }
+      dlg.remove(); this.draft = null; await this.load();
     };
+    const stale = h("div", { class: "banner warn hidden" }, "Notepad++ saved again while you were comparing. ",
+      h("button", { class: "link", onclick: () => { dlg.remove(); this.resolveConflict(); } }, "Compare again"), " (your typed result above is kept until you do).");
     const dlg = modal("Two versions of this draft", h("div", null,
-      h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Both versions are kept until you choose."),
-      h("div", { class: "row split-boxes" }, box("This app", mine), box("Notepad++", theirs)),
-      mergeArea,
+      h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Both versions are kept in the draft history whatever you choose."),
+      !info?.hasBase && h("p", { class: "muted small" }, "The last shared version is not known, so every difference is shown as a choice."),
+      stale,
+      h("div", { class: "row split-boxes" }, box("Workspace version", mine), box("Notepad++ version", theirs)),
+      ...partRows,
+      h("strong", null, parts.length ? "Result (updates as you choose; you can also edit it)" : "Result (edit by hand)"), result,
       h("div", { class: "actions" },
-        h("button", { onclick: () => keep(mine) }, "Keep mine"),
-        h("button", { onclick: () => keep(theirs) }, "Keep Notepad++'s"),
-        h("button", { onclick: () => { mergeArea.classList.remove("hidden"); ta.value = mine + (mine.endsWith("\n") ? "" : "\n") + theirs; ta.focus(); } }, "Merge by hand…"),
-        h("button", { class: "primary", onclick: () => { if (mergeArea.classList.contains("hidden")) { mergeArea.classList.remove("hidden"); ta.focus(); } else keep(ta.value); } }, "Keep merged text"))),
-      { wide: true, dirty: () => !mergeArea.classList.contains("hidden") && ta.value !== mine });
+        h("button", { onclick: () => keep(mine) }, "Keep workspace version"),
+        h("button", { onclick: () => keep(theirs) }, "Keep Notepad++ version"),
+        h("button", { class: "primary", onclick: () => keep(result.value) }, parts.length ? "Keep result" : "Keep edited text"))),
+      { wide: true, dirty: () => manual });
     dlg.classList.add("conflict");
+    refresh();
+    const stopWatch = on("state", async () => {
+      if (!dlg.isConnected) { stopWatch(); return; }
+      const now = (await call<any>("draftConflict", { draftId: d.id })).data;
+      if (now && now.theirs !== theirs) stale.classList.remove("hidden");
+    });
   }
 
   setWrap(on: boolean) { this.view.dispatch({ effects: this.wrap.reconfigure(on ? EditorView.lineWrapping : []) }); }

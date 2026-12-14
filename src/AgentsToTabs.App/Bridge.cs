@@ -128,6 +128,23 @@ public sealed class Bridge : IDisposable
         Post(new { t = "change", change = c });
     });
 
+    private readonly Dictionary<string, TaskCompletionSource> _flushes = new();
+
+    public async Task FlushDraftsAsync(TimeSpan timeout)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_flushes) _flushes[token] = tcs;
+        Post(new { t = "flushDrafts", token });
+        await Task.WhenAny(tcs.Task, Task.Delay(timeout));
+        lock (_flushes) _flushes.Remove(token);
+    }
+
+    private void FlushAcknowledged(string token)
+    {
+        lock (_flushes) if (_flushes.Remove(token, out var t)) t.TrySetResult();
+    }
+
     public void Post(object message)
     {
         if (_disposed) return;
@@ -210,7 +227,7 @@ public sealed class Bridge : IDisposable
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
 
     private string? Guard(string name, JsonElement a)
     {
@@ -308,6 +325,8 @@ public sealed class Bridge : IDisposable
             case "discardDraft": return _c.DiscardDraft(S(a, "draftId"));
             case "openNpp": return _c.OpenInNotepadPlusPlus(S(a, "draftId"));
             case "resolveConflict": return _c.ResolveDraftConflict(S(a, "draftId"), S(a, "text"));
+            case "draftConflict": return _c.DraftConflictParts(S(a, "draftId"));
+            case "drafts.flushed": FlushAcknowledged(S(a, "token")); return OpResult.Success();
             case "submit": return _c.Submit(S(a, "viewId"), L(a, "leaseGen"), S(a, "text"), SN(a, "draftId"), B(a, "correction"));
             case "editQueued": return _c.EditQueued(S(a, "queueId"), S(a, "text"));
             case "queuedText":
@@ -354,7 +373,7 @@ public sealed class Bridge : IDisposable
                     .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList();
             case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole"));
             case "restoreApply": return _c.RestoreChange(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
-            case "restore.recover": return _c.ResolveInterruptedRestore(S(a, "journalId"), B(a, "finish"));
+            case "restore.recover": return _c.ResolveInterruptedRestore(S(a, "journalId"), B(a, "finish"), Acc);
             case "restoreSets": return RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0);
             case "checkpoint.create": return _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths"));
             case "checkpoint.list": return _c.ListCheckpoints(S(a, "missionId"));

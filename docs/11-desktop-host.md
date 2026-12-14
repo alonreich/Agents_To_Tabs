@@ -9,7 +9,7 @@ Source: `src/AgentsToTabs.App/` → `agentstotabs.exe` (WinExe, net11.0-windows,
 - `--startup` (sign-in launch) exits immediately if *Never start automatically* is set or startup is off; `--minimized` starts hidden in the tray.
 - Creates the `Coordinator` (data root override `AGENTSTOTABS_DATA`), the tray and the main window.
 - Start with Windows = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentsToTabs` (`"<exe>" --startup`), added/removed to match settings on every state change.
-- `ExitCompletely`: coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
+- `ExitCompletely`: asks the page to save every draft (`MainWindow.FlushDraftsAsync` → `Bridge.FlushDraftsAsync`, acknowledged by `drafts.flushed`, 3 s limit), then coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
 - Errors are logged to `%LOCALAPPDATA%\AgentsToTabs\diagnostics\app.log`.
 
 ## MainWindow

@@ -177,9 +177,9 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-37 | Line selection and checkpoints | Implemented, awaiting verification | Line selection, BOM, 3-file named checkpoint; `R2_37_*` + `F56_*` tests | Desktop keyboard selection walk-through |
 | R2-38 | Crash during multi-file restore | Implemented, awaiting verification | Journaled restore + startup reconcile; `R2_38_*` (crash after 1 and 2 files, finish/rollback, external edit kept, restart twice) | Kill a real app midway on a VM |
 | R2-39 | Seven-day cleanup, adaptive storage | Implemented, awaiting verification | `Retention.Inventory` kept/removable, budget on removable, log cleanup; `R2_39_*`, `F38_*` | Eight-day simulated workload compared with real files |
-| R2-40 | Lossless Notepad++ sync | Partially implemented | Draft sync | Live Notepad++ test (optional tool) |
-| R2-41 | Conflict comparison | Partially implemented | Conflict resolver | Renderer test |
-| R2-42 | Drafts persist before transitions | Partially implemented | Autosave | Transition matrix test |
+| R2-40 | Lossless Notepad++ sync | Implemented, awaiting verification | Stored exact base, last-moment check, closed-app merge, late save → recovery; `R2_40_*` tests | Real Notepad++ in a disposable Windows profile |
+| R2-41 | Conflict comparison | Implemented, awaiting verification | Per-part conflict dialog, marker blocking, both originals kept; `R2_41_*` test | Keyboard-only and pointer resolution on the desktop |
+| R2-42 | Drafts persist before transitions | Partially implemented | Ordered saves, Retry, successor text, host flush on exit; `R2_42_*` test | No automatic flush before account switch/tab dispose beyond fire-and-forget save; crash checkpoints rely on autosave |
 | R2-43 | Room to type | Partially implemented | Layout | Renderer size checks |
 | R2-44 | Controls reachable | Partially implemented | Menus | Keyboard reachability test |
 | R2-45 | Navigate without stealing focus | Partially implemented | Go now / Stay here (second audit) | Desktop focus test |

@@ -53,10 +53,8 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Each account has its own renderer profile; switching replaces the complete UI state.</summary>
     public async Task OnAccountSwitched()
     {
-        // Conceal file windows bound to other accounts.
         foreach (var w in _children.OfType<DiffWindow>().ToList())
             if (w.AccountId != _c.ActiveAccountId) w.Hide();
             else if (!w.IsVisible) w.Show();
@@ -66,13 +64,14 @@ public partial class MainWindow : Window
 
     public void Send(object message) => Dispatcher.BeginInvoke(() => _bridge?.Post(message));
 
+    public Task FlushDraftsAsync() => _bridge?.FlushDraftsAsync(TimeSpan.FromSeconds(3)) ?? Task.CompletedTask;
+
     public void TrackChild(Window w)
     {
         _children.Add(w);
         w.Closed += (_, _) => _children.Remove(w);
     }
 
-    /// <summary>X / Alt+F4: hide the full workspace (with child review windows) to the tray, unless configured to exit.</summary>
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_exiting) return;
@@ -89,7 +88,6 @@ public partial class MainWindow : Window
     {
         if (!TrayAvailable)
         {
-            // No tray icon: never disappear into an unreachable state; minimize to the taskbar instead.
             WindowState = WindowState.Minimized;
             return;
         }
@@ -121,7 +119,6 @@ public partial class MainWindow : Window
     {
         var p = _c.Db.Get<Placement>("ui", "placement");
         if (p is null) return;
-        // Recover onto an available monitor if a display disappeared.
         var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
         var r = new Rect(p.Left, p.Top, Math.Max(MinWidth, p.Width), Math.Max(MinHeight, p.Height));
         if (!vs.IntersectsWith(r) || r.Left > vs.Right - 80 || r.Top > vs.Bottom - 80) return;

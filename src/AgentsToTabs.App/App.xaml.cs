@@ -151,6 +151,7 @@ public partial class App : Application
     {
         if (ExitRequested) return;
         ExitRequested = true;
+        if (MainWin is not null) { try { await MainWin.FlushDraftsAsync(); } catch (Exception ex) { Log("flush", ex); } }
         MainWin?.ShowExiting();
         try { await Coordinator.ShutdownAsync(); } catch (Exception ex) { Log("exit", ex); }
         _activationCts?.Cancel();

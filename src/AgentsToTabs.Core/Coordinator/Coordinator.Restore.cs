@@ -209,13 +209,15 @@ public sealed partial class Coordinator
         }
     }
 
-    public OpResult ResolveInterruptedRestore(string journalId, bool finish)
+    public OpResult ResolveInterruptedRestore(string journalId, bool finish, string? actingAccountId = null)
     {
         List<string> skipped = [];
         lock (_gate)
         {
             var j = RestoreJournals("review").FirstOrDefault(x => x.Id == journalId);
             if (j is null) return OpResult.Fail("This restore was already resolved.");
+            if (actingAccountId is not null && j.AccountId != actingAccountId) return OpResult.Fail("This restore belongs to another account.");
+            if (Projects.TryGetValue(j.ProjectId, out var owner) && owner.OwnerAccountId != j.AccountId) return OpResult.Fail("The project changed owner. Ask its current owner to review the files.");
             if (!Projects.TryGetValue(j.ProjectId, out var p)) return OpResult.Fail("Unknown project.");
             foreach (var s in j.Steps)
             {

@@ -14,6 +14,7 @@ public sealed partial class Coordinator
 
     public OpResult Submit(string viewId, long leaseGen, string text, string? draftId, bool correction = false)
     {
+        if (HasConflictMarkers(text)) return OpResult.Fail("Nothing was sent: the text still has conflict markers (<<<<<<< and >>>>>>>). Resolve them first.");
         lock (_gate)
         {
             var (_, v) = FindView(viewId);
