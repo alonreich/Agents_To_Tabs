@@ -9,7 +9,7 @@ public interface ITerminal : IDisposable
     (byte[] Data, long LastSeq, bool Truncated) Snapshot();
     List<OutputChunk>? Since(long seq);
     void WriteUserInput(string data);
-    void SubmitPrompt(string text);
+    bool SubmitPrompt(string text, Func<bool> safeToEnter);
     void Interrupt();
     void Resize(short cols, short rows);
     Task<bool> ShutdownAsync(TimeSpan grace);

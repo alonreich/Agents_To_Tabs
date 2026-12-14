@@ -14,7 +14,9 @@
 | Process won't stop | Stop escalates: Esc → Ctrl+C ×2 → close pseudoconsole → terminate the job (the worker and all its children, never by name). | *More… › Stop Claude process*. |
 | Data folder cannot be made private | Startup stops before anything is saved and explains why. | Choose another folder that only your Windows account can use, or exit. The choice is kept in `%LOCALAPPDATA%\AgentsToTabs.location`. |
 | App already open in another Windows session of your account | The second copy refuses the same data folder (`instance.lock`). | Close it in the other session first. |
-| Stop not confirmed by Claude | Nothing more is sent; the tab says so. | Check the terminal. If Claude is idle and the prompt is empty, choose **Claude has stopped**. |
+| Stop not confirmed by Claude | After 6 seconds the tab says **Still stopping**; nothing more is sent. | **Wait**, or if the terminal shows Claude idle with an empty prompt choose **Claude has stopped**. **Force stop** ends only this tab's Claude Code process; changes already made stay reviewable and the conversation can be resumed. |
+| Prompt pasted but not sent | Claude asked a question or the session changed between paste and Enter; Enter was not pressed. The item shows "delivery unknown". | Look at the terminal input line, then choose **It was sent**, **Send again** or **Discard**. |
+| Stop & Edit left the queue paused | The tab shows the stopped request and how many prompts wait. | Send the correction (it goes first), then **Resume remaining queue**; or **Cancel correction** to keep its text as a recovered draft. |
 | A different prompt reached Claude while a send was pending | The pending message becomes **delivery unknown** and the queue is held. | Check the terminal and choose *It was sent* or *Send again*. |
 | Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
 | Notepad++ exchange file deleted | The draft keeps its text and shows *detached*. | Open in Notepad++ again. |

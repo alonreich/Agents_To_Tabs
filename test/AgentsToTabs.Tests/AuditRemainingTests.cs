@@ -26,7 +26,16 @@ public sealed class FakeTerminal : ITerminal
     public (byte[] Data, long LastSeq, bool Truncated) Snapshot() => (Buffer, 7, false);
     public List<OutputChunk>? Since(long seq) => Evicted ? null : [new OutputChunk(seq + 1, Encoding.UTF8.GetBytes("x"))];
     public void WriteUserInput(string data) { }
-    public void SubmitPrompt(string text) => Submitted.Add(text);
+    public Func<bool>? BeforeEnter { get; set; }
+    public List<string> Pasted { get; } = [];
+    public bool SubmitPrompt(string text, Func<bool> safeToEnter)
+    {
+        Pasted.Add(text);
+        BeforeEnter?.Invoke();
+        if (!safeToEnter()) return false;
+        Submitted.Add(text);
+        return true;
+    }
     public void Interrupt() => Interrupts++;
     public void Resize(short cols, short rows) { }
     public Task<bool> ShutdownAsync(TimeSpan grace) { ExitedEvent?.Invoke(0); return Task.FromResult(true); }

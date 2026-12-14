@@ -374,4 +374,235 @@ public class R2Tests
         f.Clock = f.Clock.AddHours(2);
         Assert.False(Allowed(await f.C.HookForTests(run, Fetch("a4"))));
     }
+
+    private static async Task<(CoordinatorFixture F, string A, string M, string Run, FakeTerminal T, string View)> ReadyRun()
+    {
+        FakeTerminal? term = null;
+        var f = new CoordinatorFixture((_, _) => term = new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m = f.NewMission(a, f.ProjectA.Path);
+        var run = f.C.StartRun(m, false).Id!;
+        await f.C.HookForTests(run, new { hook_event_name = "SessionStart", session_id = f.C.GetMission(m)!.ConversationId, source = "startup", cwd = f.ProjectA.Path });
+        f.C.Runs[run].State = RunState.Ready;
+        return (f, a, m, run, term!, f.C.Workspace(a).Tabs.Single().ViewId);
+    }
+
+    private static QueueItem Dispatch(CoordinatorFixture f, string run, string view, string text)
+    {
+        f.C.Runs[run].State = RunState.Ready;
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, text, null).Ok);
+        f.C.TickForTests();
+        return f.C.Queue.Values.Single(q => q.State == QueueState.DispatchAttempted);
+    }
+
+    private static Task<HookResponse> Prompt(CoordinatorFixture f, string run, string m, string text) =>
+        f.C.HookForTests(run, new { hook_event_name = "UserPromptSubmit", session_id = f.C.GetMission(m)!.ConversationId, prompt = text });
+
+    [Theory]
+    [InlineData("Refactor the parser so that every token keeps its source position and then update the tests for module A", "Refactor the parser so that every token keeps its source position and then update the tests for module B")]
+    [InlineData("def f():\n    return 1", "def f():\n  return 1")]
+    [InlineData("naïve café — ok", "naive cafe - ok")]
+    public async Task R2_11_OnlyTheExactPayloadMatches(string sent, string received)
+    {
+        var (f, _, m, run, _, view) = await ReadyRun();
+        using var _f = f;
+        var q = Dispatch(f, run, view, sent);
+        await Prompt(f, run, m, received);
+        Assert.Equal(QueueState.DeliveryUncertain, q.State);
+        Assert.Contains(HoldKinds.DeliveryUncertain, f.C.GetMission(m)!.Holds);
+    }
+
+    [Fact]
+    public async Task R2_11_ExactUnicodeAndLineEndingsMatch()
+    {
+        var (f, _, m, run, _, view) = await ReadyRun();
+        using var _f = f;
+        var q = Dispatch(f, run, view, "naïve café\r\n    indented line\r\n");
+        await Prompt(f, run, m, "naïve café\n    indented line");
+        Assert.Equal(QueueState.Processing, q.State);
+    }
+
+    [Fact]
+    public async Task R2_11_TurnEndFromAnotherConversationDoesNotCompleteWork()
+    {
+        var (f, _, m, run, _, view) = await ReadyRun();
+        using var _f = f;
+        var q = Dispatch(f, run, view, "do the thing");
+        await Prompt(f, run, m, "do the thing");
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = "other-conversation" });
+        Assert.Equal(QueueState.Processing, q.State);
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = f.C.GetMission(m)!.ConversationId });
+        Assert.Equal(QueueState.Finished, q.State);
+    }
+
+    [Fact]
+    public async Task R2_11_DirectTerminalPromptHasItsOwnProvenance()
+    {
+        var (f, _, m, run, _, _) = await ReadyRun();
+        using var _f = f;
+        await Prompt(f, run, m, "typed directly");
+        var q = f.C.Queue.Values.Single();
+        Assert.Equal("terminal", q.Origin);
+        Assert.Equal(QueueState.Processing, q.State);
+    }
+
+    [Fact]
+    public async Task R2_13_QuestionBetweenPasteAndEnterWithholdsEnter()
+    {
+        var (f, _, m, run, term, view) = await ReadyRun();
+        using var _f = f;
+        term.BeforeEnter = () => { f.C.HookForTests(run, new { hook_event_name = "Notification", notification_type = "permission_prompt", message = "Allow?" }).Wait(); return true; };
+        f.C.Runs[run].State = RunState.Ready;
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "risky", null).Ok);
+        f.C.TickForTests();
+        Assert.Single(term.Pasted);
+        Assert.Empty(term.Submitted);
+        var q = f.C.Queue.Values.Single();
+        Assert.Equal(QueueState.DeliveryUncertain, q.State);
+        Assert.Contains(HoldKinds.DeliveryUncertain, f.C.GetMission(m)!.Holds);
+        f.C.TickForTests();
+        Assert.Single(term.Pasted);
+    }
+
+    [Fact]
+    public async Task R2_13_StopBetweenPasteAndEnterWithholdsEnter()
+    {
+        var (f, _, m, run, term, view) = await ReadyRun();
+        using var _f = f;
+        term.BeforeEnter = () => { f.C.Stop(m, false); return true; };
+        f.C.Runs[run].State = RunState.Ready;
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "work", null).Ok);
+        f.C.TickForTests();
+        Assert.Empty(term.Submitted);
+    }
+
+    [Fact]
+    public async Task R2_13_NormalDispatchStillSubmitsOnce()
+    {
+        var (f, _, _, run, term, view) = await ReadyRun();
+        using var _f = f;
+        Dispatch(f, run, view, "ok");
+        f.C.TickForTests();
+        Assert.Equal(["ok"], term.Submitted);
+    }
+
+    [Fact]
+    public async Task R2_12_StopWaitsOnTheFakeClockAndNeverMarksReadyByItself()
+    {
+        var (f, _, m, run, term, view) = await ReadyRun();
+        using var _f = f;
+        Dispatch(f, run, view, "long job");
+        await Prompt(f, run, m, "long job");
+        Assert.True(f.C.Stop(m, false).Ok);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        Assert.Equal(1, term.Interrupts);
+        Assert.False(f.C.StillStopping(f.C.Runs[run]));
+        f.Clock = f.Clock.AddSeconds(7);
+        f.C.TickForTests();
+        Assert.True(f.C.StillStopping(f.C.Runs[run]));
+        Assert.NotEqual(RunState.Ready, f.C.Runs[run].State);
+        f.C.ResumeQueue(m);
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "next", null).Ok);
+        f.C.TickForTests();
+        Assert.Equal(["long job"], term.Submitted);
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = f.C.GetMission(m)!.ConversationId });
+        Assert.False(f.C.StillStopping(f.C.Runs[run]));
+    }
+
+    [Fact]
+    public async Task R2_12_ForceStopEndsOnlyThisRun()
+    {
+        FakeTerminal? first = null, second = null;
+        using var f = new CoordinatorFixture((_, _) => first is null ? first = new FakeTerminal() : second = new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        var m2 = f.NewMission(a, f.ProjectA.Path);
+        f.C.StartRun(m1, false);
+        f.C.StartRun(m2, false);
+        f.C.Stop(m1, false);
+        f.Clock = f.Clock.AddSeconds(7);
+        Assert.True((await f.C.StopMissionProcess(m1)).Ok);
+        Assert.Null(f.C.RunFor(m1));
+        Assert.NotNull(f.C.RunFor(m2));
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m1)!.Holds);
+        await f.C.ShutdownAsync();
+    }
+
+    private static async Task<(CoordinatorFixture F, string M, string Run, FakeTerminal T, string View, string Correction, string MainDraft)> StoppedForEdit()
+    {
+        var (f, a, m, run, term, view) = await ReadyRun();
+        var main = f.C.GetDrafts(m).First(d => d.Kind == "main");
+        Assert.True(f.C.SaveDraftText(main.Id, "my unsent idea", main.Revision, true, 0, 0, 0).Ok);
+        Dispatch(f, run, view, "original request");
+        await Prompt(f, run, m, "original request");
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "waiting one", null).Ok);
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "waiting two", null).Ok);
+        var stop = f.C.Stop(m, true);
+        Assert.True(stop.Ok);
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = f.C.GetMission(m)!.ConversationId });
+        return (f, m, run, term, view, stop.Id!, main.Id);
+    }
+
+    [Fact]
+    public async Task R2_14_CorrectionGoesFirstAndTheRestWaitsForExplicitResume()
+    {
+        var (f, m, run, term, view, correction, mainDraft) = await StoppedForEdit();
+        using var _f = f;
+        var d = f.C.GetDrafts(m).Single(x => x.Id == correction);
+        Assert.True(f.C.SaveDraftText(correction, "corrected request", d.Revision, true, 0, 0, 0).Ok);
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "corrected request", correction, true).Ok);
+        f.C.Runs[run].State = RunState.Ready;
+        f.Clock = f.Clock.AddMinutes(1);
+        f.C.TickForTests();
+        Assert.Equal(["original request", "corrected request"], term.Submitted);
+        await Prompt(f, run, m, "corrected request");
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = f.C.GetMission(m)!.ConversationId });
+        f.C.TickForTests();
+        Assert.Equal(2, term.Submitted.Count);
+        Assert.True(f.C.ResumeAfterStopEdit(m).Ok);
+        f.Clock = f.Clock.AddMinutes(1);
+        f.C.TickForTests();
+        Assert.Equal("waiting one", term.Submitted[^1]);
+        Assert.Equal("my unsent idea", f.C.GetDrafts(m).Single(x => x.Id == mainDraft).Text);
+    }
+
+    [Fact]
+    public async Task R2_14_OtherCorrectionsCannotPassTheHold()
+    {
+        var (f, m, run, term, view, _, mainDraft) = await StoppedForEdit();
+        using var _f = f;
+        Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "my unsent idea", mainDraft, true).Ok);
+        f.Clock = f.Clock.AddMinutes(1);
+        f.C.TickForTests();
+        Assert.Equal(["original request"], term.Submitted);
+    }
+
+    [Fact]
+    public async Task R2_14_CancelKeepsTextAndBacklogPaused()
+    {
+        var (f, m, run, term, _, correction, _) = await StoppedForEdit();
+        using var _f = f;
+        Assert.True(f.C.CancelCorrection(m).Ok);
+        Assert.False(f.C.CancelCorrection(m).Ok);
+        var mm = f.C.GetMission(m)!;
+        Assert.DoesNotContain(HoldKinds.StopEdit, mm.Holds);
+        Assert.Contains(HoldKinds.ManualPause, mm.Holds);
+        Assert.Equal("recovered", f.C.GetDrafts(m).Single(x => x.Id == correction).Kind);
+        f.C.TickForTests();
+        Assert.Equal(["original request"], term.Submitted);
+    }
+
+    [Fact]
+    public async Task R2_14_ResumeClearsOnlyTheStopEditHoldAndSecondStopReusesTheCorrection()
+    {
+        var (f, m, run, _, _, correction, _) = await StoppedForEdit();
+        using var _f = f;
+        Assert.Equal(correction, f.C.Stop(m, true).Id);
+        f.C.Hold(m, HoldKinds.ManualPause);
+        Assert.True(f.C.ResumeAfterStopEdit(m).Ok);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        Assert.False(f.C.ResumeAfterStopEdit(m).Ok);
+    }
 }

@@ -53,10 +53,17 @@ public sealed partial class Coordinator
                     mode = (run?.Mode ?? m.Mode).ToString(), turbo = (run?.Mode ?? m.Mode) == PermissionMode.Turbo,
                     priority = m.Priority.ToString(), priorityTip = Scheduler.Tooltip(m.Priority),
                     holds = HoldKinds.DisplayOrder.Where(m.Holds.Contains).Select(h => new { kind = h, text = HoldKinds.Describe(h) }).ToList(),
+                    stopEdit = m.Holds.Contains(HoldKinds.StopEdit) ? new
+                    {
+                        draftId = m.StopEditDraftId,
+                        original = m.StopEditQueueId is { } sq && Queue.TryGetValue(sq, out var sqi) ? Preview(QueueText(sqi)) : null,
+                        waiting = Queue.Values.Count(q => q.MissionId == m.Id && q.State == QueueState.Approved && !q.Priority),
+                        correctionQueued = Queue.Values.Any(q => q.MissionId == m.Id && q.Priority && QueueMachine.IsPending(q.State)),
+                    } : null,
                     waitReason = WaitReason(m, run), queue, recent,
                     waitFor = m.DependsOn.Select(d => new { d.OnMissionId, tab = Missions.GetValueOrDefault(d.OnMissionId)?.TabNumber, d.Satisfied, d.Reason }).ToList(),
                     status = m.Status.ToString(), m.Pinned, m.Interrupted, m.InterruptedNote, m.External, m.AutoResumeOnReset,
-                    pendingQuestion = run?.PendingQuestion, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false,
+                    pendingQuestion = run?.PendingQuestion, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false, stillStopping = StillStopping(run),
                     terminalDirty = run?.Worker?.TerminalLineDirty ?? false,
                     editorHeight = t.EditorHeight, changesOpen = t.ChangesOpen, changesWidth = t.ChangesWidth, focus = t.Focus,
                     instructions = run?.Instructions.Select(i => new { path = i.Path, scope = i.Scope, reason = i.Reason }).ToList(),

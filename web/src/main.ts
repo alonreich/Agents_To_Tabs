@@ -474,12 +474,21 @@ function renderTitle(p: Pane, t: any) {
     p.holds.append(h("span", { class: `hold ${hd.kind}` }, hd.text,
       hd.kind === "review" && h("button", { class: "link", onclick: () => act("clearReview", { missionId: t.missionId }) }, " Clear"),
       hd.kind === "manual-pause" && h("button", { class: "link", onclick: () => act("resumeQueue", { missionId: t.missionId, viewId: t.viewId }) }, " Resume"),
+      hd.kind === "stop-edit" && t.stopEdit && h("span", { class: "muted small" },
+        t.stopEdit.original ? ` · stopped: "${t.stopEdit.original}"` : " · no request was running",
+        ` · ${t.stopEdit.waiting} waiting`, t.stopEdit.correctionQueued ? " · correction queued first" : ""),
+      hd.kind === "stop-edit" && t.stopEdit?.draftId && h("button", { class: "link", title: "Open the correction draft", onclick: () => p.editor.load(t.stopEdit.draftId).then(() => p.editor.focus()) }, " Edit correction"),
+      hd.kind === "stop-edit" && t.stopEdit?.draftId && h("button", { class: "link", title: "Keep its text as a recovered draft; the queue stays paused", onclick: () => act("stopEdit.cancel", { missionId: t.missionId, viewId: t.viewId }) }, " Cancel correction"),
+      hd.kind === "stop-edit" && h("button", { class: "link", title: "Clear only the Stop & Edit pause; other holds stay", onclick: () => act("stopEdit.resume", { missionId: t.missionId, viewId: t.viewId }) }, ` Resume remaining queue${t.stopEdit ? ` (${t.stopEdit.waiting})` : ""}`),
       hd.kind === "ownership" && t.transferState !== "None" && h("button", { class: "link", onclick: () => act("reclaim", { projectId: t.projectId }) }, " Reclaim")));
   }
   for (const w of t.waitFor) p.holds.append(h("span", { class: `hold dependency ${w.satisfied ? "ok" : ""}` },
     `Waits for tab ${w.tab ?? "?"}${w.satisfied ? " · done" : ""}`, h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
-  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal"),
-    t.stopUnconfirmed && h("button", { class: "link", title: "Use this only if the terminal shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId }) }, " Claude has stopped")));
+  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal")));
+  if (t.stillStopping) p.holds.append(h("span", { class: "hold needs", role: "status" }, "Still stopping. Claude has not confirmed the stop; nothing more is sent until it does.",
+    h("button", { class: "link", title: "Keep waiting for Claude to confirm", onclick: () => p.term.focus() }, " Wait"),
+    h("button", { class: "link", title: "Use this only if the terminal shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId, viewId: t.viewId }) }, " Claude has stopped"),
+    h("button", { class: "link danger", title: "Ends this tab's Claude Code process and its child processes only. Changes already made stay and can be reviewed; the conversation can be resumed.", onclick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }, " Force stop")));
   if (t.identityProblem) p.holds.append(h("span", { class: "hold billing" }, t.identityProblem));
   if (t.interrupted) p.holds.append(h("span", { class: "hold restart" }, t.interruptedNote ?? "Interrupted by restart"));
   if (t.suggestions?.length && !t.waitFor.length) for (const s of t.suggestions)

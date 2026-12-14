@@ -4,7 +4,7 @@ Source: `src/AgentsToTabs.Core/Coordinator/Coordinator.Drafts.cs`, `web/src/edit
 
 ## Model
 
-`Draft` per mission: `Kind` = `main` | `correction` (Stop & Edit) | `incoming-card` | `recovered` (late external save to an already-sent draft). Text is encrypted; every revision is stored in `draft_revs` with `deliberate` (Ctrl+S) or checkpoint flag and an expiry.
+`Draft` per mission: `Kind` = `main` | `correction` (Stop & Edit; becomes `recovered` on Cancel correction) | `incoming-card` | `recovered` (late external save to an already-sent draft). Text is encrypted; every revision is stored in `draft_revs` with `deliberate` (Ctrl+S) or checkpoint flag and an expiry.
 
 ## Saving
 

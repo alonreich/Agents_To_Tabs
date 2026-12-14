@@ -36,6 +36,7 @@ public sealed class Run
     public int ActionCounter { get; set; }
     public bool StopRequested { get; set; }
     public DateTimeOffset? StopRequestedAt { get; set; }
+    public DateTimeOffset? StillStoppingAnnounced { get; set; }
     public bool Retiring { get; set; }
     public string? IdentityProblem { get; set; }
     public bool SettingsPathCleaned { get; set; }

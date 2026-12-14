@@ -635,8 +635,8 @@ public sealed partial class Coordinator
         var sameConversation = sid is null || sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase);
         if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId && sameConversation)
         {
-            var sent = Normalize(Protector.UnprotectString("draft-" + m.AccountId, q.ProtectedText));
-            if (Normalize(prompt) == sent)
+            var sent = Protector.UnprotectString("draft-" + m.AccountId, q.ProtectedText);
+            if (PromptPayload.SameAsReceived(sent, prompt))
             {
                 QueueMachine.Transition(q, QueueState.Submitted, Actor.Evidence);
                 QueueMachine.Transition(q, QueueState.Processing, Actor.Evidence);
@@ -691,6 +691,12 @@ public sealed partial class Coordinator
     private HookResponse OnTurnEnd(Run run, JsonElement p, string outcome)
     {
         var m = Missions[run.MissionId];
+        var sid = Str(p, "session_id");
+        if (sid is not null && m.ConversationId is not null && !sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase))
+        {
+            LogEvent("turn-end-ignored", run.AccountId, run.MissionId, run.RunId, new { reason = "other conversation" });
+            return HookResponse.Empty;
+        }
         if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
         {
             if (q.State == QueueState.DispatchAttempted)

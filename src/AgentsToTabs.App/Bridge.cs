@@ -312,6 +312,8 @@ public sealed class Bridge : IDisposable
             case "resolveDelivery": return _c.ResolveDelivery(S(a, "queueId"), S(a, "choice"));
             case "stop": return _c.Stop(S(a, "missionId"), B(a, "edit"));
             case "resumeQueue": return _c.ResumeQueue(S(a, "missionId"));
+            case "stopEdit.resume": return _c.ResumeAfterStopEdit(S(a, "missionId"));
+            case "stopEdit.cancel": return _c.CancelCorrection(S(a, "missionId"));
             case "confirmStopped": return _c.ConfirmStopped(S(a, "missionId"));
             case "pauseAll": return _c.PauseAll(Acc);
             case "resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } sel ? sel : null);

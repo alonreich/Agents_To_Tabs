@@ -118,15 +118,17 @@ public sealed class TerminalWorker : ITerminal
         WriteRaw(Encoding.UTF8.GetBytes(data));
     }
 
-    public void SubmitPrompt(string text)
+    public bool SubmitPrompt(string text, Func<bool> safeToEnter)
     {
-        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n');
-        normalized = new string(normalized.Where(c => c == '\n' || c == '\t' || !char.IsControl(c)).ToArray());
+        var normalized = Domain.PromptPayload.Canonical(text);
         var payload = normalized.Contains('\n') ? "\u001b[200~" + normalized + "\u001b[201~" : normalized;
         WriteRaw(Encoding.UTF8.GetBytes(payload));
+        TerminalLineDirty = true;
         Thread.Sleep(120);
+        if (!safeToEnter()) return false;
         WriteRaw("\r"u8);
         TerminalLineDirty = false;
+        return true;
     }
 
     public void Interrupt() => WriteRaw("\u001b"u8);

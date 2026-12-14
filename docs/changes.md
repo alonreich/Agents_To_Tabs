@@ -4,6 +4,12 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, third increment (R2-11 to R2-14)
+- R2-11: `Domain/PromptPayload.cs` (`Canonical`, `SameAsReceived`) used by `TerminalWorker.SubmitPrompt` and `OnUserPromptSubmit`; `OnTurnEnd` ignores a `session_id` from another conversation.
+- R2-12: removed the 6 s `Task.Run`; `Coordinator.StopConfirmWait`, `StillStopping(run)`, `Run.StillStoppingAnnounced` (tick); snapshot `stillStopping`; UI Wait / Claude has stopped / Force stop (`stopProcess`).
+- R2-13: `ITerminal.SubmitPrompt(text, safeToEnter)` returns whether Enter was sent; `SafeToEnterLocked`; withheld Enter → `DeliveryUncertain` + hold, event `dispatch-enter-withheld`.
+- R2-14: `Mission.StopEditDraftId` / `StopEditQueueId`; `Submit` gives priority only to that draft; `ResumeAfterStopEdit`, `CancelCorrection` (bridge `stopEdit.resume`, `stopEdit.cancel`); `ResumeQueue` no longer clears `stop-edit`; snapshot `stopEdit`.
+
 ### R2 audit, second increment (R2-10, R2-34)
 - R2-10: `Domain/GrantLifetime.cs` (scopes `once`, `session`, `tomorrow`, `persistent`, legacy `timed`); `Grant.RunIds`, `UsedBy`, `UsedRunId`; `CoordinatorOptions.TimeZone`; `PolicyContext.WithGrant`; once grants consumed in `OnPreToolUse` only when needed; `PruneGrantsLocked` on tick, run exit and launch; snapshot `grants[].until`; dialog offers the four scopes (no Once for folders).
 - R2-34: `Coordinator.Restore.cs` (`RestoreChange`, `BuildRestoreSet`, `ApplyRestoreSet`, `BeginRestore` / `EndRestore`, `RestoreLocks`), moved from `Bridge`; `ApplyCheckpoint` uses the same lock; pre-tool denies writes to a file being restored. `DiffWindow` bridge has `BoundMissionId` / `BoundViewId`, and its mutations go through `MutationProblem`.

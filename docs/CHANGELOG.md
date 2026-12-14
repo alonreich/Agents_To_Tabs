@@ -6,6 +6,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- Queued prompts are matched only when Claude received exactly that text; a question that pops up while a prompt is being pasted stops it from being sent; Stop shows "Still stopping" with Wait and Force stop instead of guessing; Stop & Edit now has Resume remaining queue and Cancel correction.
 - Folder and website access now lasts exactly as chosen: Once, This session, Until tomorrow or Always. Undo waits while Claude is writing the same file, and an old history window can no longer undo after another tab took control.
 - A second tab of the same session is now truly read-only; returning a handed-over project never keeps the other account's folder access; API spend shows this tab and the last 7 days without double counting.
 - History blames a session only for edits it really finished; a terminal link to a file with several versions lets you pick one.

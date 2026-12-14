@@ -132,6 +132,8 @@ public sealed class Mission
     public DateTimeOffset? LastRunEndedAt { get; set; }
     public List<DependencyLink> DependsOn { get; set; } = [];
     public SortedSet<string> Holds { get; set; } = [];
+    public string? StopEditDraftId { get; set; }
+    public string? StopEditQueueId { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastActive { get; set; } = DateTimeOffset.UtcNow;
     public int TabNumber { get; set; }

@@ -40,13 +40,14 @@ public sealed partial class Coordinator
             {
                 MissionId = m.Id, ProtectedText = Protector.ProtectString(DraftScope(m.AccountId), text.TrimEnd()),
                 TextHash = Hash(text), Order = NextOrder(m.Id), Origin = "editor", State = QueueState.Approved,
-                Priority = correction && m.Holds.Contains(HoldKinds.StopEdit),
+                Priority = draftId is not null && draftId == m.StopEditDraftId && m.Holds.Contains(HoldKinds.StopEdit),
                 PeerRevision = PeerRevision.GetValueOrDefault(m.ProjectId), DraftId = draftId,
             };
             if (item.Priority) item.Order = Queue.Values.Where(q => q.MissionId == m.Id).Select(q => q.Order).DefaultIfEmpty(1).Min() - 1;
             Queue[item.Id] = item;
             SaveQueue(item);
             if (sourceDraft is not null) FreezeDraftAfterSend(sourceDraft);
+            if (item.Priority) { m.StopEditDraftId = null; SaveMission(m); }
             if (run is null && m.Started == false && !m.Holds.Any()) {  }
             var ahead = Queue.Values.Count(q => q.MissionId == m.Id && q.Id != item.Id && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
             Changed();
@@ -179,7 +180,9 @@ public sealed partial class Coordinator
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             run = RunFor(missionId);
             Hold(missionId, andEdit ? HoldKinds.StopEdit : HoldKinds.ManualPause);
-            if (andEdit && run?.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q))
+            if (andEdit && m.StopEditDraftId is { } openCorrection && Drafts.ContainsKey(openCorrection))
+                draftId = openCorrection;
+            else if (andEdit && run?.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q))
             {
                 var original = QueueText(q);
                 var d = new Draft
@@ -190,6 +193,9 @@ public sealed partial class Coordinator
                 d.ProtectedSavedText = d.ProtectedText;
                 SaveDraft(d);
                 draftId = d.Id;
+                m.StopEditDraftId = d.Id;
+                m.StopEditQueueId = q.Id;
+                SaveMission(m);
             }
             if (run is not null)
             {
@@ -199,21 +205,7 @@ public sealed partial class Coordinator
             }
         }
         try { run?.Worker?.Interrupt(); } catch { }
-        if (run is not null)
-        {
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(TimeSpan.FromSeconds(6));
-                lock (_gate)
-                {
-                    if (run.StopUnconfirmed && run.Live)
-                    {
-                        run.PendingQuestion = "Claude has not confirmed the stop yet. Nothing more is sent until it does. Check the terminal.";
-                    }
-                }
-                Changed();
-            });
-        }
+        LogEvent("stop-requested", run?.AccountId, missionId, run?.RunId, new { andEdit });
         Changed();
         return OpResult.Success(draftId, andEdit ? "Stopped. Edit the request and send the revision; the rest of the queue stays paused." : "Stopping · queue paused");
     }
@@ -238,11 +230,48 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             Release(missionId, HoldKinds.ManualPause);
-            Release(missionId, HoldKinds.StopEdit);
             Release(missionId, HoldKinds.Restart);
         }
         Changed();
         return OpResult.Success();
+    }
+
+    public OpResult ResumeAfterStopEdit(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || !m.Holds.Contains(HoldKinds.StopEdit)) return OpResult.Fail("This session is not paused by Stop & Edit.");
+            Release(missionId, HoldKinds.StopEdit);
+            m.StopEditDraftId = null;
+            m.StopEditQueueId = null;
+            SaveMission(m);
+            LogEvent("stop-edit-resumed", m.AccountId, m.Id, null, null);
+            var other = HoldKinds.DisplayOrder.FirstOrDefault(m.Holds.Contains);
+            Changed();
+            return OpResult.Success(message: other is null ? "The rest of the queue continues." : "Stop & Edit pause cleared. Still waiting: " + HoldKinds.Describe(other));
+        }
+    }
+
+    public OpResult CancelCorrection(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || !m.Holds.Contains(HoldKinds.StopEdit)) return OpResult.Fail("There is no correction to cancel.");
+            if (m.StopEditDraftId is { } id && Drafts.TryGetValue(id, out var d) && d.Kind == "correction")
+            {
+                d.Kind = "recovered";
+                d.Label = "Cancelled correction (kept so you can reuse it)";
+                SaveDraft(d);
+            }
+            Release(missionId, HoldKinds.StopEdit);
+            Hold(missionId, HoldKinds.ManualPause);
+            m.StopEditDraftId = null;
+            m.StopEditQueueId = null;
+            SaveMission(m);
+            LogEvent("stop-edit-cancelled", m.AccountId, m.Id, null, null);
+        }
+        Changed();
+        return OpResult.Success(message: "Correction cancelled. Its text is kept as a recovered draft; the queue stays paused until you resume it.");
     }
 
     public OpResult PauseAll(string accountId)
@@ -474,7 +503,16 @@ public sealed partial class Coordinator
             var dispatch = new List<(Run Run, QueueItem Item, string Text)>();
             var toStart = new List<string>();
             var changed = false;
-            lock (_gate) foreach (var proj in Projects.Values.Where(x => x.Grants.Count > 0)) PruneGrantsLocked(proj);
+            lock (_gate)
+            {
+                foreach (var proj in Projects.Values.Where(x => x.Grants.Count > 0)) PruneGrantsLocked(proj);
+                foreach (var r in Runs.Values.Where(r => StillStopping(r) && r.StillStoppingAnnounced != r.StopRequestedAt))
+                {
+                    r.StillStoppingAnnounced = r.StopRequestedAt;
+                    LogEvent("stop-unconfirmed", r.AccountId, r.MissionId, r.RunId, null);
+                    changed = true;
+                }
+            }
             lock (_gate)
             {
                 if (ShuttingDown) return;
@@ -555,7 +593,20 @@ public sealed partial class Coordinator
                         }
                     }
                     if (blocked is not null) continue;
-                    try { run.Worker!.SubmitPrompt(text); }
+                    try
+                    {
+                        var entered = run.Worker!.SubmitPrompt(text, () => { lock (_gate) return SafeToEnterLocked(run, item); });
+                        if (!entered)
+                            lock (_gate)
+                            {
+                                QueueMachine.Transition(item, QueueState.DeliveryUncertain, Actor.Recovery, "Pasted but not sent: Claude asked something or the session changed before Enter");
+                                item.Outcome = "Pasted into the terminal but Enter was not pressed. Check the terminal input line, then choose It was sent, Send again or Discard.";
+                                SaveQueue(item);
+                                Hold(item.MissionId, HoldKinds.DeliveryUncertain);
+                                if (run.OutstandingOpId == item.Id) run.OutstandingOpId = null;
+                                LogEvent("dispatch-enter-withheld", run.AccountId, run.MissionId, run.RunId, new { item = item.Id });
+                            }
+                    }
                     catch (Exception e)
                     {
                         lock (_gate)
@@ -597,6 +648,15 @@ public sealed partial class Coordinator
         if (run.Worker is null || run.Worker.TerminalLineDirty) return "There is unsent text in the terminal.";
         return null;
     }
+
+    public static readonly TimeSpan StopConfirmWait = TimeSpan.FromSeconds(6);
+
+    internal bool StillStopping(Run? run) => run is { StopUnconfirmed: true, Live: true, StopRequestedAt: { } at } && Now - at >= StopConfirmWait;
+
+    private bool SafeToEnterLocked(Run run, QueueItem item) =>
+        run.Live && !run.StopRequested && run.PendingQuestion is null && run.State == RunState.Ready
+        && item.State == QueueState.DispatchAttempted && run.OutstandingOpId == item.Id
+        && Missions.TryGetValue(item.MissionId, out var m) && Projects[m.ProjectId].OwnerGeneration == run.OwnerGeneration;
 
     private readonly Dictionary<string, DateTimeOffset> _autoStartAttempts = new();
 
