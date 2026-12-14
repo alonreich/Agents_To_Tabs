@@ -24,7 +24,6 @@ per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5)
 |-- build.cmd                    <- official release (signed, tagged, GitHub release); ask the user first
 |-- build\                       <- Bootstrap.ps1, RepoBuild (shared, master copy in ..\Sanitization), app.json, BuildUi.ps1
 |-- version.txt                  <- current version (stamped by build.cmd)
-|-- build.ps1                    <- OLD pipeline, replaced by dev_build.cmd / build.cmd
 |-- .gitignore
 |
 |-- src\
