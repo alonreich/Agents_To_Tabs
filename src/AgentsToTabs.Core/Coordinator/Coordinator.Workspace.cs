@@ -74,11 +74,23 @@ public sealed partial class Coordinator
                     ActionLabel = "Manage accounts", Action = "accounts",
                 });
             }
-            if (a.VerifiedPrincipal is not null && a.VerifiedPrincipal != principal)
+            a.ConfirmedPrincipal ??= a.IdentityChangedAt is null ? a.VerifiedPrincipal ?? principal : "unconfirmed-before-upgrade";
+            if (a.IdentityChangedAt is not null && principal == a.ConfirmedPrincipal)
+            {
+                a.IdentityChangedAt = null;
+                a.IdentityRevision++;
+                foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Release(m.Id, HoldKinds.Billing);
+                foreach (var n in Notices.Values.Where(n => n.GroupKey == "billing-" + a.Id && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+                LogEvent("identity-restored", a.Id, null, null, new { a.IdentityRevision });
+            }
+            else if (principal != a.ConfirmedPrincipal && (a.IdentityChangedAt is null || a.VerifiedPrincipal != principal))
             {
                 foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Hold(m.Id, HoldKinds.Billing);
                 LatestUsage.Remove(a.Id);
+                a.PreviousEmail ??= a.Email;
                 a.IdentityChangedAt = Now;
+                a.IdentityRevision++;
+                LogEvent("identity-changed", a.Id, null, null, new { a.IdentityRevision });
                 AddNotice(new Notice
                 {
                     AccountId = a.Id, Kind = "safety", Actionable = true, GroupKey = "billing-" + a.Id,
@@ -123,15 +135,25 @@ public sealed partial class Coordinator
         return changed;
     }
 
-    public void ConfirmBilling(string accountId)
+    public OpResult ConfirmBilling(string accountId, long? revision = null)
     {
         lock (_gate)
         {
+            if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("Unknown account.");
+            if (a.IdentityChangedAt is null) return OpResult.Fail("There is no sign-in change to confirm.");
+            if (revision is not null && revision != a.IdentityRevision) return OpResult.Fail("The sign-in changed again. Review the current one before confirming.");
+            if (a.VerifiedPrincipal is null) return OpResult.Fail("This profile is not signed in. Sign in first.");
+            a.ConfirmedPrincipal = a.VerifiedPrincipal;
+            a.IdentityChangedAt = null;
+            a.PreviousEmail = null;
+            a.IdentityRevision++;
+            SaveAccount(a);
             foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) Release(m.Id, HoldKinds.Billing);
-            if (Accounts.TryGetValue(accountId, out var a)) { a.IdentityChangedAt = null; SaveAccount(a); }
             foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.GroupKey == "billing-" + accountId && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+            LogEvent("identity-confirmed", a.Id, null, null, new { a.IdentityRevision });
         }
         Changed();
+        return OpResult.Success(message: "New sign-in confirmed. Its sessions continue and are billed to it.");
     }
 
     internal IEnumerable<string> SameIdentity(string accountId) =>
@@ -157,25 +179,109 @@ public sealed partial class Coordinator
         Db.Put("ui", "active-account", null, new[] { ActiveAccountId ?? "" });
     }
 
+    public sealed record RemovalPlan(
+        string AccountId, string Alias, int RunningWorkers, int UncertainDeliveries, int QueuedPrompts, int Drafts, int OpenSessions,
+        List<RemovalProject> OwnedProjects, bool PendingTransfer, string Credentials, string Keeps, List<string> Blockers);
+
+    public sealed record RemovalProject(string ProjectId, string Name, int Sessions, bool Running);
+
+    public RemovalPlan? PlanRemoval(string accountId)
+    {
+        lock (_gate)
+        {
+            if (!Accounts.TryGetValue(accountId, out var a)) return null;
+            var missions = Missions.Values.Where(m => m.AccountId == accountId).ToList();
+            var ids = missions.Select(m => m.Id).ToHashSet();
+            var running = Runs.Values.Count(r => r.AccountId == accountId && r.Live);
+            var uncertain = Queue.Values.Count(q => ids.Contains(q.MissionId) && q.State == QueueState.DeliveryUncertain);
+            var queued = Queue.Values.Count(q => ids.Contains(q.MissionId) && QueueMachine.IsPending(q.State));
+            var owned = Projects.Values.Where(p => p.OwnerAccountId == accountId)
+                .Select(p => new RemovalProject(p.Id, Path.GetFileName(p.Path.TrimEnd('\\')), missions.Count(m => m.ProjectId == p.Id && m.Status == MissionStatus.Open), Runs.Values.Any(r => r.ProjectId == p.Id && r.Live)))
+                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var pendingTransfer = Db.All<TransferRecord>("transfer").Any(t => (t.SourceAccountId == accountId || t.DestAccountId == accountId) && t.Stage is "prepared" or "publishing" or "committing");
+            var blockers = new List<string>();
+            if (running > 0) blockers.Add($"{running} Claude Code session(s) are running. Stop them first.");
+            if (uncertain > 0) blockers.Add($"{uncertain} prompt(s) have unknown delivery. Resolve them first.");
+            if (owned.Count > 0) blockers.Add($"It owns {owned.Count} project(s). Transfer or release each one first.");
+            if (pendingTransfer) blockers.Add("A transfer involving this account is not finished.");
+            var credentials = a.Kind switch
+            {
+                AccountKind.ApiKey => "The saved API key is deleted from this app.",
+                AccountKind.ExistingLogin => "Your regular Claude Code login is not touched.",
+                _ => "Its separate sign-in profile stays on disk until you delete it yourself.",
+            };
+            return new RemovalPlan(a.Id, a.Alias, running, uncertain, queued, Drafts.Values.Count(d => d.AccountId == accountId), missions.Count(m => m.Status == MissionStatus.Open),
+                owned, pendingTransfer, credentials,
+                "Project files are never touched. This account's sessions are archived, its queued prompts are cancelled, and its drafts and history stay in local storage until normal cleanup removes them.",
+                blockers);
+        }
+    }
+
+    public OpResult ReleaseProject(string projectId, string accountId)
+    {
+        lock (_gate)
+        {
+            if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
+            if (p.OwnerAccountId != accountId) return OpResult.Fail("Only the account that owns this project can release it.");
+            if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Finish or reclaim it first.");
+            if (Runs.Values.Any(r => r.ProjectId == projectId && r.Live)) return OpResult.Fail("Stop the Claude Code sessions in this project first.");
+            Db.InTransaction(() =>
+            {
+                p.OwnerAccountId = null;
+                p.OwnerGeneration++;
+                p.Grants.Clear();
+                SaveProject(p);
+                foreach (var m in Missions.Values.Where(m => m.ProjectId == projectId && m.AccountId == accountId && m.Status == MissionStatus.Open))
+                {
+                    m.Status = MissionStatus.Archived;
+                    SaveMission(m);
+                    foreach (var q in Queue.Values.Where(q => q.MissionId == m.Id && QueueMachine.IsPending(q.State)).ToList())
+                    {
+                        QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Project released");
+                        SaveQueue(q);
+                    }
+                }
+            });
+            LogEvent("project-released", accountId, null, null, new { projectId });
+        }
+        Changed();
+        return OpResult.Success(message: "Released. Any account can open this folder now; nothing in it was changed.");
+    }
+
     public OpResult RemoveAccount(string accountId, bool removeCredentials)
     {
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("Unknown account.");
-            if (Runs.Values.Any(r => r.AccountId == accountId && r.Live)) return OpResult.Fail("Stop this account's running sessions first.");
-            if (Projects.Values.Any(p => p.OwnerAccountId == accountId))
-                return OpResult.Fail("This account still owns projects. Transfer or release them first.");
+            if (PlanRemoval(accountId) is { Blockers.Count: > 0 } plan) return OpResult.Fail(plan.Blockers[0]);
+            Db.InTransaction(() =>
+            {
+                foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open))
+                {
+                    m.Status = MissionStatus.Archived;
+                    SaveMission(m);
+                }
+                var ids = Missions.Values.Where(m => m.AccountId == accountId).Select(m => m.Id).ToHashSet();
+                foreach (var q in Queue.Values.Where(q => ids.Contains(q.MissionId) && QueueMachine.IsPending(q.State)).ToList())
+                {
+                    QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Account removed");
+                    SaveQueue(q);
+                }
+                Db.Delete("account", accountId);
+            });
             Accounts.Remove(accountId);
-            Db.Delete("account", accountId);
+            ProviderBlocks.Remove(accountId);
+            LatestUsage.Remove(accountId);
             if (removeCredentials && a.ConfigDir is not null && a.ConfigDir.StartsWith(Paths.Profiles, StringComparison.OrdinalIgnoreCase))
             {
                 try { Directory.Delete(Path.GetDirectoryName(a.ConfigDir)!, true); } catch { }
             }
             Workspaces.Remove(accountId);
             if (ActiveAccountId == accountId) SetActiveAccountLocked(Accounts.Keys.FirstOrDefault());
+            LogEvent("account-removed", null, null, null, new { kind = a.Kind.ToString() });
         }
         Changed();
-        return OpResult.Success();
+        return OpResult.Success(message: "Account removed from this app. Project files were not touched.");
     }
 
     internal string? ApiKeyFor(Account a) => a.ProtectedApiKey is null ? null : Protector.UnprotectSecret(a.ProtectedApiKey);

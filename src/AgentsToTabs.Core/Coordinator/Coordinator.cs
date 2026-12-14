@@ -112,6 +112,7 @@ public sealed partial class Coordinator : IDisposable
             foreach (var c in Db.All<Card>("card")) Cards[c.Id] = c;
             foreach (var w in Db.All<AccountWorkspace>("workspace")) Workspaces[w.AccountId] = w;
             UsageDecisions.AddRange(Db.All<UsageDecision>("usage-decision"));
+            foreach (var b in Db.All<ProviderBlock>("provider-block")) ProviderBlocks[b.AccountId] = b;
             ActiveAccountId = Db.Get<string[]>("ui", "active-account")?.FirstOrDefault() is { Length: > 0 } saved && Accounts.ContainsKey(saved) ? saved : null;
             if (ActiveAccountId is null || !Accounts.ContainsKey(ActiveAccountId)) ActiveAccountId = Accounts.Keys.FirstOrDefault();
             RecoverAfterRestart();

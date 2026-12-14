@@ -22,6 +22,10 @@
 | A received tab "waits for work that stayed with the previous owner" | Its blocker was not transferred. | Remove that wait when it is no longer needed. |
 | Stop & Edit left the queue paused | The tab shows the stopped request and how many prompts wait. | Send the correction (it goes first), then **Resume remaining queue**; or **Cancel correction** to keep its text as a recovered draft. |
 | A different prompt reached Claude while a send was pending | The pending message becomes **delivery unknown** and the queue is held. | Check the terminal and choose *It was sent* or *Send again*. |
+| "Provider refused requests · paused" | The provider refused this account for spend limit, billing or sign-in. Work for every project of the account waits; nothing is lost. | Fix it at the provider (raise the limit, pay, or sign in again with /login), then press **Recheck**. |
+| "Provider asked to wait" | Rate limit or network problem. | Nothing. Work resumes at the time shown; repeated refusals wait longer each time. |
+| "Signed-in identity changed" | A profile is now signed in as someone else; its sessions are paused so nothing is billed to the wrong account. | Sign back in as before (resumes by itself), or confirm the new sign-in in Settings › Accounts. |
+| Remove account is greyed out | The account still runs sessions, has prompts with unknown delivery, owns projects, or is in a transfer. | Follow the list in the dialog: stop, resolve, **Release** or **Transfer…** each project, then remove. |
 | Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
 | Notepad++ exchange file deleted | The draft keeps its text and shows *detached*. | Open in Notepad++ again. |
 | Claude Code not ready at setup | *Start working* stays locked and says whether Claude Code is missing, too old or not verified. | Install or choose Claude Code, then **Retry**. |

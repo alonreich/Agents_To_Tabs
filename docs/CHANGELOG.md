@@ -6,6 +6,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- When Claude's provider refuses work, the app now says why (spend limit, billing, sign-in, rate limit or network) and waits or offers Recheck instead of treating everything as "limit reached"; each usage bar shows when it was last read; the limit warning lists every affected project; a changed sign-in can be undone by signing back in; removing an account shows what is in the way and lets you release projects.
 - Queued work in a stopped tab starts by itself (and retries a few times before pausing); a file another tab is still writing stays protected for as long as it takes; a conversation that may be open in another Claude Code window is not resumed until you confirm it is closed; Complete on a busy tab asks first and names the tabs it would release; waits between tabs survive a transfer.
 - Queued prompts are matched only when Claude received exactly that text; a question that pops up while a prompt is being pasted stops it from being sent; Stop shows "Still stopping" with Wait and Force stop instead of guessing; Stop & Edit now has Resume remaining queue and Cancel correction.
 - Folder and website access now lasts exactly as chosen: Once, This session, Until tomorrow or Always. Undo waits while Claude is writing the same file, and an old history window can no longer undo after another tab took control.

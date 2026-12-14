@@ -67,6 +67,13 @@ public static class UsageEvaluator
         foreach (var d in mine.Where(d => d.State != UsageDecisionState.Cleared))
         {
             if (ev.Stale || d.ResetAt is null || obs.ObservedAt <= d.ResetAt) continue;
+            var freshEnough = d.Kind switch
+            {
+                "5h" => obs.FiveHourSeenAt is null || obs.FiveHourSeenAt > d.ResetAt,
+                "week" => obs.WeeklySeenAt is null || obs.WeeklySeenAt > d.ResetAt,
+                _ => (obs.FiveHourSeenAt is null || obs.FiveHourSeenAt > d.ResetAt) && (obs.WeeklySeenAt is null || obs.WeeklySeenAt > d.ResetAt),
+            };
+            if (!freshEnough) continue;
             var currentPct = d.Kind switch { "5h" => obs.FiveHourPct, "week" => obs.WeeklyPct, _ => Max(obs.FiveHourPct, obs.WeeklyPct) };
             var currentReset = d.Kind switch { "5h" => obs.FiveHourReset, "week" => obs.WeeklyReset, _ => null };
             var newWindow = currentReset is not null && currentReset - d.ResetAt > SameWindowTolerance;
@@ -82,7 +89,8 @@ public static class UsageEvaluator
         foreach (var d in mine.Where(d => d.Kind == "exhausted" && d.ResetAt is null && d.State != UsageDecisionState.Cleared))
         {
             var verified = !ev.Stale && !obs.ProviderRefused && obs.ObservedAt > d.CreatedAt
-                && obs.FiveHourPct is < 100 && obs.WeeklyPct is < 100 && obs.FiveHourReset is not null && obs.WeeklyReset is not null;
+                && obs.FiveHourPct is < 100 && obs.WeeklyPct is < 100 && obs.FiveHourReset is not null && obs.WeeklyReset is not null
+                && (obs.FiveHourSeenAt ?? obs.ObservedAt) > d.CreatedAt && (obs.WeeklySeenAt ?? obs.ObservedAt) > d.CreatedAt;
             if (verified)
             {
                 d.State = UsageDecisionState.Cleared;

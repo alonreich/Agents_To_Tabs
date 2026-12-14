@@ -4,6 +4,14 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, fifth increment (R2-22 to R2-27)
+- R2-22: `UsageObservation.FiveHourSeenAt` / `WeeklySeenAt`; inherited metrics keep their own time; `UsageEvaluator` clears a decision or verifies exhaustion only with a metric reading after the reset/creation; snapshot `usage.fiveHourAt` / `weeklyAt`.
+- R2-23: snapshot `accounts[].billingScope` (`unverified` / `verified` / `shared`); tests for shared, distinct and unverified profiles.
+- R2-24: `Domain/Refusals.cs` (`RefusalKind`, `Classify`, `Backoff`, `Explain`), `ProviderBlock` persisted as `provider-block`, hold `provider-refused`, `BlockProviderLocked` / `ReleaseProviderBlockLocked` / `ExpireProviderBlocksLocked` (tick), `RecheckProvider` (bridge `provider.recheck`, notice action `recheck-provider:`); snapshot `usage.providerBlock`.
+- R2-25: boundary tests at 94.9/95 % with 119/120 min, 97.9/98 %, 100 %, unknown reset; snapshot `usage.affectedProjects` with background tabs.
+- R2-26: `Account.ConfirmedPrincipal`, `PreviousEmail`, `IdentityRevision`; returning to the confirmed principal releases the `billing` hold; `ConfirmBilling(accountId, revision)` returns `OpResult` and refuses a stale revision; new missions inherit the hold on tick.
+- R2-27: `PlanRemoval` (bridge `accounts.removalPlan`), `ReleaseProject` (bridge `projects.release`); `RemoveAccount` archives sessions, cancels queued prompts and deletes the account in one transaction; removal dialog lists blockers and per-project Release / Transfer.
+
 ### R2 audit, fourth increment (R2-15 to R2-20)
 - R2-15: auto-start limited by `MaxConcurrentStarts` minus opening runs; `_autoStartAttempts` holds failures and next try (`AutoStartBackoff`, `AutoStartMaxFailures` = 3); `RetryStart` (bridge `retryStart`, notice action `retry-start:`).
 - R2-16: `TrimEvidence` runs on every tick (renewal); `ReleaseReservation` needs the matching `tool_use_id`; writes reserved in sorted order.

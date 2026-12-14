@@ -26,7 +26,8 @@ public sealed partial class Coordinator
                     weeklyPct = au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
                     costUsd = au?.CostUsd, usageAt = au?.ObservedAt, usageStale = ev?.Stale ?? true,
                     bandW = ev?.WeeklyBand ?? "unknown", band5 = ev?.FiveHourBand ?? "unknown", exhausted = ev?.Exhausted ?? false,
-                    identityChanged = a.IdentityChangedAt is not null, signIn = SignInState(a), sharesWith = SameIdentity(a.Id).Select(id => Accounts[id].Alias).ToList(),
+                    identityChanged = a.IdentityChangedAt is not null, identityRevision = a.IdentityRevision, previousEmail = a.IdentityChangedAt is null ? null : a.PreviousEmail,
+                    billingScope = a.VerifiedPrincipal is null ? "unverified" : SameIdentity(a.Id).Any() ? "shared" : "verified", signIn = SignInState(a), sharesWith = SameIdentity(a.Id).Select(id => Accounts[id].Alias).ToList(),
                 };
             }).ToList();
             if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, claude = ClaudeDto() };
@@ -83,12 +84,20 @@ public sealed partial class Coordinator
                 kind = acc.Kind == AccountKind.ApiKey ? "api" : "subscription",
                 fiveHourPct = u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
+                fiveHourAt = u?.FiveHourSeenAt, weeklyAt = u?.WeeklySeenAt,
+                providerBlock = ProviderBlocks.TryGetValue(accId, out var pb) ? new { kind = pb.Kind.ToString(), text = Refusals.Explain(pb.Kind), retryAt = pb.RetryAt, manual = !pb.ClearsByTime } : null,
                 cost = acc.Kind == AccountKind.ApiKey ? CostFor(accId, ActiveProjectLocked(ws), ActiveRunLocked(ws)) : null,
                 stale = uev?.Stale ?? true, band5 = uev?.FiveHourBand ?? "unknown", bandW = uev?.WeeklyBand ?? "unknown", hint90 = uev?.Hint90 ?? false,
                 exhausted = uev?.Exhausted ?? false, explanations = uev?.Explanations ?? [],
                 needsDecision = (uev?.NeedsAnswer ?? []).OrderBy(d => d == UsageEvaluator.Shown(uev!.NeedsAnswer) ? 0 : 1)
                     .Select(d => new { d.Id, kind = d.Kind == "week" ? "weekly" : d.Kind, d.ResetAt, d.TriggerPct }).ToList(),
                 affected = Missions.Values.Count(m => m.AccountId == accId && m.Status == MissionStatus.Open && m.Holds.Any(h => h.StartsWith("usage"))),
+                affectedProjects = Missions.Values.Where(m => m.AccountId == accId && m.Status == MissionStatus.Open && m.Holds.Any(h => h.StartsWith("usage")))
+                    .GroupBy(m => m.ProjectId).Select(g => new
+                    {
+                        projectId = g.Key, name = Path.GetFileName(Projects[g.Key].Path.TrimEnd('\\')), owned = Projects[g.Key].OwnerAccountId == accId,
+                        tabs = g.OrderBy(m => m.TabNumber).Select(m => new { missionId = m.Id, tab = m.TabNumber, title = m.Title, background = Workspace(accId).Tabs.All(t => t.MissionId != m.Id), running = RunFor(m.Id) is not null }).ToList(),
+                    }).ToList(),
             };
             var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.bandW }).ToList();
             var notices = Notices.Values.Where(n => n.AccountId == accId && !(n.Resolved && Now - n.Created > TimeSpan.FromDays(2)))

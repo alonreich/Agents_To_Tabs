@@ -93,9 +93,11 @@ function applyTheme() {
   document.documentElement.classList.toggle("reduced-motion", !!S?.settings?.reducedMotion);
 }
 
-function usageBar(label: string, pct: number | null | undefined, band: string, reset: string | null | undefined, title: string) {
+function usageBar(label: string, pct: number | null | undefined, band: string, reset: string | null | undefined, title: string, seenAt?: string | null) {
   const v = pct ?? null;
-  const spoken = `${title}: ${v === null ? "no reading yet" : `${Math.round(v)}% used`}${reset ? `, resets ${new Date(reset).toLocaleString()}` : ""}`;
+  const seen = seenAt ? `, reading from ${new Date(seenAt).toLocaleTimeString()}` : "";
+  const spoken = `${title}: ${v === null ? "no reading yet" : `${Math.round(v)}% used`}${seen}${reset ? `, resets ${new Date(reset).toLocaleString()}` : ""}`;
+  title = spoken;
   return h("div", { class: `usage ${band}`, title, tabindex: 0, role: "meter", "aria-label": spoken, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": v === null ? undefined : Math.round(v), "aria-valuetext": spoken },
     h("span", { class: "u-label" }, label),
     h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
@@ -165,8 +167,11 @@ function renderHeader() {
         h("span", { class: "u-val" }, `${money(c.session)} tab · ${money(c.workspace)} ${c.days ?? 7}d`)));
     }
     else header.append(
-      usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window"),
-      usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance"));
+      usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
+      usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance", u.weeklyAt));
+    if (u.providerBlock) header.append(h("span", { class: "hold needs", role: "status", title: u.providerBlock.text },
+      u.providerBlock.manual ? "Provider refused · paused" : `Provider asked to wait${u.providerBlock.retryAt ? ` · retry ${localTime(u.providerBlock.retryAt)}` : ""}`,
+      u.providerBlock.manual && h("button", { class: "link", onclick: () => act("provider.recheck") }, " Recheck")));
     header.append(h("span", { class: "muted small", title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
       u.observedAt ? (u.stale ? `stale · read ${relTime(u.observedAt)}` : `read ${relTime(u.observedAt)}`) : "no reading yet"));
     const t = activeTab();
@@ -281,6 +286,12 @@ function renderBanners() {
       h("div", { class: "grow" },
         h("strong", null, d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} usage at ${Math.round(d.triggerPct)}%`),
         h("div", null, `${u.affected} session(s) are paused before their next step. ${weekly ? "The weekly allowance" : "The 5-hour window"} resets ${d.resetAt ? `in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()})` : "at an unknown time"}.${more > 0 ? ` ${more} more usage warning(s) wait after this one.` : ""}`),
+        (u.affectedProjects ?? []).length > 0 && h("ul", { class: "small affected" }, ...(u.affectedProjects ?? []).map((p: any) => h("li", null,
+          h("strong", null, p.name), ": ", p.tabs.map((x: any) => `Tab ${x.tab}${x.background ? " (background)" : ""}`).join(", "),
+          p.owned && h("button", { class: "link", title: "Review a handover of this project's work, with a preview", onclick: () => {
+            const t = S.tabs.find((x: any) => x.projectId === p.projectId);
+            if (t) openHandover(S, t, toast); else goToMission(p.tabs[0].missionId).then((g) => { if (g) openHandover(S, g, toast); });
+          } }, " Hand over…")))),
         h("label", { class: "small" }, auto, " Resume automatically after this reset")),
       !u.exhausted && h("button", { dataset: { fk: "usage-continue" }, onclick: () => answer("continue") }, "Continue anyway"),
       h("button", { class: "primary", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover")); else answer("handover"); } }, "Pause and hand over…")));
@@ -779,6 +790,7 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     case "handover-open": call("handover.open", { projectId: arg }); break;
     case "reclaim": act("reclaim", { projectId: arg }); break;
     case "retry-start": act("retryStart", { missionId: arg }); break;
+    case "recheck-provider": act("provider.recheck"); break;
     case "finder": openFinder(S, toast, focusActive); break;
     case "usage-decision": closeDrawer(); break;
     case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "History" : undefined); break;

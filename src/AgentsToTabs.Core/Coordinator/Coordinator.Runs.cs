@@ -721,11 +721,11 @@ public sealed partial class Coordinator
         if (outcome == "Failed")
         {
             var err = Str(p, "error") ?? Str(p, "error_message") ?? p.ToString();
-            if (err.Contains("usage limit", StringComparison.OrdinalIgnoreCase) || err.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-                || err.Contains("quota", StringComparison.OrdinalIgnoreCase) || err.Contains("limit reached", StringComparison.OrdinalIgnoreCase))
-            {
+            var (kind, retry) = Refusals.Classify(err, Accounts[run.AccountId].Kind == AccountKind.ApiKey);
+            if (kind == RefusalKind.SubscriptionLimit)
                 RecordUsage(new UsageObservation { AccountId = run.AccountId, ObservedAt = Now, Source = "provider-refusal", ProviderRefused = true });
-            }
+            else if (kind != RefusalKind.None)
+                BlockProviderLocked(run.AccountId, kind, retry);
         }
         if (run.StopRequested && outcome == "Interrupted") { }
         SetRunState(run, RunState.Ready);
@@ -924,5 +924,54 @@ public sealed partial class Coordinator
         p.Grants.RemoveAll(ended.Contains);
         SaveProject(p);
         LogEvent("grants-ended", p.OwnerAccountId, null, null, new { ids = ended.Select(g => g.Id).ToList() });
+    }
+
+    internal readonly Dictionary<string, ProviderBlock> ProviderBlocks = new();
+
+    internal void BlockProviderLocked(string accountId, RefusalKind kind, TimeSpan? retry)
+    {
+        var prior = ProviderBlocks.GetValueOrDefault(accountId);
+        var attempts = prior is not null && prior.Kind == kind ? prior.Attempts + 1 : 1;
+        var b = new ProviderBlock { AccountId = accountId, Kind = kind, Since = prior?.Since ?? Now, Attempts = attempts };
+        if (b.ClearsByTime) b.RetryAt = Now + Refusals.Backoff(retry ?? TimeSpan.FromSeconds(60), attempts);
+        ProviderBlocks[accountId] = b;
+        Db.Put("provider-block", accountId, accountId, b);
+        foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open)) Hold(m.Id, HoldKinds.ProviderRefused);
+        AddNotice(new Notice
+        {
+            AccountId = accountId, Kind = b.ClearsByTime ? "info" : "failure", Actionable = !b.ClearsByTime, GroupKey = "provider-" + accountId,
+            Headline = b.ClearsByTime ? "Provider asked to wait · work paused briefly" : "Provider refused requests · work paused",
+            Sentence = Refusals.Explain(kind) + (b.RetryAt is { } at ? $" Next try at {TimeZoneInfo.ConvertTime(at, Zone):HH:mm:ss}." : ""),
+            ActionLabel = b.ClearsByTime ? null : kind == RefusalKind.Authentication ? "Reconnect" : "Recheck",
+            Action = b.ClearsByTime ? null : kind == RefusalKind.Authentication ? "accounts" : "recheck-provider:" + accountId,
+        }, toast: accountId == ActiveAccountId);
+        LogEvent("provider-refused", accountId, null, null, new { kind = kind.ToString(), b.RetryAt, attempts });
+    }
+
+    internal void ReleaseProviderBlockLocked(string accountId, string why)
+    {
+        if (!ProviderBlocks.Remove(accountId)) return;
+        Db.Delete("provider-block", accountId);
+        foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) Release(m.Id, HoldKinds.ProviderRefused);
+        foreach (var n in Notices.Values.Where(n => n.GroupKey == "provider-" + accountId && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+        LogEvent("provider-block-cleared", accountId, null, null, new { why });
+    }
+
+    internal void ExpireProviderBlocksLocked()
+    {
+        foreach (var b in ProviderBlocks.Values.Where(b => b.ClearsByTime && b.RetryAt <= Now).ToList()) ReleaseProviderBlockLocked(b.AccountId, "retry time reached");
+    }
+
+    public OpResult RecheckProvider(string accountId)
+    {
+        lock (_gate)
+        {
+            if (!ProviderBlocks.TryGetValue(accountId, out var b)) return OpResult.Success(message: "Nothing is blocked for this account.");
+            if (b.Kind == RefusalKind.Authentication && Accounts.TryGetValue(accountId, out var acc) && acc.Kind == AccountKind.ApiKey && ApiKeyFor(acc) is null)
+                return OpResult.Fail("No API key is saved for this account. Add it again in Settings › Accounts.");
+            ReleaseProviderBlockLocked(accountId, "owner recheck");
+        }
+        Changed();
+        return OpResult.Success(message: "Resumed. If the provider refuses again, the work pauses again and nothing is lost.");
     }
 }

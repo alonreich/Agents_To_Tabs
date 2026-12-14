@@ -25,10 +25,11 @@ public static class HoldKinds
     public const string StopEdit = "stop-edit";
     public const string DeliveryUncertain = "delivery-uncertain";
     public const string Transfer = "transfer";
+    public const string ProviderRefused = "provider-refused";
 
     public static readonly string[] DisplayOrder =
     [
-        DeliveryUncertain, Ownership, Transfer, Billing, UsageExhausted, UsageWeekly, UsageFiveHour,
+        DeliveryUncertain, Ownership, Transfer, Billing, ProviderRefused, UsageExhausted, UsageWeekly, UsageFiveHour,
         StopEdit, Review, Conflict, Dependency, Permissions, Restart, ManualPause
     ];
 
@@ -48,6 +49,7 @@ public static class HoldKinds
         StopEdit => "Queue paused after Stop & Edit",
         DeliveryUncertain => "Check delivery of the last prompt",
         Transfer => "Ownership transfer in progress",
+        ProviderRefused => "Paused: the provider refused requests for this account",
         _ => hold,
     };
 }
@@ -63,6 +65,9 @@ public sealed class Account
     public string? ProtectedApiKey { get; set; }
     public string? VerifiedPrincipal { get; set; }
     public DateTimeOffset? IdentityChangedAt { get; set; }
+    public string? ConfirmedPrincipal { get; set; }
+    public string? PreviousEmail { get; set; }
+    public long IdentityRevision { get; set; }
     public string? Email { get; set; }
     public string? BillingKind { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -253,6 +258,8 @@ public sealed class UsageObservation
     public DateTimeOffset? FiveHourReset { get; set; }
     public double? WeeklyPct { get; set; }
     public DateTimeOffset? WeeklyReset { get; set; }
+    public DateTimeOffset? FiveHourSeenAt { get; set; }
+    public DateTimeOffset? WeeklySeenAt { get; set; }
     public double? ContextPct { get; set; }
     public double? CostUsd { get; set; }
     public double? SpendPct { get; set; }

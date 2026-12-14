@@ -392,6 +392,7 @@ public class AuditRemainingTests
         f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, SpendPct = 5 });
         var acc = f.C.GetAccount(a)!;
         acc.VerifiedPrincipal = "api-key:previous";
+        acc.ConfirmedPrincipal = "api-key:previous";
         f.C.SaveAccount(acc);
         lock (f.C.GateForTests) f.C.VerifyAccountLocked(acc);
         Assert.NotNull(acc.IdentityChangedAt);

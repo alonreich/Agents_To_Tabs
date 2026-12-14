@@ -442,12 +442,22 @@ public sealed partial class Coordinator
                 RecordUsage(copy, shared: false);
             }
         if (LatestUsage.TryGetValue(obs.AccountId, out var prev) && prev.ObservedAt > obs.ObservedAt) return;
+        if (obs.FiveHourPct is not null) obs.FiveHourSeenAt ??= obs.ObservedAt;
+        if (obs.WeeklyPct is not null) obs.WeeklySeenAt ??= obs.ObservedAt;
         if (prev is not null && !obs.ProviderRefused)
         {
-            obs.FiveHourPct ??= prev.FiveHourReset > Now ? prev.FiveHourPct : null;
-            obs.FiveHourReset ??= prev.FiveHourReset > Now ? prev.FiveHourReset : null;
-            obs.WeeklyPct ??= prev.WeeklyReset > Now ? prev.WeeklyPct : null;
-            obs.WeeklyReset ??= prev.WeeklyReset > Now ? prev.WeeklyReset : null;
+            if (obs.FiveHourPct is null && prev.FiveHourReset > Now)
+            {
+                obs.FiveHourPct = prev.FiveHourPct;
+                obs.FiveHourReset ??= prev.FiveHourReset;
+                obs.FiveHourSeenAt = prev.FiveHourSeenAt;
+            }
+            if (obs.WeeklyPct is null && prev.WeeklyReset > Now)
+            {
+                obs.WeeklyPct = prev.WeeklyPct;
+                obs.WeeklyReset ??= prev.WeeklyReset;
+                obs.WeeklySeenAt = prev.WeeklySeenAt;
+            }
         }
         LatestUsage[obs.AccountId] = obs;
         Db.Exec("INSERT INTO usage_obs(account_id, at, json) VALUES($a,$t,$j)", ("$a", obs.AccountId), ("$t", obs.ObservedAt.ToUnixTimeMilliseconds()), ("$j", Storage.Json.Serialize(obs)));
@@ -463,6 +473,10 @@ public sealed partial class Coordinator
         foreach (var d in UsageDecisions.Skip(before)) SaveDecision(d);
         foreach (var d in ev.Cleared) SaveDecision(d);
         var usageHolds = new[] { HoldKinds.UsageFiveHour, HoldKinds.UsageWeekly, HoldKinds.UsageExhausted };
+        if (ProviderBlocks.ContainsKey(accountId))
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open)) Hold(m.Id, HoldKinds.ProviderRefused);
+        if (Accounts.TryGetValue(accountId, out var acct) && acct.IdentityChangedAt is not null)
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open)) Hold(m.Id, HoldKinds.Billing);
         foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open))
         {
             foreach (var h in usageHolds)
@@ -530,7 +544,6 @@ public sealed partial class Coordinator
             lock (_gate)
             {
                 foreach (var proj in Projects.Values.Where(x => x.Grants.Count > 0)) PruneGrantsLocked(proj);
-                TrimEvidence();
                 foreach (var r in Runs.Values.Where(r => StillStopping(r) && r.StillStoppingAnnounced != r.StopRequestedAt))
                 {
                     r.StillStoppingAnnounced = r.StopRequestedAt;
@@ -542,6 +555,7 @@ public sealed partial class Coordinator
             {
                 if (ShuttingDown) return;
                 TrimEvidence();
+                ExpireProviderBlocksLocked();
                 if (RefreshEmailsLocked()) changed = true;
                 foreach (var accId in Accounts.Keys) EvaluateUsageLocked(accId);
 

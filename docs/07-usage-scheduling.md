@@ -4,16 +4,26 @@ Source: `src/AgentsToTabs.Core/Domain/UsageDecisions.cs`, `Scheduler.cs`, `Depen
 
 ## Usage source
 
-Claude Code's status line JSON (via the hook exe, every 30 s): `rate_limits.five_hour/seven_day.used_percentage` + `resets_at`, `context_window.used_percentage`, `cost.total_cost_usd`. Subscription percentages appear only after the first API response of a session. `RecordUsage` dedupes and carries forward the latest observation per account. Provider refusals detected at turn end count as exhaustion.
+Claude Code's status line JSON (via the hook exe, every 30 s): `rate_limits.five_hour/seven_day.used_percentage` + `resets_at`, `context_window.used_percentage`, `cost.total_cost_usd`. Subscription percentages appear only after the first API response of a session. `RecordUsage` ignores out-of-order samples and carries forward a metric only while its window is open; each metric keeps its own reading time (`FiveHourSeenAt`, `WeeklySeenAt`), so an inherited value can never prove a reset. Verified identities that share a principal (`SameIdentity`) receive the same observation and decisions; unverified profiles never share.
+
+## Provider refusals (`Domain/Refusals.cs`)
+
+`Refusals.Classify` sorts a turn-end failure into SubscriptionLimit (counts as exhaustion), ApiSpendCap, Billing, Authentication, Throttle or Connectivity. All but SubscriptionLimit create a persisted per-account `ProviderBlock` (`provider-block` docs) and a `provider-refused` hold on every open mission of that account, including missions created later. Throttle and Connectivity clear on tick after the retry-after time (or 60 s / 30 s) with doubling backoff up to 1 h. Spend cap, billing and sign-in failures need **Recheck** (`RecheckProvider`, bridge `provider.recheck`); a later successful event does not clear them.
 
 ## Decision rules (`UsageEvaluator.Evaluate`)
 
-1. **Exhaustion wins** (≥ 100 % or provider refusal): `usage-exhausted` hold; Continue is not allowed; no new transfer.
+1. **Exhaustion wins** (≥ 100 % or subscription-limit refusal): `usage-exhausted` hold; Continue is not allowed; no new transfer.
 2. **Weekly ≥ `WeeklyThreshold` (98 %)**, any distance to reset: decision required (`usage-week` hold).
 3. **5-hour ≥ `FiveHourThreshold` (95 %) with ≥ `FiveHourMinRemainingHours` (2 h) left** (or unknown reset): decision required (`usage-5h` hold).
 4. `Hint90` between 90 % and the threshold (no hold).
 - One decision per window (`SameWindow` tolerance 15 min; unknown boundary = same window, so a second Continue is never granted by a moved estimate).
-- A fresh observation after the recorded reset that shows a new window or a value below the trigger clears **only that window's** decision.
+- A fresh observation after the recorded reset that shows a new window or a value below the trigger clears **only that window's** decision; the metric's own reading time must be after the reset.
+- The decision banner lists every affected project and tab, background tabs included (snapshot `usage.affectedProjects`).
+
+## Identity and removal
+
+- `VerifyAccountLocked` compares the signed-in principal with `Account.ConfirmedPrincipal`. A change adds a `billing` hold, drops usage figures, bumps `IdentityRevision` and records `PreviousEmail`; signing back into the confirmed identity releases it. `ConfirmBilling(accountId, revision)` refuses a stale revision.
+- `PlanRemoval` lists running workers, unknown deliveries, queued prompts, drafts, owned projects, unfinished transfers and blockers. `ReleaseProject` (owner only, nothing running, no transfer) clears ownership and grants, archives the account's sessions there and cancels their queue. `RemoveAccount` refuses while any blocker remains, then archives sessions, cancels queued prompts and deletes the account in one transaction; project files are never touched.
 - Readings older than 5 min are stale: existing holds are kept, nothing new is decided.
 - `AnswerUsage(continue|handover, autoResume)`; with auto-resume off, missions get `manual-pause` when the hold clears.
 

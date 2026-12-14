@@ -893,4 +893,277 @@ public class R2Tests
         Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(rb.Id)!.Holds);
         Assert.Contains(HoldKinds.Dependency, f.C.GetMission(mb)!.Holds.Concat(f.C.GetMission(mb)!.DependsOn.Where(d => !d.Satisfied).Select(_ => HoldKinds.Dependency)));
     }
+
+    private static UsageEvaluation Eval(double? five, double? remainingMin, double? week, List<UsageDecision>? decisions = null)
+    {
+        var now = new DateTimeOffset(2026, 5, 4, 9, 0, 0, TimeSpan.Zero);
+        var obs = new UsageObservation
+        {
+            AccountId = "a", ObservedAt = now, FiveHourPct = five, WeeklyPct = week,
+            FiveHourReset = remainingMin is { } r ? now.AddMinutes(r) : null, WeeklyReset = now.AddDays(3),
+        };
+        return UsageEvaluator.Evaluate("a", obs, now, new AppSettings(), decisions ?? []);
+    }
+
+    [Theory]
+    [InlineData(94.9, 300.0, 10.0, false, false)]
+    [InlineData(95.0, 119.0, 10.0, false, false)]
+    [InlineData(95.0, 120.0, 10.0, true, false)]
+    [InlineData(10.0, 300.0, 97.9, false, false)]
+    [InlineData(10.0, 300.0, 98.0, false, true)]
+    [InlineData(96.0, 200.0, 99.0, true, true)]
+    public void R2_25_ThresholdBoundaries(double five, double remaining, double week, bool fiveHold, bool weekHold)
+    {
+        var ev = Eval(five, remaining, week);
+        Assert.Equal(fiveHold, ev.Holds.Contains(HoldKinds.UsageFiveHour));
+        Assert.Equal(weekHold, ev.Holds.Contains(HoldKinds.UsageWeekly));
+    }
+
+    [Fact]
+    public void R2_25_UnknownResetHoldsCautiouslyAndHundredIsExhausted()
+    {
+        Assert.Contains(HoldKinds.UsageFiveHour, Eval(95, null, 10).Holds);
+        var ev = Eval(100, 60, 10);
+        Assert.True(ev.Exhausted);
+        Assert.Contains(HoldKinds.UsageExhausted, ev.Holds);
+    }
+
+    [Fact]
+    public void R2_25_AnsweringOneDecisionLeavesTheOtherInEffect()
+    {
+        var decisions = new List<UsageDecision>();
+        var ev = Eval(96, 200, 99, decisions);
+        Assert.Equal(2, ev.NeedsAnswer.Count);
+        var week = ev.NeedsAnswer.Single(d => d.Kind == "week");
+        UsageEvaluator.Answer([week], UsageDecisionState.Continue, true);
+        var after = Eval(96, 200, 99, decisions);
+        Assert.DoesNotContain(HoldKinds.UsageWeekly, after.Holds);
+        Assert.Contains(HoldKinds.UsageFiveHour, after.Holds);
+        Assert.True(decisions.Single(d => d.Kind == "5h").AutoResume);
+    }
+
+    [Fact]
+    public void R2_25_DecisionCoversBackgroundMissionsInEveryProject()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        var m2 = f.NewMission(a, f.ProjectB.Path);
+        var tab = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m2);
+        Assert.True(f.C.CloseView(tab.ViewId, "background").Result.Ok);
+        lock (f.C.GateForTests)
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, FiveHourPct = 96, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 10, WeeklyReset = f.Clock.AddDays(3) });
+        Assert.Contains(HoldKinds.UsageFiveHour, f.C.GetMission(m1)!.Holds);
+        Assert.Contains(HoldKinds.UsageFiveHour, f.C.GetMission(m2)!.Holds);
+    }
+
+    [Fact]
+    public void R2_22_InheritedWeeklyKeepsItsOwnTimeAndCannotProveAReset()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var t0 = f.Clock;
+        lock (f.C.GateForTests)
+        {
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = t0, FiveHourPct = 20, FiveHourReset = t0.AddHours(4), WeeklyPct = 99, WeeklyReset = t0.AddMinutes(30) });
+            f.Clock = t0.AddMinutes(10);
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, FiveHourPct = 25, FiveHourReset = t0.AddHours(4) });
+        }
+        var u = f.C.LatestUsage[a];
+        Assert.Equal(t0, u.WeeklySeenAt);
+        Assert.Equal(t0.AddMinutes(10), u.FiveHourSeenAt);
+        var decision = new UsageDecision { AccountId = "x", Kind = "week", ResetAt = t0.AddMinutes(30), TriggerPct = 98 };
+        var later = new UsageObservation { AccountId = "x", ObservedAt = t0.AddMinutes(40), FiveHourPct = 25, FiveHourSeenAt = t0.AddMinutes(40), WeeklyPct = 5, WeeklySeenAt = t0, WeeklyReset = t0.AddDays(7) };
+        var ev = UsageEvaluator.Evaluate("x", later, t0.AddMinutes(41), new AppSettings(), [decision]);
+        Assert.Empty(ev.Cleared);
+        later.WeeklySeenAt = t0.AddMinutes(40);
+        ev = UsageEvaluator.Evaluate("x", later, t0.AddMinutes(41), new AppSettings(), [decision]);
+        Assert.Single(ev.Cleared);
+    }
+
+    [Fact]
+    public void R2_22_OutOfOrderSampleIsIgnored()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        lock (f.C.GateForTests)
+        {
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, FiveHourPct = 50, FiveHourReset = f.Clock.AddHours(2) });
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock.AddMinutes(-5), FiveHourPct = 10, FiveHourReset = f.Clock.AddHours(2) });
+        }
+        Assert.Equal(50, f.C.LatestUsage[a].FiveHourPct);
+    }
+
+    [Theory]
+    [InlineData("Invalid API key · Please run /login", false, RefusalKind.Authentication)]
+    [InlineData("Your credit balance is too low to access the Anthropic API", true, RefusalKind.Billing)]
+    [InlineData("You have reached your specified API usage limits", true, RefusalKind.ApiSpendCap)]
+    [InlineData("Claude usage limit reached. Your limit will reset at 5pm", false, RefusalKind.SubscriptionLimit)]
+    [InlineData("429 rate_limit_error: please try again in 30 seconds", true, RefusalKind.Throttle)]
+    [InlineData("API Error: fetch failed (ECONNRESET)", false, RefusalKind.Connectivity)]
+    [InlineData("Tool failed: file not found", false, RefusalKind.None)]
+    public void R2_24_RefusalsAreClassifiedSeparately(string error, bool api, RefusalKind expected)
+    {
+        Assert.Equal(expected, Refusals.Classify(error, api).Kind);
+    }
+
+    [Fact]
+    public void R2_24_ThrottleUsesTheRetryTime()
+    {
+        var (_, retry) = Refusals.Classify("429: try again in 30 seconds", true);
+        Assert.Equal(TimeSpan.FromSeconds(30), retry);
+        Assert.Equal(TimeSpan.FromSeconds(60), Refusals.Backoff(TimeSpan.FromSeconds(30), 2));
+    }
+
+    [Fact]
+    public async Task R2_24_ApiSpendCapPausesUntilRecheckAndSuccessDoesNotClearIt()
+    {
+        FakeTerminal? term = null;
+        using var f = new CoordinatorFixture((_, _) => term = new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.ApiKey, "K", "sk-ant-" + new string('b', 60)).Id!;
+        var m = f.NewMission(a, f.ProjectA.Path);
+        var run = f.C.StartRun(m, false).Id!;
+        var cid = f.C.GetMission(m)!.ConversationId;
+        await f.C.HookForTests(run, new { hook_event_name = "SessionStart", session_id = cid, source = "startup", cwd = f.ProjectA.Path });
+        await f.C.HookForTests(run, new { hook_event_name = "StopFailure", session_id = cid, error = "You have reached your specified API usage limits" });
+        Assert.Contains(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+        Assert.DoesNotContain(HoldKinds.UsageExhausted, f.C.GetMission(m)!.Holds);
+        await f.C.StatusForTests(run, new { cost = new { total_cost_usd = 1.0 } });
+        await f.C.HookForTests(run, new { hook_event_name = "Stop", session_id = cid });
+        f.Clock = f.Clock.AddHours(3);
+        f.C.TickForTests();
+        Assert.Contains(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+        var m2 = f.NewMission(a, f.ProjectA.Path);
+        f.C.TickForTests();
+        Assert.Contains(HoldKinds.ProviderRefused, f.C.GetMission(m2)!.Holds);
+        Assert.True(f.C.RecheckProvider(a).Ok);
+        Assert.DoesNotContain(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+        await f.C.ShutdownAsync();
+    }
+
+    [Fact]
+    public async Task R2_24_ThrottleReleasesByItselfAfterTheRetryTime()
+    {
+        var (f, _, m, run, _, _) = await ReadyRun();
+        using var _f = f;
+        await f.C.HookForTests(run, new { hook_event_name = "StopFailure", session_id = f.C.GetMission(m)!.ConversationId, error = "429 Too Many Requests, try again in 30 seconds" });
+        Assert.Contains(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+        f.Clock = f.Clock.AddSeconds(20);
+        f.C.TickForTests();
+        Assert.Contains(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+        f.Clock = f.Clock.AddSeconds(15);
+        f.C.TickForTests();
+        Assert.DoesNotContain(HoldKinds.ProviderRefused, f.C.GetMission(m)!.Holds);
+    }
+
+    private static void SignIn(CoordinatorFixture f, string accountId, string uuid)
+    {
+        var dir = f.C.Accounts[accountId].ConfigDir!;
+        File.WriteAllText(Path.Combine(dir, ".claude.json"), "{\"oauthAccount\":{\"accountUuid\":\"" + uuid + "\",\"emailAddress\":\"" + uuid + "@example.invalid\"}}");
+        lock (f.C.GateForTests) f.C.VerifyAccountLocked(f.C.Accounts[accountId]);
+    }
+
+    [Fact]
+    public void R2_26_IdentityChangeHoldsWorkAndRestoringTheOldSignInReleasesIt()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        SignIn(f, a, "uuid-old");
+        var m = f.NewMission(a, f.ProjectA.Path);
+        SignIn(f, a, "uuid-new");
+        Assert.Contains(HoldKinds.Billing, f.C.GetMission(m)!.Holds);
+        var m2 = f.NewMission(a, f.ProjectA.Path);
+        f.C.TickForTests();
+        Assert.Contains(HoldKinds.Billing, f.C.GetMission(m2)!.Holds);
+        Assert.Equal("uuid-old@example.invalid", f.C.Accounts[a].PreviousEmail);
+        SignIn(f, a, "uuid-old");
+        Assert.DoesNotContain(HoldKinds.Billing, f.C.GetMission(m)!.Holds);
+        Assert.Null(f.C.Accounts[a].IdentityChangedAt);
+    }
+
+    [Fact]
+    public void R2_26_StaleConfirmationIsRejectedAndUnrelatedHoldsStay()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        SignIn(f, a, "uuid-1");
+        var m = f.NewMission(a, f.ProjectA.Path);
+        f.C.Hold(m, HoldKinds.ManualPause);
+        SignIn(f, a, "uuid-2");
+        var seen = f.C.Accounts[a].IdentityRevision;
+        SignIn(f, a, "uuid-3");
+        Assert.False(f.C.ConfirmBilling(a, seen).Ok);
+        Assert.Contains(HoldKinds.Billing, f.C.GetMission(m)!.Holds);
+        Assert.True(f.C.ConfirmBilling(a, f.C.Accounts[a].IdentityRevision).Ok);
+        Assert.DoesNotContain(HoldKinds.Billing, f.C.GetMission(m)!.Holds);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        Assert.False(f.C.ConfirmBilling(a).Ok);
+        SignIn(f, a, "uuid-3");
+        Assert.DoesNotContain(HoldKinds.Billing, f.C.GetMission(m)!.Holds);
+    }
+
+    [Fact]
+    public void R2_23_SharedAllowancePausesBothProfilesButNotADistinctOne()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
+        var c = f.C.AddAccount(AccountKind.Subscription, "C").Id!;
+        var d = f.C.AddAccount(AccountKind.Subscription, "D").Id!;
+        SignIn(f, a, "same");
+        SignIn(f, b, "same");
+        SignIn(f, c, "other");
+        using var pc = new TempDir();
+        using var pd = new TempDir();
+        var ma = f.NewMission(a, f.ProjectA.Path);
+        var mb = f.NewMission(b, f.ProjectB.Path);
+        var mc = f.NewMission(c, pc.Path);
+        var md = f.NewMission(d, pd.Path);
+        lock (f.C.GateForTests)
+            f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, FiveHourPct = 10, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 99, WeeklyReset = f.Clock.AddDays(2) });
+        Assert.Contains(HoldKinds.UsageWeekly, f.C.GetMission(ma)!.Holds);
+        Assert.Contains(HoldKinds.UsageWeekly, f.C.GetMission(mb)!.Holds);
+        Assert.DoesNotContain(HoldKinds.UsageWeekly, f.C.GetMission(mc)!.Holds);
+        Assert.DoesNotContain(HoldKinds.UsageWeekly, f.C.GetMission(md)!.Holds);
+        Assert.True(f.C.AnswerUsage(a, "continue", true).Ok);
+        Assert.DoesNotContain(HoldKinds.UsageWeekly, f.C.GetMission(mb)!.Holds);
+        Assert.Single(f.C.UsageDecisions, x => x.AccountId == b && x.State == UsageDecisionState.Continue);
+        Assert.Empty(f.C.SameIdentity(d));
+    }
+
+    [Fact]
+    public void R2_27_RemovalPlanListsBlockersAndReleaseThenRemoveWorks()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.ApiKey, "K", "sk-ant-" + new string('c', 60)).Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
+        var m = QueueStopped(f, a);
+        var plan = f.C.PlanRemoval(a)!;
+        Assert.Single(plan.OwnedProjects);
+        Assert.Equal(1, plan.QueuedPrompts);
+        Assert.Contains(plan.Blockers, x => x.Contains("owns"));
+        Assert.False(f.C.RemoveAccount(a, false).Ok);
+        Assert.True(f.C.Accounts.ContainsKey(a));
+        Assert.False(f.C.ReleaseProject(plan.OwnedProjects[0].ProjectId, b).Ok);
+        Assert.True(f.C.ReleaseProject(plan.OwnedProjects[0].ProjectId, a).Ok);
+        Assert.Equal(MissionStatus.Archived, f.C.GetMission(m)!.Status);
+        Assert.All(f.C.Queue.Values.Where(q => q.MissionId == m), q => Assert.Equal(QueueState.Canceled, q.State));
+        Assert.Empty(f.C.PlanRemoval(a)!.Blockers);
+        Assert.True(f.C.RemoveAccount(a, false).Ok);
+        Assert.False(f.C.Accounts.ContainsKey(a));
+        Assert.True(Directory.Exists(f.ProjectA.Path));
+        Assert.True(f.C.ClaimProject(f.ProjectA.Path, b).Ok);
+    }
+
+    [Fact]
+    public async Task R2_27_RunningOrUncertainWorkBlocksRemoval()
+    {
+        var (f, a, m, run, _, _) = await ReadyRun();
+        using var _f = f;
+        var plan = f.C.PlanRemoval(a)!;
+        Assert.Equal(1, plan.RunningWorkers);
+        Assert.Contains(plan.Blockers, x => x.Contains("running"));
+        Assert.False(f.C.RemoveAccount(a, false).Ok);
+    }
 }

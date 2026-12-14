@@ -394,11 +394,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             (a.running + a.waiting) > 0 && h("span", { class: "badge" }, `${a.running} running${a.waiting ? ` · ${a.waiting} waiting` : ""}`)),
           h("div", { class: `email ${a.email || a.kind === "ApiKey" ? "" : "pending"}` }, accountWho(a)),
           a.identityChanged && h("div", { class: "banner warn" },
-            h("p", null, `This profile is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose.`),
+            h("p", null, `This profile was signed in as ${a.previousEmail ?? "another account"} and is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose. If you resume, the new sign-in pays for this profile's sessions from now on.`),
             h("div", { class: "actions" },
-              h("button", { class: "primary", onclick: async () => { await call("accounts.confirmBilling", { accountId: a.id }); toast(`${a.alias}: new sign-in confirmed. Sessions can continue.`, "success"); dlg.remove(); } }, "Use this sign-in and resume"),
+              h("button", { class: "primary", onclick: async () => { const r = await call("accounts.confirmBilling", { accountId: a.id, revision: a.identityRevision }); if (!r.ok) { toast(r.error ?? "Not confirmed", "failure"); return; } toast(`${a.alias}: new sign-in confirmed. Sessions can continue.`, "success"); dlg.remove(); } }, "Use this sign-in and resume"),
               h("button", { onclick: () => toast("Sign in again in one of this account's tabs (type /login), then come back here.", "info") }, "I will sign in again"))),
           a.sharesWith?.length > 0 && h("p", { class: "warn-text small" }, `Same sign-in as ${a.sharesWith.join(", ")}: they share one allowance, so usage limits pause both.`),
+          a.billingScope === "unverified" && a.kind !== "ApiKey" && h("p", { class: "muted small" }, "Not yet known which allowance this profile uses. Do not count it as extra capacity until it is signed in and verified."),
           h("div", { class: "quota" },
             weeklyMeter(a, "Weekly"),
             a.kind !== "ApiKey" && a.weeklyReset && h("span", { class: "muted small" }, `resets ${new Date(a.weeklyReset).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`),
@@ -407,13 +408,27 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, "Switch to"),
             h("button", {
-              class: "danger", onclick: () => {
+              class: "danger", onclick: async () => {
+                const plan = (await call<any>("accounts.removalPlan", { accountId: a.id })).data;
+                if (!plan) { toast("This account no longer exists.", "failure"); return; }
                 const c = modal(`Remove account ${a.alias}?`, h("div", null,
-                  h("p", null, a.kind === "ApiKey" ? "The saved API key is deleted. To use it again you must enter it again." : "Its sign-in profile stays on disk. Project files are not touched."),
+                  h("p", null, plan.credentials),
+                  h("p", { class: "muted" }, plan.keeps),
+                  h("p", { class: "muted small" }, `${plan.openSessions} open session(s) · ${plan.queuedPrompts} queued prompt(s) · ${plan.drafts} draft(s)`),
+                  plan.ownedProjects.length > 0 && h("div", null, h("strong", null, "Projects it owns"),
+                    h("ul", null, ...plan.ownedProjects.map((p: any) => h("li", null, `${p.name} · ${p.sessions} open session(s)${p.running ? " · running" : ""} `,
+                      a.id === S.activeAccountId && h("button", { class: "link", title: "Give up ownership. Its sessions are archived; the folder is not changed and any account can open it later.", onclick: async () => {
+                        const r = await call("projects.release", { projectId: p.projectId });
+                        toast(r.ok ? r.message ?? "Released" : r.error ?? "Not released", r.ok ? "success" : "failure");
+                        if (r.ok) c.remove();
+                      } }, "Release"),
+                      a.id === S.activeAccountId && h("button", { class: "link", title: "Move sessions to another account with a preview", onclick: () => { c.remove(); dlg.remove(); const t = S.tabs.find((x: any) => x.projectId === p.projectId); if (t) openTransfer(S, t, toast); else toast("Open a tab of that project first.", "info"); } }, "Transfer…"))))),
+                  a.id !== S.activeAccountId && plan.ownedProjects.length > 0 && h("p", { class: "muted small" }, "Switch to this account to release or transfer its projects."),
+                  plan.blockers.length > 0 && h("div", { class: "banner warn" }, ...plan.blockers.map((b: string) => h("div", null, b))),
                   h("div", { class: "actions" },
                     h("button", { class: "primary", onclick: () => c.remove() }, "Cancel"),
                     h("button", {
-                      class: "danger", onclick: async () => {
+                      class: "danger", disabled: plan.blockers.length > 0, onclick: async () => {
                         const r = await call("accounts.remove", { accountId: a.id, removeCredentials: false });
                         c.remove();
                         toast(r.ok ? "Account removed from this app" : r.error ?? "Not removed", r.ok ? "success" : "failure");

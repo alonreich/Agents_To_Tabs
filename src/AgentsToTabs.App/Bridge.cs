@@ -203,7 +203,7 @@ public sealed class Bridge : IDisposable
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.confirmBilling", "reclaim", "state", "theme"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme"];
 
     private string? Guard(string name, JsonElement a)
     {
@@ -313,6 +313,7 @@ public sealed class Bridge : IDisposable
             case "stop": return _c.Stop(S(a, "missionId"), B(a, "edit"));
             case "resumeQueue": return _c.ResumeQueue(S(a, "missionId"));
             case "external.confirmClosed": return _c.ConfirmExternalClosed(S(a, "missionId"));
+            case "provider.recheck": return _c.RecheckProvider(Acc);
             case "retryStart": return await Task.Run(() => _c.RetryStart(S(a, "missionId")));
             case "stopEdit.resume": return _c.ResumeAfterStopEdit(S(a, "missionId"));
             case "stopEdit.cancel": return _c.CancelCorrection(S(a, "missionId"));
@@ -376,7 +377,9 @@ public sealed class Bridge : IDisposable
                 if (sw.Ok && _owner is MainWindow mw) await mw.OnAccountSwitched();
                 return sw;
             case "accounts.remove": return _c.RemoveAccount(S(a, "accountId"), B(a, "removeCredentials"));
-            case "accounts.confirmBilling": _c.ConfirmBilling(S(a, "accountId")); return OpResult.Success();
+            case "accounts.removalPlan": return _c.PlanRemoval(S(a, "accountId"));
+            case "projects.release": return _c.ReleaseProject(S(a, "projectId"), Acc);
+            case "accounts.confirmBilling": return _c.ConfirmBilling(S(a, "accountId"), a.TryGetProperty("revision", out var rv) && rv.TryGetInt64(out var rev) ? rev : null);
             case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"), SN(a, "decisionId"));
 
             case "handover.prepare": return _c.PrepareHandover(S(a, "projectId"), SL(a, "missionIds"));
