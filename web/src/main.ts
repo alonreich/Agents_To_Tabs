@@ -1,4 +1,4 @@
-import { call, on, send } from "./bridge";
+import { call, on, send, setViewResolver } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry } from "./dom";
 import { TerminalView, setTerminalTheme } from "./terminal";
 import { PromptEditor, modal } from "./editor";
@@ -52,6 +52,12 @@ function toastAction(text: string, label: string, fn: () => void) {
   if (label === "Undo") pendingUndo = { el, fn: run };
   autoDismiss(el, 15000, () => { if (pendingUndo?.el === el) pendingUndo = null; });
 }
+
+setViewResolver((missionId) => {
+  const active = S?.tabs.find((x: any) => x.viewId === activeViewId);
+  if (active?.missionId === missionId) return active.viewId;
+  return S?.tabs.find((x: any) => x.missionId === missionId && x.role !== "Mirror")?.viewId;
+});
 
 async function act(name: string, args: Record<string, unknown> = {}, okText?: string) {
   const r = await call(name, args);
@@ -137,7 +143,15 @@ function renderHeader() {
   header.append(h("img", { src: "icon.png", class: "logo", alt: "" }), accountSwitcher());
   const u = S.usage;
   if (u) {
-    if (u.kind === "api") header.append(h("div", { class: "usage api", title: "Estimated cost of the most recent session reported by Claude Code. It is not an account total; API usage is billed per request." }, h("span", { class: "u-label" }, "Session cost (est.)"), h("span", { class: "u-val" }, u.costUsd != null ? `$${u.costUsd.toFixed(2)}` : "—")));
+    if (u.kind === "api") {
+      const c = u.cost ?? {};
+      const money = (v: number | null | undefined) => v != null ? `$${Number(v).toFixed(2)}` : "not reported";
+      header.append(h("div", {
+        class: "usage api",
+        title: `Estimates from Claude Code's status line, in ${c.currency ?? "USD"}. This tab's session: ${money(c.session)}. This project: ${money(c.project)}. This account in this app, last ${c.days ?? 7} days: ${money(c.workspace)}. Your real bill comes from the API console and may differ.`,
+      }, h("span", { class: "u-label" }, "Spend (est.)"),
+        h("span", { class: "u-val" }, `${money(c.session)} tab · ${money(c.workspace)} ${c.days ?? 7}d`)));
+    }
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window"),
       usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance"));
@@ -297,6 +311,7 @@ function ensurePane(t: any): Pane {
     toast,
     toastAction,
     viewId: () => t.viewId,
+    isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
   const title = h("div", { class: "titlerow" });
@@ -635,6 +650,7 @@ function renderWork() {
     p.root.classList.toggle("hidden", t.viewId !== activeViewId);
     p.term.leaseGen = t.leaseGen;
     if (p.term.term.options.screenReaderMode !== !!S.settings.screenReader) p.term.term.options.screenReaderMode = !!S.settings.screenReader;
+    p.editor.setMirror(t.role === "Mirror");
     p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14 });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");

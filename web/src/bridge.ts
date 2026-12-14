@@ -1,5 +1,3 @@
-// Typed request/response channel to the host. The renderer holds no authority: the host rechecks everything.
-
 export interface Res<T = any> {
   ok: boolean;
   error?: string | null;
@@ -32,8 +30,15 @@ if (webview) {
   });
 }
 
+let viewResolver: ((missionId: string) => string | undefined) | null = null;
+export function setViewResolver(fn: (missionId: string) => string | undefined) { viewResolver = fn; }
+
 export function call<T = any>(name: string, args: Record<string, unknown> = {}): Promise<Res<T>> {
   if (!webview) return Promise.resolve({ ok: false, error: "Host unavailable" });
+  if (args.viewId === undefined && typeof args.missionId === "string" && viewResolver) {
+    const v = viewResolver(args.missionId);
+    if (v) args = { ...args, viewId: v };
+  }
   const id = nextId++;
   return new Promise((resolve) => {
     pending.set(id, resolve);
@@ -41,7 +46,6 @@ export function call<T = any>(name: string, args: Record<string, unknown> = {}):
   });
 }
 
-/** Fire-and-forget; no response expected. */
 export function send(name: string, args: Record<string, unknown> = {}) {
   webview?.postMessage({ id: 0, name, args });
 }

@@ -242,11 +242,12 @@ public sealed partial class Coordinator
         && !Runs.Values.Any(r => r.MissionId == m.Id && r.Live)
         && !(m.LastRunEndedAt is { } ended && File.GetLastWriteTimeUtc(m.ExternalTranscript) <= ended.UtcDateTime.AddSeconds(2));
 
-    public OpResult AddGrant(string projectId, Grant g)
+    public OpResult AddGrant(string projectId, Grant g, string? actingAccountId = null)
     {
         lock (_gate)
         {
             if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
+            if (actingAccountId is not null && p.OwnerAccountId != actingAccountId) return OpResult.Fail("Only the account that owns this project can change its access.");
             if (g.Kind == "folder")
             {
                 if (!Directory.Exists(g.Target)) return OpResult.Fail("Folder not found.");
@@ -270,11 +271,12 @@ public sealed partial class Coordinator
         return OpResult.Success(g.Id, g.Kind == "folder" ? "Applies to new actions now; running processes pick up extra folders after restart." : null);
     }
 
-    public OpResult RevokeGrant(string projectId, string grantId)
+    public OpResult RevokeGrant(string projectId, string grantId, string? actingAccountId = null)
     {
         lock (_gate)
         {
             if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
+            if (actingAccountId is not null && p.OwnerAccountId != actingAccountId) return OpResult.Fail("Only the account that owns this project can change its access.");
             p.Grants.RemoveAll(g => g.Id == grantId);
             SaveProject(p);
         }

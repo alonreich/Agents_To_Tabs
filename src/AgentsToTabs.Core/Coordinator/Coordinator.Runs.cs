@@ -41,7 +41,7 @@ public sealed partial class Coordinator
                 Lease = lease, OwnerGeneration = p.OwnerGeneration,
             };
             Runs[runId] = run;
-            foreach (var v in Workspace(m.AccountId).Tabs.Where(t => t.MissionId == m.Id))
+            foreach (var v in Workspace(m.AccountId).Tabs.Where(t => t.MissionId == m.Id).OrderBy(t => t.Role == ViewRole.Controller ? 0 : 1).ToList())
                 v.Role = lease.Attach(v.ViewId) ? ViewRole.Controller : ViewRole.Mirror;
             if (m.Mode == PermissionMode.Turbo) m.TurboRunId = runId;
             m.Interrupted = false;
@@ -120,7 +120,10 @@ public sealed partial class Coordinator
                 else Reservations[key] = res with { Uncertain = true, Expires = Now.AddMinutes(1) };
             }
             Runs.TryRemove(run.RunId, out _);
-            foreach (var v in Workspaces.Values.SelectMany(w => w.Tabs).Where(t => t.MissionId == run.MissionId)) v.Role = ViewRole.Controller;
+            var keep = run.Lease.ControllerViewId;
+            var views = Workspaces.Values.SelectMany(w => w.Tabs).Where(t => t.MissionId == run.MissionId).ToList();
+            if (keep is null || views.All(t => t.ViewId != keep)) keep = views.FirstOrDefault()?.ViewId;
+            foreach (var v in views) v.Role = v.ViewId == keep ? ViewRole.Controller : ViewRole.Mirror;
             try { if (run.SettingsPath is not null) File.Delete(run.SettingsPath); } catch { }
             StopCaptureIfUnusedLocked(run.ProjectId);
         }
@@ -219,7 +222,13 @@ public sealed partial class Coordinator
             var (ws, v) = FindView(viewId);
             if (v is null) return OpResult.Fail("Unknown view.");
             var run = RunFor(v.MissionId);
-            if (run is null) { v.Role = ViewRole.Controller; return OpResult.Success(); }
+            if (run is null)
+            {
+                foreach (var t in ws!.Tabs.Where(t => t.MissionId == v.MissionId)) t.Role = t.ViewId == viewId ? ViewRole.Controller : ViewRole.Mirror;
+                SaveWorkspace(ws);
+                Changed();
+                return OpResult.Success(viewId);
+            }
             var gen = run.Lease.TakeControl(viewId);
             foreach (var t in ws!.Tabs.Where(t => t.MissionId == v.MissionId))
                 t.Role = t.ViewId == viewId ? ViewRole.Controller : ViewRole.Mirror;
@@ -756,6 +765,7 @@ public sealed partial class Coordinator
         {
             run.StatusObserved = true;
             if (obs.ContextPct is not null && Missions.TryGetValue(run.MissionId, out var m)) RunContext[run.MissionId] = (obs.ContextPct, obs.CostUsd);
+            if (obs.CostUsd is { } cumulative) RecordCostLocked(run, cumulative, obs.ObservedAt);
             RecordUsage(obs);
         }
         Changed();
@@ -865,4 +875,14 @@ public sealed partial class Coordinator
         lock (_gate) Captures.TryGetValue(projectId, out cap);
         if (cap is not null) _ = Task.Run(() => { try { cap.Reconcile("manual rescan"); } catch { } Changed(); });
     }
+
+    internal void RecordCostLocked(Run run, double cumulative, DateTimeOffset at)
+    {
+        var existing = Db.Get<CostSegment>("cost", run.RunId);
+        var seg = CostLedger.Observe(existing, run.AccountId, run.ProjectId, run.MissionId, run.RunId, cumulative, at);
+        Db.Put("cost", seg.Key, seg.AccountId, seg);
+    }
+
+    internal CostTotals CostFor(string accountId, string? projectId, string? runId) =>
+        CostLedger.Totals(Db.All<CostSegment>("cost", accountId), accountId, projectId, runId, Now);
 }

@@ -129,3 +129,62 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | 54 Instruction evidence | V | `F54_InstructionStatusFollowsEvidence`, `F54_ExcludedAndDetectedWithoutRun` |
 | 56 Lines and checkpoints | V | `F56_CheckpointRestoresWholeFileAndExpires`, `F56_CheckpointApplyRefusesStalePreview`, `F56_SelectedLineUndoKeepsOtherLines` |
 
+
+## R2 audit (50 items, started 14 Dec 2026)
+
+Statuses: **Verified**, **Implemented, awaiting verification**, **Partially implemented**, **Blocked**, **Already satisfied with evidence**.
+"Verified" needs the end-to-end pass condition (desktop, CLI fixture or VM evidence). No item is Verified yet: the desktop, fake-CLI and installer layers of R2-50 do not exist yet.
+Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
+
+| ID | Item | Status | Changed / evidence | Still needed |
+|---|---|---|---|---|
+| R2-01 | Project Mode trustworthy | Blocked | Project mode is labeled "policy-enforced, not an OS sandbox" | Windows containment prototype and disposable-profile test |
+| R2-02 | Network direction | Partially implemented | Download / send grants (first audit) | Mediated network boundary, local endpoint fixture |
+| R2-03 | Git within approved repos | Partially implemented | Push only to the project's own remote (first audit) | Disposable bare-repo fixture for push, fetch, redirect |
+| R2-04 | Grants removed on ownership change | Implemented, awaiting verification | `Reclaim` always clears grants, checks source, destination and generation; `CommitTransfer` stores `CommittedGeneration`. `R2_04_ReturningOwnerInheritsNoGrants`, `R2_04_RecipientThirdAccountAndDoubleReclaimAreRejected`, `R2_04_OldTransferCannotBeReclaimedAfterOwnershipMovedOn`, `R2_04_ExternalReturnClearsGrants` | Restart journey in the desktop host |
+| R2-05 | Mirrors read-only | Implemented, awaiting verification | One host check (`MissionMutations`, `MutationProblem`) for every session change, stopped sessions too; one controller per mission survives run exit; closing a mirror never stops the worker; mirror editor is read-only. `R2_05_EveryMutationIsRefusedFromAMirror` (each mutation, running and stopped), `R2_05_StoppedSessionKeepsOneControllerAndTakeControlMovesIt`, `R2_05_ControllerSurvivesRunExitAndClosingAMirrorKeepsTheWorker` | Real WebView2 keyboard and paste test |
+| R2-06 | Authorize each request | Partially implemented | Grant add / revoke need the current owner (`R2_04_ReturningOwnerInheritsNoGrants`) | Typed request schemas, window identity, snapshot scoping review, stale-response rejection |
+| R2-07 | Protection and readiness | Partially implemented | `ProtectionVerified`, Claude readiness states (first audit) | Fake-CLI proof per state |
+| R2-08 | Windows-user separation | Blocked | Private folder ACL and instance lock (first audit) | Second Windows user on a VM |
+| R2-09 | Diagnostics privacy | Partially implemented | Redacted command logging (first audit) | Canary scan of logs, events and exports |
+| R2-10 | Permission lifetimes | Partially implemented | Grant scopes persistent / session / once | One lifetime resolver and expiry tests |
+| R2-11 | Exact queued prompt match | Partially implemented | Unmatched prompt turns a pending dispatch into "delivery unknown" (second audit) | Fake-CLI interleaving journey |
+| R2-12 | Honest Stop | Partially implemented | `StopUnconfirmed`, `ConfirmStopped` (second audit) | Fake-CLI kill-timing matrix |
+| R2-13 | Paste vs typing collision | Partially implemented | `TerminalLineDirty` check | Desktop keyboard test |
+| R2-14 | Stop & Edit | Partially implemented | Stop with edit | Resume-remaining path and test |
+| R2-15 | Start eligible stopped missions | Partially implemented | Queue start reasons (first audit) | Tick-driven start test |
+| R2-16 | First writer protected | Partially implemented | Reservations deny a second writer (second audit) | Full-operation lifetime test |
+| R2-17 | Duplicate external writers | Partially implemented | External resume detection | Process-level fixture |
+| R2-18 | Reconnect without lost output | Partially implemented | Resync queue, eviction marker (second audit) | Renderer replay test |
+| R2-19 | Verify completion before dependents | Partially implemented | Wait-for dependencies | Busy-completion test |
+| R2-20 | Dependencies through transfer | Partially implemented | Selective transfer | Dependency mapping test |
+| R2-21 | Meaningful API spend | Implemented, awaiting verification | `CostLedger` sums cumulative readings per run (reset-safe, ordered, per currency, 7 days); header shows tab and 7-day account totals. `R2_21_CumulativeReadingsAreNotDoubleCounted` (1, 1, 3 + 2 = 5), `R2_21_ResetsStaleReadingsAccountsAndMissingValues`, `R2_21_StatusLineCostFeedsTheLedger` | Fake-CLI status-line journey |
+| R2-22 | Usage freshness | Partially implemented | Stale flag and reading time | Freshness wording tests |
+| R2-23 | Duplicate billing identities | Partially implemented | Verified principal | Private coordination test |
+| R2-24 | Limit recovery | Partially implemented | Usage evaluator | API vs subscription reset tests |
+| R2-25 | Account-wide near-limit decision | Partially implemented | Usage decisions | Multi-project decision test |
+| R2-26 | Identity changes visible | Partially implemented | Sign-in state | Identity-change notice test |
+| R2-27 | Account removal guidance | Partially implemented | Native removal confirmation | Project release flow |
+| R2-28 | Single-file handover | Partially implemented | Full goal, files, verification commands, notes (second audit) | Handover file review |
+| R2-29 | Stale transfer approvals | Partially implemented | Preview hash | Expiry test |
+| R2-30 | Handwritten handover notes | Partially implemented | `HandoverNotes` (second audit) | Overwrite protection test |
+| R2-31 | Interrupted handovers | Partially implemented | `ReconcileTransfers` | Crash-point tests |
+| R2-32 | Copy & Go for closed tabs | Partially implemented | Cards and clipboard | Closed-tab delivery |
+| R2-33 | Who changed a file | Partially implemented | After-hash attribution (second audit) | Concurrent writer fixture |
+| R2-34 | Undo while running | Partially implemented | Undo needs the controlling view (R2-05 check) | Running-session undo test |
+| R2-35 | Open the clicked historical edit | Partially implemented | File link chooser (second audit) | Renderer test |
+| R2-36 | Retained history reachable | Partially implemented | History list | Paging test |
+| R2-37 | Line selection and checkpoints | Partially implemented | `F56_*` tests | Desktop journey |
+| R2-38 | Crash during multi-file restore | Partially implemented | Restore sets | Restart recovery test |
+| R2-39 | Seven-day cleanup, adaptive storage | Partially implemented | `Retention` (second audit) | Eight-day simulated workload |
+| R2-40 | Lossless Notepad++ sync | Partially implemented | Draft sync | Live Notepad++ test (optional tool) |
+| R2-41 | Conflict comparison | Partially implemented | Conflict resolver | Renderer test |
+| R2-42 | Drafts persist before transitions | Partially implemented | Autosave | Transition matrix test |
+| R2-43 | Room to type | Partially implemented | Layout | Renderer size checks |
+| R2-44 | Controls reachable | Partially implemented | Menus | Keyboard reachability test |
+| R2-45 | Navigate without stealing focus | Partially implemented | Go now / Stay here (second audit) | Desktop focus test |
+| R2-46 | Settings have effect | Partially implemented | `F53_RestoreTabsSettingIsHonored` | One test per setting |
+| R2-47 | Useful notifications | Partially implemented | Notices | Notification review |
+| R2-48 | Turbo matches the process | Partially implemented | Mode shown per run | Fake-CLI mode proof |
+| R2-49 | Beginner first prompt | Partially implemented | Onboarding readiness (second audit) | Clean-VM walkthrough, human tester |
+| R2-50 | Prove the product works | Partially implemented | Test seams, `FakeTerminal`, renderer checks, `R2Tests` | Fake-CLI fixture, desktop and installer layers, Release run, journeys 1-12 |

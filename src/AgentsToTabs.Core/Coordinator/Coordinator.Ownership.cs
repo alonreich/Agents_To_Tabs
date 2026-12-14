@@ -18,6 +18,7 @@ public sealed class TransferRecord
     public string PreviewHash { get; set; } = "";
     public string? ExpectedFileHash { get; set; }
     public long SourceGeneration { get; set; }
+    public long CommittedGeneration { get; set; }
     public bool ResumeSelected { get; set; } = true;
     public bool ResumeRemainingOnReturn { get; set; }
     public Dictionary<string, string> Received { get; set; } = [];
@@ -313,6 +314,7 @@ public sealed partial class Coordinator
 
             Db.InTransaction(() => {
             p.OwnerGeneration++;
+            x.CommittedGeneration = p.OwnerGeneration;
             p.Grants.Clear();
             if (x.DestAccountId is null)
             {
@@ -387,13 +389,15 @@ public sealed partial class Coordinator
     {
         TransferRecord? x;
         List<Run> destRuns;
+        string? previousOwner;
+        long previousGeneration;
         lock (_gate)
         {
-            var p = Projects[projectId];
+            if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
             x = Db.All<TransferRecord>("transfer").Where(t => t.ProjectId == projectId && t.Stage == "committed").OrderByDescending(t => t.Created).FirstOrDefault();
-            if (x is null && p.OwnerAccountId == toAccountId && p.TransferState == "None") return OpResult.Fail("Already owned by this account.");
-            if (x is not null && toAccountId != x.SourceAccountId && toAccountId != p.OwnerAccountId) return OpResult.Fail("Only the account that handed this project over can reclaim it.");
-            if (x is null && p.TransferState == "ExternalOwner" && toAccountId != p.OwnerAccountId) return OpResult.Fail("Only the account that handed this project over can reclaim it.");
+            if (ReclaimProblem(p, x, toAccountId) is { } problem) return OpResult.Fail(problem);
+            previousOwner = p.OwnerAccountId;
+            previousGeneration = p.OwnerGeneration;
             destRuns = Runs.Values.Where(r => r.ProjectId == projectId && r.Live && r.AccountId != toAccountId).ToList();
             foreach (var r in destRuns) r.StopRequested = true;
         }
@@ -403,10 +407,12 @@ public sealed partial class Coordinator
         {
             if (destRuns.Any(r => Runs.ContainsKey(r.RunId))) return OpResult.Fail("A destination process did not stop. Ownership unchanged.");
             var p = Projects[projectId];
+            if (p.OwnerAccountId != previousOwner || p.OwnerGeneration != previousGeneration)
+                return OpResult.Fail("The project changed while it was being reclaimed. Nothing was changed; try again.");
+            p.Grants.Clear();
             p.OwnerAccountId = toAccountId;
             p.TransferState = "None";
             p.ExternalOwnerNote = null;
-            if (p.OwnerAccountId != toAccountId) p.Grants.Clear();
             p.OwnerGeneration++;
             SaveProject(p);
             RestartCaptureLocked(p.Id);
@@ -440,6 +446,17 @@ public sealed partial class Coordinator
         }
         Changed();
         return OpResult.Success();
+    }
+
+    private static string? ReclaimProblem(Project p, TransferRecord? x, string toAccountId)
+    {
+        if (p.TransferState == "ExternalOwner")
+            return toAccountId == p.OwnerAccountId ? null : "Only the account that handed this project over can reclaim it.";
+        if (x is null) return p.OwnerAccountId == toAccountId ? "Already owned by this account." : "There is no transfer of this project to undo.";
+        if (toAccountId != x.SourceAccountId) return "Only the account that handed this project over can reclaim it.";
+        if (p.OwnerAccountId != x.DestAccountId || (x.CommittedGeneration > 0 && p.OwnerGeneration != x.CommittedGeneration))
+            return "The project changed hands again after that transfer. Ask its current owner to transfer it back.";
+        return null;
     }
 
     internal void ReconcileTransfers()

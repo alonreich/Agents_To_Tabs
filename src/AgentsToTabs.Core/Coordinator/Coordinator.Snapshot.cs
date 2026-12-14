@@ -39,7 +39,7 @@ public sealed partial class Coordinator
                 var m = Missions[t.MissionId];
                 var p = Projects[m.ProjectId];
                 var run = RunFor(m.Id);
-                var role = run is null ? ViewRole.Controller : run.Lease.IsController(t.ViewId) ? ViewRole.Controller : ViewRole.Mirror;
+                var role = ViewIsControllerLocked(t) ? ViewRole.Controller : ViewRole.Mirror;
                 var queue = Queue.Values.Where(q => q.MissionId == m.Id && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State) || q.State == QueueState.DeliveryUncertain))
                     .OrderBy(q => q.Order).Select(q => new { q.Id, preview = Preview(QueueText(q)), state = q.State.ToString(), q.Revision, q.Priority, q.Origin }).ToList();
                 var recent = Queue.Values.Where(q => q.MissionId == m.Id && QueueMachine.IsTerminal(q.State)).OrderByDescending(q => q.FinishedAt).Take(8)
@@ -76,6 +76,7 @@ public sealed partial class Coordinator
                 kind = acc.Kind == AccountKind.ApiKey ? "api" : "subscription",
                 fiveHourPct = u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
+                cost = acc.Kind == AccountKind.ApiKey ? CostFor(accId, ActiveProjectLocked(ws), ActiveRunLocked(ws)) : null,
                 stale = uev?.Stale ?? true, band5 = uev?.FiveHourBand ?? "unknown", bandW = uev?.WeeklyBand ?? "unknown", hint90 = uev?.Hint90 ?? false,
                 exhausted = uev?.Exhausted ?? false, explanations = uev?.Explanations ?? [],
                 needsDecision = (uev?.NeedsAnswer ?? []).OrderBy(d => d == UsageEvaluator.Shown(uev!.NeedsAnswer) ? 0 : 1)
@@ -107,6 +108,12 @@ public sealed partial class Coordinator
         capabilities = Capabilities.Select(c => new { c.Name, c.Available, c.Evidence }).ToList(),
         readiness = ClaudeReadiness(),
     };
+
+    private string? ActiveProjectLocked(AccountWorkspace ws) =>
+        ws.Tabs.FirstOrDefault(t => t.ViewId == ws.ActiveViewId) is { } v && Missions.TryGetValue(v.MissionId, out var m) ? m.ProjectId : null;
+
+    private string? ActiveRunLocked(AccountWorkspace ws) =>
+        ws.Tabs.FirstOrDefault(t => t.ViewId == ws.ActiveViewId) is { } v ? RunFor(v.MissionId)?.RunId : null;
 
     public sealed record Readiness(string State, string Message);
 

@@ -20,6 +20,7 @@ export interface EditorHost {
   toast(text: string, kind?: string): void;
   toastAction(text: string, label: string, fn: () => void): void;
   viewId(): string;
+  isMirror(): boolean;
 }
 
 export class PromptEditor {
@@ -33,6 +34,8 @@ export class PromptEditor {
   private draftTabs = h("div", { class: "ed-drafts" });
   private wrap = new Compartment();
   private font = new Compartment();
+  private lock = new Compartment();
+  private mirror = false;
   private applied = { wrap: true, fontSize: 14 };
   private applying = false;
   private lastSendKey = 0;
@@ -50,6 +53,7 @@ export class PromptEditor {
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           placeholder("Write the next instruction. Enter adds a line · Ctrl+Enter sends or queues · Ctrl+S saves"),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
+          this.lock.of([]),
           keymap.of([
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Mod-s", run: () => { this.save(true); return true; }, preventDefault: true },
@@ -190,7 +194,7 @@ export class PromptEditor {
   private async openNpp() {
     if (!this.draft) return;
     await this.save(true);
-    const r = await call("openNpp", { draftId: this.draft.id });
+    const r = await call("openNpp", { draftId: this.draft.id, viewId: this.host.viewId() });
     if (!r.ok) this.host.toast(r.error ?? "Notepad++ unavailable", "failure");
   }
 
@@ -253,6 +257,15 @@ export class PromptEditor {
   }
 
   setWrap(on: boolean) { this.view.dispatch({ effects: this.wrap.reconfigure(on ? EditorView.lineWrapping : []) }); }
+  setMirror(on: boolean) {
+    if (on === this.mirror) return;
+    this.mirror = on;
+    this.view.dispatch({ effects: this.lock.reconfigure(on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
+    this.el.classList.toggle("read-only", on);
+    for (const b of this.el.querySelectorAll<HTMLButtonElement>(".ed-head button")) b.disabled = on;
+    this.setStatus(on ? "Mirror · read-only. Take control to write." : "Ready");
+  }
+
   applySettings(opts: { wrap: boolean; fontSize: number }) {
     if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize) return;
     this.applied = { ...opts };

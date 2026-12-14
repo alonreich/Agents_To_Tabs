@@ -325,6 +325,7 @@ public sealed partial class Coordinator
     {
         var ws = Workspace(m.AccountId);
         var v = new WorkspaceView { MissionId = m.Id, Role = role };
+        if (RunFor(m.Id) is null && ws.Tabs.Any(t => t.MissionId == m.Id && t.Role == ViewRole.Controller)) v.Role = ViewRole.Mirror;
         ws.Tabs.Add(v);
         if (activate || ws.ActiveViewId is null) ws.ActiveViewId = v.ViewId;
         if (RunFor(m.Id) is { } run)
@@ -418,8 +419,10 @@ public sealed partial class Coordinator
             var (ws, v) = FindView(viewId);
             if (ws is null || v is null) return OpResult.Fail("Unknown tab.");
             var run = RunFor(v.MissionId);
+            var wasController = ViewIsControllerLocked(v);
             var idx = ws.Tabs.IndexOf(v);
             ws.Tabs.Remove(v);
+            if (run is null && wasController && ws.Tabs.FirstOrDefault(t => t.MissionId == v.MissionId) is { } heir) heir.Role = ViewRole.Controller;
             ws.ClosedStack.Add(Json.Clone(v));
             if (ws.ClosedStack.Count > 50) ws.ClosedStack.RemoveAt(0);
             if (ws.ActiveViewId == viewId)
@@ -431,7 +434,7 @@ public sealed partial class Coordinator
                 var stillViewed = run.Lease.Views.Count > 0;
                 var hasWork = run.Busy || run.State == RunState.AwaitingInput
                     || Queue.Values.Any(q => q.MissionId == v.MissionId && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
-                if (choice == "stop") stopRun = run;
+                if (choice == "stop" && wasController) stopRun = run;
                 else if (choice != "background" && !stillViewed && !hasWork) retire = run;
             }
         }

@@ -4,6 +4,12 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, first increment (R2-04, R2-05, R2-21, part of R2-06)
+- R2-04: `Reclaim` validates through `ReclaimProblem` (only the source account, only while the destination still owns it at `TransferRecord.CommittedGeneration`), re-checks owner and generation after stopping destination runs, and always clears `Project.Grants`.
+- R2-06: `AddGrant` / `RevokeGrant` take the acting account; the bridge passes it, so only the current owner changes access.
+- R2-05: `Coordinator.MissionMutations` plus `MissionOf` / `MutationProblem` replace the bridge `ControllerOnly` tables. Stopped missions keep one controller view (`OpenViewLocked`, `TakeControl`, run exit); `ViewIsControllerLocked` feeds the snapshot. `CloseView(..., "stop")` from a mirror only closes the tab. UI: `setViewResolver` adds the view id to mission calls; `PromptEditor.setMirror` makes the editor read-only.
+- R2-21: `Domain/CostLedger.cs` (`CostSegment` per run, stored in table `cost`), `RecordCostLocked`, `CostFor`; snapshot `usage.cost` has session, project and 7-day totals.
+
 ### Implementation audit, second batch (03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56)
 - Renderer checks reuse one Edge profile (`%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`, `launch_persistent_context`). Each fresh profile ran Edge's blank-password check, logging a failed Windows sign-in (4625) per run.
 - Test seams: `ITerminal` (`TerminalWorker` implements it), `CoordinatorOptions.TerminalFactory`, `HookForTests`/`StatusForTests`, `GateForTests`; `CoordinatorFixture(terminal)`. New `AuditRemainingTests` (41 tests) and renderer checks "23".

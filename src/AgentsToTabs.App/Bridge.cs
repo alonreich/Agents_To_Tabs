@@ -203,14 +203,6 @@ public sealed class Bridge : IDisposable
 
     private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.confirmBilling", "reclaim", "state", "theme"];
 
-    private static readonly HashSet<string> ControllerOnly =
-    [
-        "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "reopenMission", "waitFor", "removeWait", "archive",
-        "restoreApply", "restoreSet.apply", "checkpoint.create", "checkpoint.apply",
-    ];
-
-    private static readonly HashSet<string> QueueControllerOnly = ["editQueued", "cancelQueued", "resolveDelivery", "restoreQueued"];
-
     private string? Guard(string name, JsonElement a)
     {
         if (Unscoped.Contains(name) || a.ValueKind != JsonValueKind.Object) return null;
@@ -219,10 +211,8 @@ public sealed class Bridge : IDisposable
         foreach (var (arg, kind) in Owned)
             if (SN(a, arg) is { Length: > 0 } id && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
         if (L(a, "changeId") is var ch && ch != 0 && !_c.BelongsTo(acc, "change", ch.ToString())) return "This change belongs to another account or expired.";
-        if (_isMain && ControllerOnly.Contains(name) && SN(a, "missionId") is { } mid) return _c.ControlProblem(acc, mid, SN(a, "viewId"));
-        if (_isMain && QueueControllerOnly.Contains(name)) return _c.QueueControlProblem(acc, S(a, "queueId"), SN(a, "viewId"));
-        if (_isMain && name == "reorderQueue") return _c.ControlProblem(acc, S(a, "missionId"), SN(a, "viewId"));
-        if (_isMain && name is "saveDraft" or "discardDraft" or "resolveConflict") return _c.DraftControlProblem(acc, S(a, "draftId"), SN(a, "viewId"));
+        if (_isMain && Coordinator.MissionMutations.Contains(name))
+            return _c.MutationProblem(acc, name, _c.MissionOf(SN(a, "missionId"), SN(a, "draftId"), SN(a, "queueId"), a.TryGetProperty("changeId", out var chProp) && chProp.TryGetInt64(out var chId) ? chId : null, SN(a, "checkpointId")), SN(a, "viewId"));
         return null;
     }
 
@@ -463,8 +453,8 @@ public sealed class Bridge : IDisposable
                 {
                     Kind = SN(a, "kind") ?? "folder", Target = S(a, "target"), Write = B(a, "write"), Scope = SN(a, "scope") ?? "persistent", Direction = SN(a, "direction"),
                 };
-                return _c.AddGrant(S(a, "projectId"), g);
-            case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"));
+                return _c.AddGrant(S(a, "projectId"), g, Acc);
+            case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"), Acc);
             case "cleanupNow": return await Task.Run(_c.RunCleanup);
             case "data.summary": return _c.DataSummary();
             case "data.remove":

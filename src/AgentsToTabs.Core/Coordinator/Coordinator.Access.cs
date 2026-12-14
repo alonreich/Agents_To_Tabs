@@ -36,10 +36,41 @@ public sealed partial class Coordinator
                 if (v.MissionId != missionId) return "This tab shows a different session. Nothing was changed.";
             }
             var run = RunFor(missionId);
-            if (run is null) return null;
-            if (viewId is null) return run.Lease.Views.Count == 0 ? null : "Open this session's tab to do this.";
-            return run.Lease.IsController(viewId) ? null : "This view is a live mirror. Take Control first.";
+            if (viewId is null) return run is null || run.Lease.Views.Count == 0 ? null : "Open this session's tab to do this.";
+            var view = Workspaces[accountId].Tabs.First(t => t.ViewId == viewId);
+            return ViewIsControllerLocked(view) ? null : "This view is a mirror. Take Control first.";
         }
+    }
+
+    internal bool ViewIsControllerLocked(WorkspaceView v) =>
+        RunFor(v.MissionId) is { } run ? run.Lease.IsController(v.ViewId) : v.Role != ViewRole.Mirror;
+
+    public static readonly IReadOnlySet<string> MissionMutations = new HashSet<string>
+    {
+        "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "confirmStopped", "reopenMission", "waitFor", "removeWait",
+        "archive", "rename", "priority", "autoResume", "clearReview", "handover.notes", "restoreApply", "restoreSet.apply", "checkpoint.create",
+        "checkpoint.apply", "reorderQueue", "saveDraft", "discardDraft", "resolveConflict", "openNpp", "editQueued", "cancelQueued",
+        "resolveDelivery", "restoreQueued", "submit",
+    };
+
+    public string? MissionOf(string? missionId, string? draftId, string? queueId, long? changeId, string? checkpointId)
+    {
+        lock (_gate)
+        {
+            if (missionId is not null) return missionId;
+            if (draftId is not null) return Drafts.TryGetValue(draftId, out var d) ? d.MissionId : null;
+            if (queueId is not null) return Queue.TryGetValue(queueId, out var q) ? q.MissionId : null;
+            if (changeId is { } cid) return History.Get(cid)?.MissionId;
+            if (checkpointId is not null) return Db.Get<Checkpoint>("checkpoint", checkpointId)?.MissionId;
+            return null;
+        }
+    }
+
+    public string? MutationProblem(string accountId, string name, string? missionId, string? viewId)
+    {
+        if (!MissionMutations.Contains(name)) return null;
+        if (missionId is null) return "This item no longer exists. Nothing was changed.";
+        return ControlProblem(accountId, missionId, viewId);
     }
 
     public string? RunAccount(string runId) => Runs.TryGetValue(runId, out var r) ? r.AccountId : null;
