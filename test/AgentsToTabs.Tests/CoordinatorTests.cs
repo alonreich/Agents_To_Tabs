@@ -13,6 +13,7 @@ public sealed class CoordinatorFixture : IDisposable
     public TempDir ProjectB { get; } = new();
     public Coordinator C { get; }
     public DateTimeOffset Clock = new(2026, 5, 4, 9, 0, 0, TimeSpan.Zero);
+    public int? ForeignClaude = 0;
 
     public CoordinatorFixture(Func<string, AgentsToTabs.Core.Claude.LaunchSpec, AgentsToTabs.Core.Terminal.ITerminal>? terminal = null, TimeZoneInfo? zone = null)
     {
@@ -20,7 +21,7 @@ public sealed class CoordinatorFixture : IDisposable
         {
             Paths = new AppPaths(Data.Path), StartTimers = false, HardenFolders = false,
             ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Clock = () => Clock,
-            TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc,
+            TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc, ForeignClaudeProcesses = _ => ForeignClaude,
         });
         C.Start();
     }

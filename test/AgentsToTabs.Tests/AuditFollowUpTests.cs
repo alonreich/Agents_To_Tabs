@@ -235,7 +235,9 @@ public class AuditFollowUpTests
         var plan = c.PrepareTransfer(pid, b, [m], true);
         Assert.True(c.CommitTransfer(plan.Id, plan.Hash, true, false).Result.Ok);
         var received = c.Missions.Values.Single(x => x.TransferredFromMissionId == m);
-        Assert.Contains(HoldKinds.Review, received.Holds);
+        Assert.Contains(HoldKinds.Dependency, received.Holds);
+        c.ClearReviewHold(received.Id);
+        Assert.Contains(HoldKinds.Dependency, c.GetMission(received.Id)!.Holds);
     }
 
     [Fact]

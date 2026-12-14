@@ -23,7 +23,7 @@ public static class Dependencies
         return null;
     }
 
-    public static DependencyLink Link(Mission from, Mission on, string condition = "complete", string? artifactPath = null, string? artifactHash = null)
+    public static DependencyLink Link(Mission from, Mission on, string condition = "complete", string? artifactPath = null, string? artifactHash = null, string? artifactBaseline = null)
     {
         var link = new DependencyLink
         {
@@ -31,6 +31,7 @@ public static class Dependencies
             Condition = condition,
             ArtifactPath = artifactPath,
             ArtifactHash = artifactHash,
+            ArtifactBaseline = artifactBaseline,
             ConditionRevision = on.CompletionRevision,
         };
         from.DependsOn.Add(link);
@@ -38,10 +39,34 @@ public static class Dependencies
         return link;
     }
 
+    public const string LeftBehind = "left-behind";
+
+    public static List<DependencyLink> Remap(Mission source, IReadOnlyDictionary<string, string> sourceToReceived)
+    {
+        var result = new List<DependencyLink>();
+        foreach (var d in source.DependsOn.Where(d => !d.Satisfied))
+        {
+            if (sourceToReceived.TryGetValue(d.OnMissionId, out var mapped))
+                result.Add(new DependencyLink
+                {
+                    OnMissionId = mapped, Condition = d.Condition, ArtifactPath = d.ArtifactPath, ArtifactHash = d.ArtifactHash,
+                    ArtifactBaseline = d.ArtifactBaseline, ConditionRevision = 0,
+                });
+            else
+                result.Add(new DependencyLink
+                {
+                    OnMissionId = LeftBehind + "-" + Guid.NewGuid().ToString("N")[..8], Condition = LeftBehind,
+                    Reason = "Waits for work that stayed with the previous owner · remove this wait when it is no longer needed",
+                });
+        }
+        return result;
+    }
+
     public static bool Reevaluate(Mission m, IReadOnlyDictionary<string, Mission> missions, Func<string, string?>? hashFile = null)
     {
         foreach (var d in m.DependsOn)
         {
+            if (d.Condition == LeftBehind) { d.Satisfied = false; continue; }
             if (!missions.TryGetValue(d.OnMissionId, out var on))
             {
                 d.Satisfied = false;
@@ -52,8 +77,10 @@ public static class Dependencies
             {
                 case "artifact" when d.ArtifactPath is not null:
                     var h = hashFile?.Invoke(d.ArtifactPath);
-                    d.Satisfied = h is not null && (d.ArtifactHash is null || string.Equals(h, d.ArtifactHash, StringComparison.OrdinalIgnoreCase));
-                    d.Reason = d.Satisfied ? "Artifact verified" : "Waiting for verified artifact";
+                    d.Satisfied = h is not null && (d.ArtifactHash is not null
+                        ? string.Equals(h, d.ArtifactHash, StringComparison.OrdinalIgnoreCase)
+                        : !string.Equals(h, d.ArtifactBaseline, StringComparison.OrdinalIgnoreCase));
+                    d.Reason = d.Satisfied ? $"{Path.GetFileName(d.ArtifactPath)} verified" : h is null ? $"Waiting for {Path.GetFileName(d.ArtifactPath)} to exist" : $"Waiting for a new version of {Path.GetFileName(d.ArtifactPath)}";
                     break;
                 default:
                     var done = on.Status == MissionStatus.Completed && on.CompletionRevision > d.ConditionRevision;

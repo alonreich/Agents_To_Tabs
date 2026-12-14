@@ -29,7 +29,10 @@ public sealed partial class Coordinator
             if (p.OwnerAccountId != m.AccountId) return OpResult.Fail("This project is owned by another account.");
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
             if (Claude is null) return OpResult.Fail("Claude Code was not found. Open Settings › Components to choose the installation.");
-            if (m.External && ExternalPossiblyActive(m)) return OpResult.Fail("This conversation may be active in another terminal. Close it there, then recheck.");
+            if (m.External && ExternalActivityFor(m) is var ext && ext != "closed")
+                return OpResult.Fail(ext == "active"
+                    ? "This conversation was written to in the last few minutes, so it is open in another terminal. Close it there, then try again."
+                    : "Claude Code is running in another window and it might be this conversation. Close it there, or choose \"I closed it\" on the tab.");
             if (m.Mode == PermissionMode.Turbo && !m.TurboLaunchApproved) { m.Mode = PermissionMode.Project; SaveMission(m); }
             if (ProtectionProblem(m.Mode) is { } unsupported) return OpResult.Fail(unsupported);
             m.TurboLaunchApproved = false;
@@ -533,7 +536,7 @@ public sealed partial class Coordinator
                     return Deny($"Tab {om.TabNumber} is currently editing {Path.GetFileName(w)} (first writer protected). Do other independent work and retry after it finishes, or ask the user to coordinate.");
                 }
             }
-            foreach (var w in writes)
+            foreach (var w in writes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
                 Reservations[w] = new FileReservation(run.ProjectId, w, m.Id, run.RunId, Now.AddMinutes(2), toolUseId);
             TrimEvidence();
             run.LastFile = writes[0];
@@ -556,7 +559,7 @@ public sealed partial class Coordinator
 
     private static string Trim(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 
-    private void TrimEvidence()
+    internal void TrimEvidence()
     {
         var cutoff = Now.AddMinutes(-10);
         RecentWrites.RemoveAll(w => w.At < cutoff);
@@ -571,7 +574,7 @@ public sealed partial class Coordinator
 
     private void ReleaseReservation(Run run, string full, string? toolUseId)
     {
-        if (Reservations.TryGetValue(full, out var res) && res.RunId == run.RunId && (res.ToolUseId is null || toolUseId is null || res.ToolUseId == toolUseId))
+        if (Reservations.TryGetValue(full, out var res) && res.RunId == run.RunId && (res.ToolUseId is null || res.ToolUseId == toolUseId))
             Reservations.Remove(full);
     }
 

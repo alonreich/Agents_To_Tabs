@@ -605,4 +605,292 @@ public class R2Tests
         Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
         Assert.False(f.C.ResumeAfterStopEdit(m).Ok);
     }
+
+    private static string QueueStopped(CoordinatorFixture f, string a, string text = "queued work")
+    {
+        var m = f.NewMission(a, f.ProjectA.Path);
+        var view = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m).ViewId;
+        Assert.True(f.C.Submit(view, 0, text, null).Ok);
+        return m;
+    }
+
+    [Fact]
+    public void R2_15_EligibleStoppedMissionStartsOnceWithoutAVisibleTab()
+    {
+        var starts = 0;
+        using var f = new CoordinatorFixture((_, _) => { starts++; return new FakeTerminal(); });
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m = QueueStopped(f, a);
+        var tab = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m);
+        Assert.True(f.C.CloseView(tab.ViewId, "background").Result.Ok);
+        f.C.TickForTests();
+        f.C.TickForTests();
+        Assert.Equal(1, starts);
+        Assert.NotNull(f.C.RunFor(m));
+        Assert.Single(f.C.Workspace(a).Tabs, t => t.MissionId == m);
+    }
+
+    [Fact]
+    public void R2_15_HeldOrHandedOverWorkNeverStartsByItself()
+    {
+        var starts = 0;
+        using var f = new CoordinatorFixture((_, _) => { starts++; return new FakeTerminal(); });
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var paused = QueueStopped(f, a);
+        f.C.Hold(paused, HoldKinds.ManualPause);
+        var owned = QueueStopped(f, a);
+        f.C.Hold(owned, HoldKinds.Ownership);
+        f.C.TickForTests();
+        Assert.Equal(0, starts);
+    }
+
+    [Fact]
+    public void R2_15_FailedStartsBackOffThenPauseWithRetry()
+    {
+        var fail = true;
+        var attempts = 0;
+        using var f = new CoordinatorFixture((_, _) => { attempts++; if (fail) throw new InvalidOperationException("cannot launch"); return new FakeTerminal(); });
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m = QueueStopped(f, a);
+        f.C.TickForTests();
+        Assert.Equal(1, attempts);
+        f.C.TickForTests();
+        Assert.Equal(1, attempts);
+        f.Clock = f.Clock.AddMinutes(3);
+        f.C.TickForTests();
+        Assert.Equal(2, attempts);
+        Assert.DoesNotContain(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        f.Clock = f.Clock.AddMinutes(5);
+        f.C.TickForTests();
+        Assert.Equal(3, attempts);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        f.Clock = f.Clock.AddHours(1);
+        f.C.TickForTests();
+        Assert.Equal(3, attempts);
+        fail = false;
+        Assert.True(f.C.RetryStart(m).Ok);
+        Assert.NotNull(f.C.RunFor(m));
+    }
+
+    [Fact]
+    public void R2_15_StartsRespectTheConcurrencyLimit()
+    {
+        using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        f.C.Settings.MaxConcurrentStarts = 2;
+        var ms = Enumerable.Range(0, 4).Select(i => QueueStopped(f, a, "job " + i)).ToList();
+        f.C.TickForTests();
+        Assert.Equal(2, ms.Count(m => f.C.RunFor(m) is not null));
+    }
+
+    private static object Write(string file, string id) => new { hook_event_name = "PreToolUse", tool_name = "Write", tool_input = new { file_path = file, content = "x" }, tool_use_id = id };
+    private static object Wrote(string file, string id) => new { hook_event_name = "PostToolUse", tool_name = "Write", tool_input = new { file_path = file, content = "x" }, tool_use_id = id, tool_response = new { success = true } };
+    private static object Read(string file, string id) => new { hook_event_name = "PreToolUse", tool_name = "Read", tool_input = new { file_path = file }, tool_use_id = id };
+
+    private static async Task<(CoordinatorFixture F, string R1, string R2, string M1)> TwoWriters()
+    {
+        var f = new CoordinatorFixture((_, _) => new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        var m2 = f.NewMission(a, f.ProjectA.Path);
+        var r1 = f.C.StartRun(m1, false).Id!;
+        var r2 = f.C.StartRun(m2, false).Id!;
+        foreach (var (r, m) in new[] { (r1, m1), (r2, m2) })
+        {
+            await f.C.HookForTests(r, new { hook_event_name = "SessionStart", session_id = f.C.GetMission(m)!.ConversationId, source = "startup", cwd = f.ProjectA.Path });
+            await f.C.HookForTests(r, new { hook_event_name = "UserPromptSubmit", session_id = f.C.GetMission(m)!.ConversationId, prompt = "work" });
+        }
+        return (f, r1, r2, m1);
+    }
+
+    [Fact]
+    public async Task R2_16_LongWriteStaysProtectedAndOnlyItsOwnCompletionReleasesIt()
+    {
+        var (f, r1, r2, _) = await TwoWriters();
+        using var _f = f;
+        var file = Path.Combine(f.ProjectA.Path, "shared.txt");
+        var other = Path.Combine(f.ProjectA.Path, "other.txt");
+        await f.C.HookForTests(r1, Write(file, "t1"));
+        for (var i = 0; i < 6; i++) { f.Clock = f.Clock.AddSeconds(50); f.C.TickForTests(); }
+        Assert.False(Allowed(await f.C.HookForTests(r2, Write(file, "u1"))));
+        Assert.True(Allowed(await f.C.HookForTests(r2, Read(file, "u2"))) || !(await f.C.HookForTests(r2, Read(file, "u3"))).Stdout.Contains("deny"));
+        Assert.True(Allowed(await f.C.HookForTests(r2, Write(other, "u4"))));
+        await f.C.HookForTests(r1, Wrote(file, "t-other"));
+        await f.C.HookForTests(r1, new { hook_event_name = "PostToolUse", tool_name = "Write", tool_input = new { file_path = file } });
+        Assert.False(Allowed(await f.C.HookForTests(r2, Write(file, "u5"))));
+        await f.C.HookForTests(r1, Wrote(file, "t1"));
+        Assert.True(Allowed(await f.C.HookForTests(r2, Write(file, "u6"))));
+    }
+
+    [Fact]
+    public async Task R2_16_CrashedWriterLeavesTheFileProtectedUntilReviewed()
+    {
+        var (f, r1, r2, m1) = await TwoWriters();
+        using var _f = f;
+        var file = Path.Combine(f.ProjectA.Path, "shared.txt");
+        await f.C.HookForTests(r1, Write(file, "t1"));
+        f.C.RunFor(m1)!.Worker!.Kill();
+        for (var i = 0; i < 50 && f.C.RunFor(m1) is not null; i++) await Task.Delay(20);
+        Assert.False(Allowed(await f.C.HookForTests(r2, Write(file, "u1"))));
+    }
+
+    private static (CoordinatorFixture F, string M, string Transcript) ExternalMission(Func<string, LaunchSpec, ITerminal>? terminal = null)
+    {
+        var f = new CoordinatorFixture(terminal ?? ((_, _) => new FakeTerminal()));
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var m = f.NewMission(a, f.ProjectA.Path);
+        var transcript = Path.Combine(f.Data.Path, "conv.jsonl");
+        File.WriteAllText(transcript, "{}");
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddHours(-5));
+        var mm = f.C.GetMission(m)!;
+        mm.External = true;
+        mm.ExternalTranscript = transcript;
+        mm.Started = true;
+        f.C.SaveMission(mm);
+        return (f, m, transcript);
+    }
+
+    [Fact]
+    public void R2_17_OldTranscriptWithAnotherClaudeRunningIsUncertainNotWritable()
+    {
+        var (f, m, _) = ExternalMission();
+        using var _f = f;
+        f.ForeignClaude = 1;
+        Assert.Equal("uncertain", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        Assert.False(f.C.StartRun(m, true).Ok);
+        f.ForeignClaude = null;
+        Assert.Equal("uncertain", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        Assert.False(f.C.StartRun(m, true).Ok);
+    }
+
+    [Fact]
+    public void R2_17_RecentWriteIsActiveAndCannotBeConfirmedAway()
+    {
+        var (f, m, transcript) = ExternalMission();
+        using var _f = f;
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow);
+        Assert.Equal("active", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        Assert.False(f.C.ConfirmExternalClosed(m).Ok);
+        Assert.False(f.C.StartRun(m, true).Ok);
+    }
+
+    [Fact]
+    public void R2_17_ExplicitConfirmationAllowsOneResumeAndANewWriteRevokesIt()
+    {
+        var starts = 0;
+        var (f, m, transcript) = ExternalMission((_, _) => { starts++; return new FakeTerminal(); });
+        using var _f = f;
+        f.Clock = DateTimeOffset.UtcNow;
+        f.ForeignClaude = 1;
+        Assert.True(f.C.ConfirmExternalClosed(m).Ok);
+        Assert.Equal("closed", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddMinutes(-4));
+        f.C.GetMission(m)!.ExternalClosedConfirmedAt = f.Clock.AddMinutes(-5);
+        Assert.Equal("uncertain", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        f.C.GetMission(m)!.ExternalClosedConfirmedAt = f.Clock;
+        f.Clock = f.Clock.AddMinutes(11);
+        Assert.Equal("uncertain", f.C.ExternalActivityFor(f.C.GetMission(m)!));
+        Assert.True(f.C.ConfirmExternalClosed(m).Ok);
+        Assert.True(f.C.StartRun(m, true).Ok);
+        Assert.True(f.C.StartRun(m, true).Ok);
+        Assert.Equal(1, starts);
+    }
+
+    [Fact]
+    public async Task R2_19_BusyCompletionNeedsAnOverrideThatNamesTheWaitingTabs()
+    {
+        var (f, a, m, run, _, view) = await ReadyRun();
+        using var _f = f;
+        var w1 = f.NewMission(a, f.ProjectA.Path);
+        var w2 = f.NewMission(a, f.ProjectA.Path);
+        Assert.True(f.C.WaitFor(w1, m).Ok);
+        Assert.True(f.C.WaitFor(w2, m).Ok);
+        Dispatch(f, run, view, "busy");
+        await Prompt(f, run, m, "busy");
+        var refused = f.C.MarkComplete(m, null);
+        Assert.False(refused.Ok);
+        Assert.Contains($"Tab {f.C.GetMission(w1)!.TabNumber}", refused.Message);
+        Assert.Equal(MissionStatus.Open, f.C.GetMission(m)!.Status);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(w1)!.Holds);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(w2)!.Holds);
+        Assert.True(f.C.MarkComplete(m, null, overrideActive: true).Ok);
+        Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(w1)!.Holds);
+        Assert.False(f.C.MarkComplete(m, null, overrideActive: true).Ok);
+    }
+
+    [Fact]
+    public void R2_19_TwoBlockersReleaseOnlyWhenBothAreDoneAndReopenHoldsAgain()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var b1 = f.NewMission(a, f.ProjectA.Path);
+        var b2 = f.NewMission(a, f.ProjectA.Path);
+        var w = f.NewMission(a, f.ProjectA.Path);
+        Assert.True(f.C.WaitFor(w, b1).Ok);
+        Assert.True(f.C.WaitFor(w, b2).Ok);
+        Assert.False(f.C.WaitFor(b1, w).Ok);
+        Assert.True(f.C.MarkComplete(b1, null).Ok);
+        var held = f.C.GetMission(w)!;
+        Assert.Contains(HoldKinds.Dependency, held.Holds);
+        Assert.Contains(held.DependsOn, d => !d.Satisfied && d.Reason!.Contains($"Tab {f.C.GetMission(b2)!.TabNumber}"));
+        Assert.True(f.C.MarkComplete(b2, null).Ok);
+        Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(w)!.Holds);
+        Assert.True(f.C.Reopen(b2).Ok);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(w)!.Holds);
+    }
+
+    [Fact]
+    public void R2_19_PreExistingArtifactDoesNotSatisfyTheWait()
+    {
+        var on = new Mission { TabNumber = 2 };
+        var from = new Mission { TabNumber = 3 };
+        var link = Dependencies.Link(from, on, "artifact", "out.txt", null, "hash-old");
+        var missions = new Dictionary<string, Mission> { [on.Id] = on };
+        Dependencies.Reevaluate(from, missions, _ => "hash-old");
+        Assert.False(link.Satisfied);
+        Dependencies.Reevaluate(from, missions, _ => null);
+        Assert.False(link.Satisfied);
+        Dependencies.Reevaluate(from, missions, _ => "hash-new");
+        Assert.True(link.Satisfied);
+    }
+
+    [Fact]
+    public async Task R2_20_DependenciesFollowTheTransferAndPrivateBlockersStayAnonymous()
+    {
+        using var f = new CoordinatorFixture();
+        var (a, b, _) = ThreeVerified(f);
+        var ma = f.NewMission(a, f.ProjectA.Path);
+        var mb = f.NewMission(a, f.ProjectA.Path);
+        var mc = f.NewMission(a, f.ProjectA.Path);
+        f.C.Rename(mc, "PrivateCanaryTitle");
+        Assert.True(f.C.WaitFor(mb, ma).Ok);
+        Assert.True(f.C.WaitFor(mb, mc).Ok);
+        var pid = f.C.GetMission(ma)!.ProjectId;
+        var plan = f.C.PrepareTransfer(pid, b, [ma, mb], true);
+        Assert.False(plan.Blocked, plan.BlockReason);
+        Assert.DoesNotContain("PrivateCanaryTitle", plan.Text);
+        Assert.True((await f.C.CommitTransfer(plan.Id, plan.Hash, false, false)).Ok);
+        var ra = f.C.Missions.Values.Single(x => x.AccountId == b && x.TransferredFromMissionId == ma);
+        var rb = f.C.Missions.Values.Single(x => x.AccountId == b && x.TransferredFromMissionId == mb);
+        Assert.Equal(2, rb.DependsOn.Count);
+        Assert.Contains(rb.DependsOn, d => d.OnMissionId == ra.Id);
+        var anon = rb.DependsOn.Single(d => d.Condition == Dependencies.LeftBehind);
+        Assert.DoesNotContain(rb.DependsOn, d => d.OnMissionId == mc || d.OnMissionId == ma);
+        Assert.DoesNotContain("PrivateCanaryTitle", anon.Reason);
+        Assert.Contains(HoldKinds.Dependency, rb.Holds);
+        f.C.ClearReviewHold(rb.Id);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(rb.Id)!.Holds);
+        f.C.Release(ra.Id, HoldKinds.ManualPause);
+        Assert.True(f.C.MarkComplete(ra.Id, null, overrideActive: true).Ok);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(rb.Id)!.Holds);
+        Assert.True(f.C.RemoveWait(rb.Id, anon.OnMissionId).Ok);
+        Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(rb.Id)!.Holds);
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(mb)!.Holds.Concat(f.C.GetMission(mb)!.DependsOn.Where(d => !d.Satisfied).Select(_ => HoldKinds.Dependency)));
+    }
 }

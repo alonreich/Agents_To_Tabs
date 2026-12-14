@@ -20,6 +20,7 @@ public sealed class CoordinatorOptions
     public Func<string, LaunchSpec, ITerminal>? TerminalFactory { get; init; }
     public bool AllowSharedStorage { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
+    public Func<IReadOnlyCollection<int>, int?>? ForeignClaudeProcesses { get; init; }
 }
 
 public sealed partial class Coordinator : IDisposable

@@ -274,6 +274,18 @@ public sealed partial class Coordinator
         return OpResult.Success(message: "Correction cancelled. Its text is kept as a recovered draft; the queue stays paused until you resume it.");
     }
 
+    public OpResult RetryStart(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.ContainsKey(missionId)) return OpResult.Fail("This session no longer exists.");
+            _autoStartAttempts.Remove(missionId);
+            Release(missionId, HoldKinds.ManualPause);
+        }
+        AutoStart(missionId);
+        lock (_gate) return RunFor(missionId) is { } r ? OpResult.Success(r.RunId, "Started") : OpResult.Fail(AutoStartProblem(Missions[missionId]) is { } why ? "Not started: " + why + "." : "Not started. See the notice for the reason.");
+    }
+
     public OpResult PauseAll(string accountId)
     {
         lock (_gate)
@@ -345,15 +357,27 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    public OpResult MarkComplete(string missionId, string? note)
+    public OpResult MarkComplete(string missionId, string? note, bool overrideActive = false)
     {
         var released = new List<Mission>();
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (m.Status == MissionStatus.Completed) return OpResult.Fail("This session is already complete.");
             var run = RunFor(missionId);
-            var warn = run is { Busy: true } || Queue.Values.Any(q => q.MissionId == missionId && QueueMachine.IsPending(q.State));
+            var busy = run is { Busy: true };
+            var pending = Queue.Values.Count(q => q.MissionId == missionId && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
+            var warn = busy || pending > 0;
+            if (warn && !overrideActive)
+            {
+                var affected = Missions.Values.Where(x => x.Status == MissionStatus.Open && x.DependsOn.Any(d => d.OnMissionId == missionId))
+                    .OrderBy(x => x.TabNumber).Select(x => new { missionId = x.Id, tab = x.TabNumber, title = x.Title }).ToList();
+                var what = busy ? "is still working" : $"still has {pending} queued prompt(s)";
+                var effect = affected.Count == 0 ? "No other tab waits for it." : "Completing it now lets these tabs start: " + string.Join(", ", affected.Select(x => $"Tab {x.tab}")) + ".";
+                return new OpResult(false, $"Tab {m.TabNumber} {what}. {effect}", null, new { needsOverride = true, affected, busy, pending });
+            }
             Dependencies.Complete(m, note ?? (warn ? "Completed by you while activity or queued work remained" : "Completed by you"));
+            if (warn) LogEvent("complete-override", m.AccountId, m.Id, run?.RunId, new { busy, pending });
             SaveMission(m);
             foreach (var dep in Missions.Values.Where(x => x.DependsOn.Any(d => d.OnMissionId == missionId)))
             {
@@ -506,6 +530,7 @@ public sealed partial class Coordinator
             lock (_gate)
             {
                 foreach (var proj in Projects.Values.Where(x => x.Grants.Count > 0)) PruneGrantsLocked(proj);
+                TrimEvidence();
                 foreach (var r in Runs.Values.Where(r => StillStopping(r) && r.StillStoppingAnnounced != r.StopRequestedAt))
                 {
                     r.StillStoppingAnnounced = r.StopRequestedAt;
@@ -620,7 +645,9 @@ public sealed partial class Coordinator
                     }
                 }
             }
-            foreach (var missionId in toStart) AutoStart(missionId);
+            int room;
+            lock (_gate) room = Math.Max(0, Settings.MaxConcurrentStarts - Runs.Values.Count(r => r.State == RunState.Opening));
+            foreach (var missionId in toStart.Distinct().Take(room)) AutoStart(missionId);
             if (changed || dispatch.Count > 0) Changed();
         }
         catch (Exception e)
@@ -658,12 +685,15 @@ public sealed partial class Coordinator
         && item.State == QueueState.DispatchAttempted && run.OutstandingOpId == item.Id
         && Missions.TryGetValue(item.MissionId, out var m) && Projects[m.ProjectId].OwnerGeneration == run.OwnerGeneration;
 
-    private readonly Dictionary<string, DateTimeOffset> _autoStartAttempts = new();
+    private readonly Dictionary<string, (int Failures, DateTimeOffset NotBefore)> _autoStartAttempts = new();
+    public const int AutoStartMaxFailures = 3;
+
+    internal static TimeSpan AutoStartBackoff(int failures) => TimeSpan.FromMinutes(Math.Min(16, 2 << Math.Max(0, failures - 1)));
 
     private string? AutoStartProblem(Mission m)
     {
         if (m.Holds.Count > 0) return "held";
-        if (_autoStartAttempts.TryGetValue(m.Id, out var at) && Now - at < TimeSpan.FromMinutes(2)) return "recently tried";
+        if (_autoStartAttempts.TryGetValue(m.Id, out var at) && Now < at.NotBefore) return "waiting to retry";
         if (!Queue.Values.Any(q => q.MissionId == m.Id && q.State == QueueState.Approved)) return "nothing queued";
         var p = Projects[m.ProjectId];
         if (p.OwnerAccountId != m.AccountId || p.TransferState != "None") return "not owner";
@@ -677,21 +707,45 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out m!) || RunFor(missionId) is not null || AutoStartProblem(m) is not null) return;
-            _autoStartAttempts[missionId] = Now;
+            var prior = _autoStartAttempts.GetValueOrDefault(missionId);
+            _autoStartAttempts[missionId] = (prior.Failures, Now.AddMinutes(1));
             var ws = Workspace(m.AccountId);
             if (ws.Tabs.All(t => t.MissionId != missionId)) { OpenViewLocked(m, ViewRole.Controller, activate: false); SaveWorkspace(ws); }
         }
         var r = StartRun(missionId, resume: m.Started);
-        if (r.Ok) return;
         lock (_gate)
         {
-            Hold(missionId, HoldKinds.ManualPause);
-            AddNotice(new Notice
+            if (r.Ok)
             {
-                AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
-                Headline = $"Tab {m.TabNumber} has queued work but could not start",
-                Sentence = (r.Message ?? "Unknown error") + " The queue is paused. Fix the cause, then use Resume.", ActionLabel = "Go to tab", Action = "open:" + m.Id,
-            });
+                _autoStartAttempts.Remove(missionId);
+                LogEvent("autostart", m.AccountId, m.Id, r.Id, null);
+                return;
+            }
+            var failures = _autoStartAttempts.GetValueOrDefault(missionId).Failures + 1;
+            if (failures < AutoStartMaxFailures)
+            {
+                var next = Now + AutoStartBackoff(failures);
+                _autoStartAttempts[missionId] = (failures, next);
+                AddNotice(new Notice
+                {
+                    AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
+                    Headline = $"Tab {m.TabNumber} could not start yet",
+                    Sentence = $"{r.Message ?? "Unknown error"} Trying again at {TimeZoneInfo.ConvertTime(next, Zone):HH:mm} (attempt {failures + 1} of {AutoStartMaxFailures}).",
+                    ActionLabel = "Retry now", Action = "retry-start:" + m.Id,
+                }, toast: false);
+            }
+            else
+            {
+                _autoStartAttempts.Remove(missionId);
+                Hold(missionId, HoldKinds.ManualPause);
+                AddNotice(new Notice
+                {
+                    AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
+                    Headline = $"Tab {m.TabNumber} has queued work but could not start",
+                    Sentence = (r.Message ?? "Unknown error") + $" Tried {AutoStartMaxFailures} times. The queue is paused. Fix the cause, then choose Retry.",
+                    ActionLabel = "Retry", Action = "retry-start:" + m.Id,
+                });
+            }
         }
         Changed();
     }

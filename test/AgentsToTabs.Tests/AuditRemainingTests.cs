@@ -263,8 +263,15 @@ public class AuditRemainingTests
         Assert.True(f.C.Submit(view, 0, "go", null).Ok);
         f.C.TickForTests();
         Assert.Null(f.C.RunFor(m));
-        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
         Assert.Contains(f.C.Notices.Values, n => n.MissionId == m);
+        for (var i = 1; i < Coordinator.AutoStartMaxFailures; i++)
+        {
+            f.Clock = f.Clock.AddMinutes(20);
+            f.C.TickForTests();
+        }
+        Assert.Null(f.C.RunFor(m));
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(m)!.Holds);
+        Assert.Contains(f.C.Notices.Values, n => n.MissionId == m && n.Action == "retry-start:" + m);
     }
 
     [Fact]

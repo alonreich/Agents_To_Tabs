@@ -59,6 +59,18 @@ setViewResolver((missionId) => {
   return S?.tabs.find((x: any) => x.missionId === missionId && x.role !== "Mirror")?.viewId;
 });
 
+async function completeMission(t: any) {
+  const r = await call<any>("complete", { missionId: t.missionId, viewId: t.viewId });
+  if (r.ok) { if (r.message) toast(r.message, "success"); return; }
+  if (!r.data?.needsOverride) { toast(r.error ?? "Not completed", "failure"); return; }
+  const dlg = modal("Complete while work remains?", h("div", null,
+    h("p", null, r.error ?? ""),
+    h("p", { class: "muted" }, "Finished turns are not the same as finished work. Complete it only if you have checked the result yourself."),
+    h("div", { class: "actions" },
+      h("button", { onclick: () => dlg.remove() }, "Keep it open"),
+      h("button", { class: "danger", onclick: () => { dlg.remove(); act("complete", { missionId: t.missionId, viewId: t.viewId, override: true }); } }, "Complete anyway"))));
+}
+
 async function act(name: string, args: Record<string, unknown> = {}, okText?: string) {
   const r = await call(name, args);
   if (!r.ok) toast(r.error ?? "Action failed", "failure");
@@ -465,7 +477,7 @@ function renderTitle(p: Pane, t: any) {
     busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc)" }, "Stop"),
     busy && !mirror && h("button", { dataset: { fk: "stopedit-" + t.viewId }, onclick: async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } }, title: "Interrupt and write a correction" }, "Stop & Edit"),
     t.status === "Open"
-      ? h("button", { class: "ok", dataset: { fk: "complete-" + t.viewId }, disabled: mirror, title: "Mark session complete", onclick: () => act("complete", { missionId: t.missionId, viewId: t.viewId }) }, "✓ Complete")
+      ? h("button", { class: "ok", dataset: { fk: "complete-" + t.viewId }, disabled: mirror, title: "Mark session complete", onclick: () => completeMission(t) }, "✓ Complete")
       : h("button", { dataset: { fk: "reopen-" + t.viewId }, disabled: mirror, onclick: () => act("reopenMission", { missionId: t.missionId, viewId: t.viewId }) }, "Reopen"),
     more));
 
@@ -483,7 +495,7 @@ function renderTitle(p: Pane, t: any) {
       hd.kind === "ownership" && t.transferState !== "None" && h("button", { class: "link", onclick: () => act("reclaim", { projectId: t.projectId }) }, " Reclaim")));
   }
   for (const w of t.waitFor) p.holds.append(h("span", { class: `hold dependency ${w.satisfied ? "ok" : ""}` },
-    `Waits for tab ${w.tab ?? "?"}${w.satisfied ? " · done" : ""}`, h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
+    w.tab ? `Waits for tab ${w.tab}${w.satisfied ? " · done" : ""}` : (w.reason ?? "Waits for unavailable work"), h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
   if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal")));
   if (t.stillStopping) p.holds.append(h("span", { class: "hold needs", role: "status" }, "Still stopping. Claude has not confirmed the stop; nothing more is sent until it does.",
     h("button", { class: "link", title: "Keep waiting for Claude to confirm", onclick: () => p.term.focus() }, " Wait"),
@@ -672,6 +684,10 @@ function renderWork() {
         p.termHost.appendChild(idle);
       }
       clear(idle);
+      if (t.externalState && t.externalState !== "closed") idle.append(h("div", { class: "hold needs", role: "status" },
+        t.externalState === "active" ? "This conversation was written to in the last few minutes: it is open in another terminal. Close it there first." : "Claude Code is running in another window and it might be this conversation.",
+        h("button", { class: "link", onclick: () => call("rescan", { projectId: t.projectId }) }, " Recheck"),
+        t.externalState === "uncertain" && h("button", { class: "link", title: "Confirm that this conversation is not open anywhere else. Continuing adds to its original history.", onclick: () => act("external.confirmClosed", { missionId: t.missionId, viewId: t.viewId }) }, " I closed it")));
       idle.append(h("div", null, t.interrupted ? t.interruptedNote ?? "Interrupted" : "Claude Code is not running in this tab."),
         h("div", { class: "small" }, t.queue.length ? `${t.queue.length} queued message(s) will be sent when it starts and nothing holds it.` : "Starting it opens Claude in this project folder. Nothing is sent until you write."),
         h("button", { class: "primary", disabled: t.role === "Mirror", dataset: { fk: "start-" + t.viewId }, onclick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }, t.interrupted ? "Resume session" : "Start Claude Code"));
@@ -762,6 +778,7 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     }
     case "handover-open": call("handover.open", { projectId: arg }); break;
     case "reclaim": act("reclaim", { projectId: arg }); break;
+    case "retry-start": act("retryStart", { missionId: arg }); break;
     case "finder": openFinder(S, toast, focusActive); break;
     case "usage-decision": closeDrawer(); break;
     case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "History" : undefined); break;

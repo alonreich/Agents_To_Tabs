@@ -4,6 +4,15 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, fourth increment (R2-15 to R2-20)
+- R2-15: auto-start limited by `MaxConcurrentStarts` minus opening runs; `_autoStartAttempts` holds failures and next try (`AutoStartBackoff`, `AutoStartMaxFailures` = 3); `RetryStart` (bridge `retryStart`, notice action `retry-start:`).
+- R2-16: `TrimEvidence` runs on every tick (renewal); `ReleaseReservation` needs the matching `tool_use_id`; writes reserved in sorted order.
+- R2-17: `Terminal/ProcessTable.cs`; `CoordinatorOptions.ForeignClaudeProcesses`; `ExternalActivityFor` (`active` / `uncertain` / `closed`), `ConfirmExternalClosed` (bridge `external.confirmClosed`), `Mission.ExternalClosedConfirmedAt`; snapshot `externalState`; `ResumeExternal` refuses while another claude.exe runs.
+- R2-18: renderer checks for split UTF-8 and run replacement (no code change needed).
+- R2-19: `MarkComplete(..., overrideActive)` returns `needsOverride` with affected tabs; UI dialog "Complete anyway"; `DependencyLink.ArtifactBaseline`.
+- R2-20: `Dependencies.Remap`, `Dependencies.LeftBehind` condition; transfer no longer uses the Review hold for dependencies.
+- Tests: fixture `ForeignClaude`; `F25_AutoStartFailureIsVisibleNotSilent` and `LeftBehindBlockerKeepsReceivedSessionInReview` now assert the stricter behavior.
+
 ### R2 audit, third increment (R2-11 to R2-14)
 - R2-11: `Domain/PromptPayload.cs` (`Canonical`, `SameAsReceived`) used by `TerminalWorker.SubmitPrompt` and `OnUserPromptSubmit`; `OnTurnEnd` ignores a `session_id` from another conversation.
 - R2-12: removed the 6 s `Task.Run`; `Coordinator.StopConfirmWait`, `StillStopping(run)`, `Run.StillStoppingAnnounced` (tick); snapshot `stillStopping`; UI Wait / Claude has stopped / Force stop (`stopProcess`).

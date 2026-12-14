@@ -2,6 +2,7 @@ using System.Text;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
 
@@ -209,6 +210,8 @@ public sealed partial class Coordinator
                     return OpResult.Fail(ownership == "different" ? "This conversation was started by a different sign-in. Open it as a copy instead." : "It is not known which sign-in started this conversation. Open it as a copy instead.");
                 if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow))
                     return OpResult.Fail("It may still be open in another terminal. Close it there and wait a few minutes, or open it as a copy.");
+                if (ForeignClaudeCount() is not 0)
+                    return OpResult.Fail("Claude Code is running in another window on this PC, and it might be this conversation. Close it there, or open this conversation as a copy.");
             }
         }
         var claim = ClaimProject(s.Cwd!, accountId);
@@ -236,11 +239,41 @@ public sealed partial class Coordinator
         return r.Ok ? OpResult.Success(id, asCopy ? "Opened as a separate copy. The original conversation is not changed." : "Continues the original conversation: new messages are added to its history.") : r;
     }
 
-    internal bool ExternalPossiblyActive(Mission m) =>
-        m.ExternalTranscript is not null && File.Exists(m.ExternalTranscript) && RunFor(m.Id) is null
-        && !ExternalSessions.Quiet(File.GetLastWriteTimeUtc(m.ExternalTranscript), DateTimeOffset.UtcNow)
-        && !Runs.Values.Any(r => r.MissionId == m.Id && r.Live)
-        && !(m.LastRunEndedAt is { } ended && File.GetLastWriteTimeUtc(m.ExternalTranscript) <= ended.UtcDateTime.AddSeconds(2));
+    internal bool ExternalPossiblyActive(Mission m) => ExternalActivityFor(m) != "closed";
+
+    internal int? ForeignClaudeCount()
+    {
+        var owned = Runs.Values.Select(r => r.Worker?.ProcessId ?? 0).Where(p => p > 0).ToList();
+        return _opt.ForeignClaudeProcesses is { } probe ? probe(owned) : ProcessTable.ForeignClaudeCount(owned, ProcessTable.Snapshot());
+    }
+
+    internal string ExternalActivityFor(Mission m)
+    {
+        if (!m.External || m.ExternalTranscript is null || RunFor(m.Id) is not null) return "closed";
+        if (!File.Exists(m.ExternalTranscript)) return "closed";
+        var last = new DateTimeOffset(File.GetLastWriteTimeUtc(m.ExternalTranscript), TimeSpan.Zero);
+        var ourOwnWrite = m.LastRunEndedAt is { } ended && last <= ended.AddSeconds(2);
+        if (!ourOwnWrite && !ExternalSessions.Quiet(last, DateTimeOffset.UtcNow)) return "active";
+        if (ourOwnWrite) return "closed";
+        var foreign = ForeignClaudeCount();
+        if (foreign is 0) return "closed";
+        if (m.ExternalClosedConfirmedAt is { } ok && ok > last && Now - ok < TimeSpan.FromMinutes(10)) return "closed";
+        return "uncertain";
+    }
+
+    public OpResult ConfirmExternalClosed(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || !m.External) return OpResult.Fail("This session was not opened from another terminal.");
+            if (ExternalActivityFor(m) == "active") return OpResult.Fail("The conversation was written to in the last few minutes, so it is still open somewhere. Close it there first.");
+            m.ExternalClosedConfirmedAt = Now;
+            SaveMission(m);
+            LogEvent("external-closed-confirmed", m.AccountId, m.Id, null, null);
+        }
+        Changed();
+        return OpResult.Success(message: "Thanks. Starting it here continues the same conversation and adds to its history.");
+    }
 
     public OpResult AddGrant(string projectId, Grant g, string? actingAccountId = null)
     {

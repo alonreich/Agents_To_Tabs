@@ -21,6 +21,8 @@ Claude Code's status line JSON (via the hook exe, every 30 s): `rate_limits.five
 
 `Order`: drop missions with holds or not ready → priority (Critical, Normal, Low) → FIFO by waiting time → mission id. Anti-starvation moves the oldest Low item first after `StarvationLimit` (10 min) or after several higher starts. `Plan`: one start per project per round, at most `MaxConcurrentStarts` (minus resource pressure), staggered by `Stagger` (`StaggerSeconds`, 3 s).
 
+Stopped missions with approved work and no holds are started by `Tick` → `AutoStart` (a background tab is opened if none exists), at most `MaxConcurrentStarts` minus runs still opening. A failed start retries after 2 and 4 minutes (`AutoStartBackoff`), then the mission gets a `manual-pause` hold and a notice with **Retry** (`RetryStart`).
+
 ## Dependencies (Wait for tab)
 
 `ValidateLink` rejects self-links and cycles. `Link` creates a `DependencyLink` (condition "complete", optional artifact hash). `Reevaluate` sets or clears the `dependency` hold. `MarkComplete` satisfies dependents, adds a notice and a `NavigateSuggestion` (UI shows *Go to tab*, never switches automatically). `Suggest` proposes links from shared files and keywords.

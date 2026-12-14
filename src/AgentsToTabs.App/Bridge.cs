@@ -281,7 +281,7 @@ public sealed class Bridge : IDisposable
             case "priority": return _c.SetPriority(S(a, "missionId"), E(a, "priority", Priority.Normal));
             case "pin": return _c.SetPinned(S(a, "missionId"), B(a, "pinned"));
             case "mode": return await _c.SetMode(S(a, "missionId"), E(a, "mode", PermissionMode.Project));
-            case "complete": return _c.MarkComplete(S(a, "missionId"), SN(a, "note"));
+            case "complete": return _c.MarkComplete(S(a, "missionId"), SN(a, "note"), B(a, "override"));
             case "reopenMission": return _c.Reopen(S(a, "missionId"));
             case "waitFor": return _c.WaitFor(S(a, "missionId"), S(a, "onMissionId"));
             case "removeWait": return _c.RemoveWait(S(a, "missionId"), S(a, "onMissionId"));
@@ -312,6 +312,8 @@ public sealed class Bridge : IDisposable
             case "resolveDelivery": return _c.ResolveDelivery(S(a, "queueId"), S(a, "choice"));
             case "stop": return _c.Stop(S(a, "missionId"), B(a, "edit"));
             case "resumeQueue": return _c.ResumeQueue(S(a, "missionId"));
+            case "external.confirmClosed": return _c.ConfirmExternalClosed(S(a, "missionId"));
+            case "retryStart": return await Task.Run(() => _c.RetryStart(S(a, "missionId")));
             case "stopEdit.resume": return _c.ResumeAfterStopEdit(S(a, "missionId"));
             case "stopEdit.cancel": return _c.CancelCorrection(S(a, "missionId"));
             case "confirmStopped": return _c.ConfirmStopped(S(a, "missionId"));

@@ -341,7 +341,6 @@ public sealed partial class Coordinator
                     ReceiveText = ContinuationPrompt(src.Id), AutoResumeOnReset = src.AutoResumeOnReset,
                 };
                 if (!x.ResumeSelected) recv.Holds.Add(HoldKinds.ManualPause);
-                if (src.DependsOn.Any(d => x.LeftBehind.Contains(d.OnMissionId))) recv.Holds.Add(HoldKinds.Review);
                 SaveMission(recv);
                 OpenViewLocked(recv, ViewRole.Controller, activate: false);
                 SaveWorkspace(ws);
@@ -354,6 +353,14 @@ public sealed partial class Coordinator
                 Queue[q.Id] = q;
                 SaveQueue(q);
             }
+            if (x.DestAccountId is not null)
+                foreach (var (srcId, recvId) in x.Received)
+                {
+                    var recv = Missions[recvId];
+                    recv.DependsOn = Dependencies.Remap(Missions[srcId], x.Received);
+                    Dependencies.Reevaluate(recv, Missions);
+                    SaveMission(recv);
+                }
             foreach (var id in x.LeftBehind)
             {
                 var m = Missions[id];

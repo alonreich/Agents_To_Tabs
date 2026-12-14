@@ -108,6 +108,7 @@ public sealed class DependencyLink
     public string Condition { get; set; } = "complete";
     public string? ArtifactPath { get; set; }
     public string? ArtifactHash { get; set; }
+    public string? ArtifactBaseline { get; set; }
     public long ConditionRevision { get; set; }
     public bool Satisfied { get; set; }
     public string? Reason { get; set; }
@@ -140,6 +141,7 @@ public sealed class Mission
     public bool Pinned { get; set; }
     public bool External { get; set; }
     public string? ExternalTranscript { get; set; }
+    public DateTimeOffset? ExternalClosedConfirmedAt { get; set; }
     public bool Started { get; set; }
     public bool AutoResumeOnReset { get; set; } = true;
     public string? LastRunState { get; set; }

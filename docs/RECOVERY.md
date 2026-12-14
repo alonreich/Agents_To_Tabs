@@ -16,6 +16,10 @@
 | App already open in another Windows session of your account | The second copy refuses the same data folder (`instance.lock`). | Close it in the other session first. |
 | Stop not confirmed by Claude | After 6 seconds the tab says **Still stopping**; nothing more is sent. | **Wait**, or if the terminal shows Claude idle with an empty prompt choose **Claude has stopped**. **Force stop** ends only this tab's Claude Code process; changes already made stay reviewable and the conversation can be resumed. |
 | Prompt pasted but not sent | Claude asked a question or the session changed between paste and Enter; Enter was not pressed. The item shows "delivery unknown". | Look at the terminal input line, then choose **It was sent**, **Send again** or **Discard**. |
+| Queued work did not start | The app retries twice (after 2 and 4 minutes), then pauses the tab with a notice. | Fix the cause in the notice, then choose **Retry**. |
+| "Claude Code is running in another window" | The app cannot prove the conversation is closed elsewhere. | Close it there and choose **Recheck**, or **I closed it**. A new write to the conversation cancels that confirmation. |
+| Complete asks "Complete while work remains?" | The tab is busy or still has queued prompts; completing it releases waiting tabs. | **Keep it open**, or **Complete anyway** after checking the result. |
+| A received tab "waits for work that stayed with the previous owner" | Its blocker was not transferred. | Remove that wait when it is no longer needed. |
 | Stop & Edit left the queue paused | The tab shows the stopped request and how many prompts wait. | Send the correction (it goes first), then **Resume remaining queue**; or **Cancel correction** to keep its text as a recovered draft. |
 | A different prompt reached Claude while a send was pending | The pending message becomes **delivery unknown** and the queue is held. | Check the terminal and choose *It was sent* or *Send again*. |
 | Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
