@@ -165,11 +165,11 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-25 | Account-wide near-limit decision | Implemented, awaiting verification | `R2_25_*` boundary tests; `affectedProjects` in banner incl. background tabs | Desktop check of the banner list |
 | R2-26 | Identity changes visible | Implemented, awaiting verification | ConfirmedPrincipal + IdentityRevision; `R2_26_*` tests (restore, stale confirm, unrelated holds kept) | Real /login switch on a VM |
 | R2-27 | Account removal guidance | Implemented, awaiting verification | `PlanRemoval`, `ReleaseProject`; `R2_27_*` tests; dialog lists blockers with Release / Transfer | Desktop walk-through of the removal dialog |
-| R2-28 | Single-file handover | Partially implemented | Full goal, files, verification commands, notes (second audit) | Handover file review |
-| R2-29 | Stale transfer approvals | Partially implemented | Preview hash | Expiry test |
-| R2-30 | Handwritten handover notes | Partially implemented | `HandoverNotes` (second audit) | Overwrite protection test |
-| R2-31 | Interrupted handovers | Partially implemented | `ReconcileTransfers` | Crash-point tests |
-| R2-32 | Copy & Go for closed tabs | Partially implemented | Cards and clipboard | Closed-tab delivery |
+| R2-28 | Single-file handover | Implemented, awaiting verification | Blockers, unknowns, start commit, redaction, per-mission continuations; `R2_28_*` tests | Fresh-reviewer read of a generated file |
+| R2-29 | Stale transfer approvals | Implemented, awaiting verification | Plan fingerprints + binding + 15 min single-use; `R2_29_*` tests (changed session, expiry, receiver, double commit) | Desktop: preview left open while another tab works |
+| R2-30 | Handwritten handover notes | Implemented, awaiting verification | In-place merge, private bases, conflicts with explicit choice, marker checks; `R2_30_*` tests (3 saves, merge, overlap, missing base, damaged markers) | Desktop: external edit before and during review |
+| R2-31 | Interrupted handovers | Implemented, awaiting verification | Durable stages + startup reconcile; `R2_31_*` tests kill at publishing / published / transaction, restart twice | Kill a disposable app at each boundary on a VM |
+| R2-32 | Copy & Go for closed tabs | Implemented, awaiting verification | `DeliverCard` reopens closed tab, one review draft, stale reasons; `R2_32_*` tests | Desktop: close tab 5, Copy & Go from tab 2 |
 | R2-33 | Who changed a file | Partially implemented | After-hash attribution (second audit) | Concurrent writer fixture |
 | R2-34 | Undo while running | Implemented, awaiting verification | Restores moved into the Coordinator; they wait for a session writing the same file and lock the files while restoring. The history window is bound to the session and tab that opened it, so a former controller cannot undo from an old window. `R2_34_UndoWaitsForAWriterOfTheSameFile`, `R2_34_AgentWritesAreDeniedWhileAFileIsBeingRestored`, `R2_34_FormerControllerCannotUndoFromAnOldWindow` | Fake-CLI journey with the real popup |
 | R2-35 | Open the clicked historical edit | Partially implemented | File link chooser (second audit) | Renderer test |

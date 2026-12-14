@@ -159,6 +159,7 @@ public sealed class Mission
     public List<string> KnownFiles { get; set; } = [];
     public List<string> PromptKeywords { get; set; } = [];
     public string? HandoverSectionHash { get; set; }
+    public string? StartCommit { get; set; }
     public string? TransferredFromMissionId { get; set; }
     public string? ReceiveText { get; set; }
 }

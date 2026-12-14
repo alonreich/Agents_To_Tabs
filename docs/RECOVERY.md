@@ -26,6 +26,12 @@
 | "Provider asked to wait" | Rate limit or network problem. | Nothing. Work resumes at the time shown; repeated refusals wait longer each time. |
 | "Signed-in identity changed" | A profile is now signed in as someone else; its sessions are paused so nothing is billed to the wrong account. | Sign back in as before (resumes by itself), or confirm the new sign-in in Settings › Accounts. |
 | Remove account is greyed out | The account still runs sessions, has prompts with unknown delivery, owns projects, or is in a transfer. | Follow the list in the dialog: stop, resolve, **Release** or **Transfer…** each project, then remove. |
+| Handover says "Edited by hand: choose which version to keep" | TASK-IN-PROGRESS.md was changed inside a section in a way the app cannot merge, or no saved copy of the last version exists. | Pick **Keep mine** or **Use the new version** for each section, check the preview, then save. Cancel leaves the file untouched. |
+| Handover says "damaged section markers" | A marker line was copied, deleted or edited. | Fix or remove the named marker line in TASK-IN-PROGRESS.md, then prepare again. |
+| "Review the updated handover" | Something changed after the preview (a session, files, branch, the receiver's sign-in) or the preview is older than 15 minutes. Nothing was written. | Look at the new preview and approve again. |
+| "Transfer did not happen" after a restart | The app closed before the handover file was saved. | Nothing to fix. Prepare the transfer again if you still want it. |
+| "Transfer interrupted" after a restart | The handover file was saved (or changed by someone else) but ownership did not change. Sessions are held for review. | Check TASK-IN-PROGRESS.md (a backup of the old version is in the app's private storage), clear the review hold to keep working, or prepare the transfer again. |
+| Copy & Go says the recipient is archived or moved | The note could not be delivered. It stays on the card with your edits. | Copy it, send it to another tab, or dismiss it. |
 | Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
 | Notepad++ exchange file deleted | The draft keeps its text and shows *detached*. | Open in Notepad++ again. |
 | Claude Code not ready at setup | *Start working* stays locked and says whether Claude Code is missing, too old or not verified. | Install or choose Claude Code, then **Retry**. |

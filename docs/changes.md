@@ -4,6 +4,13 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, sixth increment (R2-28 to R2-32)
+- R2-28: `HandoverInput.Branch/Commit/HasGit`, `HandoverMission.StartCommit/Unknowns/Blockers`; `Mission.StartCommit` recorded after launch; `HandoverDocument.Redact`; `HandoverPlan.Continuations` per selected mission.
+- R2-29: `PlanEntry` (fingerprints, binding, receiver, committing flag), `MissionFingerprint`, `PlanBinding`, `PlanDrift`, `PlanLifetime` = 15 min; publish and commit return `reviewAgain` on drift; cancel/reclaim refused while committing.
+- R2-30: in-place `HandoverDocument.Build` with `Segments`, `MarkerProblem`, `MergeInsertions`, `SectionConflict`; `handover-base` docs; bridge `choices` on `handover.prepare` / `transfer.prepare`; dialog conflict picker.
+- R2-31: `TransferRecord.NewFileHash/BackupDir/Recovered`; stages `prepared` → `publishing` → `published` → `committed`; `ReconcileTransfers` covers all non-terminal stages (`aborted` / `review` / `committed`); `FailTransferAt` test seam.
+- R2-32: `DeliverCard` reopens/focuses the recipient tab, returns `viewId`, specific stale reasons and keeps edited text; UI writes the clipboard first and waits for the tab before loading the draft.
+
 ### R2 audit, fifth increment (R2-22 to R2-27)
 - R2-22: `UsageObservation.FiveHourSeenAt` / `WeeklySeenAt`; inherited metrics keep their own time; `UsageEvaluator` clears a decision or verifies exhaustion only with a metric reading after the reset/creation; snapshot `usage.fiveHourAt` / `weeklyAt`.
 - R2-23: snapshot `accounts[].billingScope` (`unverified` / `verified` / `shared`); tests for shared, distinct and unverified profiles.

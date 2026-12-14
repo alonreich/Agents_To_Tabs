@@ -444,7 +444,8 @@ public class AuditRemainingTests
         Assert.Null(err);
         var item = Assert.Single(items);
         Assert.Equal("original\n", item.Preview.Proposed);
-        Assert.True(f.C.ApplyCheckpoint(cp.Id!, items.ToDictionary(i => i.Path, i => i.Preview.CurrentHash)).Ok);
+        var applied = f.C.ApplyCheckpoint(cp.Id!, items.ToDictionary(i => i.Path, i => i.Preview.CurrentHash));
+        Assert.True(applied.Ok, applied.Message);
         Assert.Equal("original\n", File.ReadAllText(file));
 
         f.Clock = f.Clock.AddHours(f.C.Settings.RetentionHours + 1);

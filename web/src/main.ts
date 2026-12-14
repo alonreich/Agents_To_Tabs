@@ -630,13 +630,14 @@ function renderCards(p: Pane) {
           if (btn.disabled) return;
           btn.disabled = true;
           try {
-            const r = await call<any>("cards.deliver", { cardId: c.id, text: txt.value });
-            if (!r.ok) { toast(r.error ?? "Not delivered", "failure"); return; }
-            cardEdits.delete(c.id);
             const clip = await call("clipboard.write", { text: txt.value });
-            toast(`${r.message ?? "Ready"}${clip.ok ? " The note is also on the clipboard." : " The clipboard was not available."}`, clip.ok ? "success" : "info");
-            const dest = S.tabs.find((x: any) => x.missionId === c.toMissionId);
-            if (dest) { await activate(dest.viewId); await panes.get(dest.viewId)?.editor.load(r.resultId ?? undefined); }
+            const r = await call<any>("cards.deliver", { cardId: c.id, text: txt.value });
+            if (!r.ok) { toast(`${r.error ?? "Not delivered"}${clip.ok ? " The note is on the clipboard." : ""}`, "failure"); return; }
+            cardEdits.delete(c.id);
+            toast(`${r.message ?? "Ready"}${clip.ok ? " The note is also on the clipboard." : " The clipboard was not available; the note is safe in the review draft."}`, clip.ok ? "success" : "info");
+            const viewId = r.data?.viewId;
+            for (let i = 0; viewId && i < 50 && !(S.tabs.some((x: any) => x.viewId === viewId) && panes.get(viewId)); i++) await new Promise((res) => setTimeout(res, 100));
+            if (viewId && panes.get(viewId)) { await activate(viewId); await panes.get(viewId)?.editor.load(r.resultId ?? undefined); panes.get(viewId)?.editor.focus(); }
           } finally { btn.disabled = false; }
         } }, `Copy & go to tab ${c.to}`))));
   }

@@ -90,14 +90,36 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Cards.TryGetValue(cardId, out var c)) return OpResult.Fail("This note no longer exists.");
-            if (c.State == "copied" && c.DeliveredDraftId is { } already && Drafts.ContainsKey(already))
-                return OpResult.Success(already, $"Already in Tab {Missions.GetValueOrDefault(c.ToMissionId)?.TabNumber} for review");
-            if (!Missions.TryGetValue(c.ToMissionId, out var to) || to.Status != MissionStatus.Open || to.ProjectId != c.ProjectId || to.AccountId != c.AccountId)
+            if (editedText is not null && editedText != c.Text && c.State != "copied") { c.Text = editedText; SaveCard(c); }
+            Missions.TryGetValue(c.ToMissionId, out var to);
+            var why = to is null ? "The receiving session no longer exists."
+                : to.Status == MissionStatus.Archived ? "The receiving session was archived."
+                : to.Status is MissionStatus.Transferred or MissionStatus.HandedOver || to.AccountId != c.AccountId ? "The receiving session moved to another owner."
+                : to.Status != MissionStatus.Open ? "The receiving session is closed."
+                : to.ProjectId != c.ProjectId ? "The receiving session belongs to another project now."
+                : Projects.GetValueOrDefault(to.ProjectId)?.OwnerAccountId != to.AccountId ? "This account no longer owns the project."
+                : to.AccountId != ActiveAccountId ? "Switch to the account of the receiving session first."
+                : null;
+            if (why is not null)
             {
+                if (to?.AccountId != ActiveAccountId && to is not null && to.Status == MissionStatus.Open && to.AccountId == c.AccountId)
+                    return new(false, why + " The note is kept.", null, new { keep = true });
                 c.State = "stale";
-                c.StaleReason = "The recipient was closed, transferred or moved.";
+                c.StaleReason = why;
                 SaveCard(c);
-                return OpResult.Fail("The recipient is no longer valid. The card was kept for review.");
+                return new(false, why + " The note is kept here; copy it or dismiss it.", null, new { keep = true, stale = true });
+            }
+            var ws = Workspace(to!.AccountId);
+            var view = ws.Tabs.FirstOrDefault(t => t.MissionId == to.Id && t.Role == ViewRole.Controller) ?? ws.Tabs.FirstOrDefault(t => t.MissionId == to.Id);
+            var reopened = view is null;
+            view ??= OpenViewLocked(to, ViewRole.Controller, activate: true);
+            ws.ActiveViewId = view.ViewId;
+            SaveWorkspace(ws);
+            var target = new { viewId = view.ViewId, missionId = to.Id, tab = to.TabNumber, title = to.Title, reopened, busy = RunFor(to.Id)?.Busy == true };
+            if (c.State == "copied" && c.DeliveredDraftId is { } already && Drafts.ContainsKey(already))
+            {
+                Changed();
+                return OpResult.Success(already, $"Already in Tab {to.TabNumber} · {to.Title} for review", target);
             }
             var from = Missions.GetValueOrDefault(c.FromMissionId);
             var body = editedText ?? c.Text;
@@ -112,7 +134,7 @@ public sealed partial class Coordinator
             c.DeliveredDraftId = d.Id;
             SaveCard(c);
             Changed();
-            return OpResult.Success(d.Id, $"Ready for review in Tab {to.TabNumber}. Nothing is sent until you choose Send or Queue there.");
+            return OpResult.Success(d.Id, $"Ready for review in Tab {to.TabNumber} · {to.Title}{(reopened ? " (reopened, not started)" : "")}. Nothing is sent until you choose Send or Queue there.", target);
         }
     }
 

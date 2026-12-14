@@ -169,6 +169,11 @@ public sealed class Bridge : IDisposable
     private static long L(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
     private static double D(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
     private static double? DN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+    private static Dictionary<string, string>? Choices(JsonElement a) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty("choices", out var v) && v.ValueKind == JsonValueKind.Object
+            ? v.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "mine" or "new").ToDictionary(p => p.Name, p => p.Value.GetString()!)
+            : null;
+
     private static bool B(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
     private static bool? BN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
     private static int? IN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
@@ -382,7 +387,7 @@ public sealed class Bridge : IDisposable
             case "accounts.confirmBilling": return _c.ConfirmBilling(S(a, "accountId"), a.TryGetProperty("revision", out var rv) && rv.TryGetInt64(out var rev) ? rev : null);
             case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"), SN(a, "decisionId"));
 
-            case "handover.prepare": return _c.PrepareHandover(S(a, "projectId"), SL(a, "missionIds"));
+            case "handover.prepare": return _c.PrepareHandover(S(a, "projectId"), SL(a, "missionIds"), Choices(a));
             case "handover.publish": return _c.PublishHandover(S(a, "planId"), S(a, "hash"));
             case "handover.open":
             {
@@ -400,7 +405,7 @@ public sealed class Bridge : IDisposable
                 {
                     ExpectedOutcome = SN(a, "expectedOutcome") ?? "", CompletionCriteria = SL(a, "completionCriteria"), Decisions = SL(a, "decisions"), NextSteps = SL(a, "nextSteps"),
                 });
-            case "transfer.prepare": return _c.PrepareTransfer(S(a, "projectId"), SN(a, "destAccountId"), SL(a, "missionIds"), B(a, "reviewed"));
+            case "transfer.prepare": return _c.PrepareTransfer(S(a, "projectId"), SN(a, "destAccountId"), SL(a, "missionIds"), B(a, "reviewed"), Choices(a));
             case "transfer.commit": return await _c.CommitTransfer(S(a, "planId"), S(a, "hash"), B(a, "resumeSelected"), B(a, "resumeRemaining"));
             case "transfer.cancel": return _c.CancelTransfer(S(a, "planId"));
             case "reclaim": return await _c.Reclaim(S(a, "projectId"), Acc);

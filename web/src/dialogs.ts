@@ -469,6 +469,20 @@ export function shortcutSheet(): Node {
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
 }
 
+function conflictPicker(plan: any, choices: Record<string, string>, onChange: () => void): Node {
+  if (!plan?.conflicts?.length) return document.createTextNode("");
+  return h("div", { class: "banner warn" },
+    h("strong", null, "Edited by hand: choose which version to keep"),
+    ...plan.conflicts.map((c: any) => h("div", { class: "conflict" },
+      h("div", null, h("strong", null, c.id === "header" ? "Top of the file" : `Section ${c.id}`), " · ", c.reason),
+      h("div", { class: "row" },
+        h("div", { class: "grow" }, h("div", { class: "muted small" }, "Your version (in the file now)"), h("pre", { class: "preview small" }, c.mine)),
+        h("div", { class: "grow" }, h("div", { class: "muted small" }, "New version from the app"), h("pre", { class: "preview small" }, c.generated))),
+      h("div", { class: "row", role: "radiogroup", "aria-label": `Version for ${c.id}` },
+        h("label", { class: "check" }, h("input", { type: "radio", name: "pick-" + c.id, checked: choices[c.id] === "mine", onchange: () => { choices[c.id] = "mine"; onChange(); } }), " Keep mine"),
+        h("label", { class: "check" }, h("input", { type: "radio", name: "pick-" + c.id, checked: choices[c.id] === "new", onchange: () => { choices[c.id] = "new"; onChange(); } }), " Use the new version")))));
+}
+
 export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () => void) {
   const missions = (await call<any[]>("projectMissions", { projectId: tab.projectId })).data ?? [];
   const own = missions.filter((m) => m.accountId === S.activeAccountId);
@@ -479,6 +493,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
   let plan: any = null;
   const saveBtn = h("button", { class: "primary", disabled: true, title: "Preparing the preview…" }, "Save handover") as HTMLButtonElement;
   const prompt = h("textarea", { class: "mono", rows: 4, readonly: true, "aria-label": "Continuation text" }) as HTMLTextAreaElement;
+  const choices: Record<string, string> = {};
   let prepSeq = 0;
   const notesFor = (m: any) => {
     const n = m.notes ?? {};
@@ -505,7 +520,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
     saveBtn.disabled = true;
     plan = null;
     call<string>("continuationPrompt", { missionIds: [...chosen] }).then((c) => { if (mine === prepSeq) prompt.value = c.data ?? ""; });
-    const r = await call<any>("handover.prepare", { projectId: tab.projectId, missionIds: [...chosen] });
+    const r = await call<any>("handover.prepare", { projectId: tab.projectId, missionIds: [...chosen], choices });
     if (mine !== prepSeq || !dlg.isConnected) return;
     if (!r.ok) {
       plan = null;
@@ -514,11 +529,12 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
       return;
     }
     plan = r.data;
-    saveBtn.disabled = false;
-    saveBtn.title = "";
+    saveBtn.disabled = !!plan.blocked;
+    saveBtn.title = plan.blocked ? plan.blockReason ?? "" : "";
     preview.textContent = plan.text;
     clear(warn);
-    warn.append(h("div", { class: "muted small" }, `Visible to: ${plan.audience}`), ...plan.warnings.map((w: string) => h("div", { class: "warn-text" }, w)));
+    warn.append(h("div", { class: "muted small" }, `Visible to: ${plan.audience}`), ...plan.warnings.map((w: string) => h("div", { class: "warn-text" }, w)),
+      plan.blocked && h("div", { class: "error-text" }, plan.blockReason), conflictPicker(plan, choices, prepare));
   };
   body.append(
     h("p", null, "Writes TASK-IN-PROGRESS.md in the project root. You keep ownership; only the selected sessions' sections are replaced. No AI request is made."),
@@ -556,6 +572,7 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
   const preview = h("pre", { class: "preview" });
   const info = h("div");
   const commitBtn = h("button", { class: "primary", disabled: true }, "Commit transfer") as HTMLButtonElement;
+  const choices: Record<string, string> = {};
   let prepSeq = 0;
   let closed = false;
   const prepare = async () => {
@@ -565,7 +582,7 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
     const old = plan;
     plan = null;
     if (old) await call("transfer.cancel", { planId: old.id });
-    const r = await call<any>("transfer.prepare", { projectId: tab.projectId, destAccountId: dest, missionIds: [...chosen], reviewed });
+    const r = await call<any>("transfer.prepare", { projectId: tab.projectId, destAccountId: dest, missionIds: [...chosen], reviewed, choices });
     if (closed || mine !== prepSeq) { if (r.ok && r.data) call("transfer.cancel", { planId: r.data.id }); return; }
     if (!r.ok) { toast(r.error ?? "Could not prepare", "failure"); return; }
     plan = r.data;
@@ -576,7 +593,10 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
       h("div", { class: "row" }, h("strong", null, `${plan.selected} selected`), h("span", { class: "muted" }, ` · ${plan.leftBehind} left behind (paused, ownership hold) · visible to: ${plan.audience}`)),
       ...plan.blockedDependencies.map((d: string) => h("div", { class: "warn-text" }, d)),
       ...plan.warnings.map((w: string) => h("div", { class: "warn-text" }, w)),
-      plan.blocked && h("div", { class: "error-text" }, plan.blockReason));
+      plan.blocked && h("div", { class: "error-text" }, plan.blockReason),
+      conflictPicker(plan, choices, prepare),
+      h("details", { hidden: Object.keys(plan.continuations ?? {}).length === 0 }, h("summary", null, "Continuation text per session"),
+        ...Object.entries(plan.continuations ?? {}).map(([id, text]: [string, any]) => h("div", null, h("strong", null, id), h("pre", { class: "preview small" }, text)))));
     commitBtn.disabled = !!plan.blocked;
   };
   const destSel = h("select", { onchange: (e: any) => { dest = e.target.value || null; prepare(); } },

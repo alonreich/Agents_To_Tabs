@@ -85,6 +85,13 @@ public sealed partial class Coordinator
             Changed();
             return OpResult.Fail("Could not start Claude Code: " + e.Message);
         }
+        if (m.StartCommit is null && Directory.Exists(Path.Combine(p.Path, ".git")))
+            _ = Task.Run(() =>
+            {
+                var (_, commit, _) = GitInfo(p.Path);
+                if (commit is null) return;
+                lock (_gate) if (m.StartCommit is null) { m.StartCommit = commit; SaveMission(m); }
+            });
         Changed();
         return OpResult.Success(run.RunId, resume ? "Restored" : "Started");
     }
