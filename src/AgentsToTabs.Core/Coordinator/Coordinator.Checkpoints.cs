@@ -114,6 +114,13 @@ public sealed partial class Coordinator
             c = Db.Get<Checkpoint>("checkpoint", checkpointId)!;
             p = Projects[c.ProjectId];
         }
+        if (BeginRestore(p.Id, items.Select(i => i.Path), out var token) is { } busy) return OpResult.Fail(busy);
+        try { return ApplyCheckpointLocked(c, p, items); }
+        finally { EndRestore(token); }
+    }
+
+    private OpResult ApplyCheckpointLocked(Checkpoint c, Project p, List<CheckpointPreview> items)
+    {
         var source = new ChangeRecord { ProjectId = c.ProjectId, AccountId = c.AccountId, OwnerGeneration = c.OwnerGeneration, MissionId = c.MissionId };
         var expires = Now.AddHours(Settings.RetentionHours);
         var done = new List<(string Path, string? Recovery)>();

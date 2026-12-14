@@ -5,17 +5,13 @@ using AgentsToTabs.Core.Coordinator;
 
 namespace AgentsToTabs.App;
 
-/// <summary>
-/// Separate, nonmodal file review window, permanently bound to its account, conversation, file identity and change.
-/// Never a session tab, never navigates, never executes.
-/// </summary>
 public sealed class DiffWindow : Window
 {
     private readonly Coordinator _c;
     private Bridge? _bridge;
     public string AccountId { get; }
 
-    public DiffWindow(Coordinator c, string accountId, long changeId, string missionId, int? line, bool exact)
+    public DiffWindow(Coordinator c, string accountId, long changeId, string missionId, string? viewId, int? line, bool exact)
     {
         _c = c;
         AccountId = accountId;
@@ -40,7 +36,7 @@ public sealed class DiffWindow : Window
         {
             var query = $"diff.html?change={changeId}&mission={Uri.EscapeDataString(missionId)}&exact={(exact ? 1 : 0)}{(line is null ? "" : "&line=" + line)}";
             var web = await WebHost.Create(_c, grid, accountId, query);
-            _bridge = new Bridge(web.CoreWebView2, _c, this, isMain: false) { BoundAccountId = accountId };
+            _bridge = new Bridge(web.CoreWebView2, _c, this, isMain: false) { BoundAccountId = accountId, BoundMissionId = missionId, BoundViewId = viewId };
         };
         Closing += (_, _) =>
         {

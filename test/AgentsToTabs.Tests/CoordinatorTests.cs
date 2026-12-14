@@ -14,13 +14,13 @@ public sealed class CoordinatorFixture : IDisposable
     public Coordinator C { get; }
     public DateTimeOffset Clock = new(2026, 5, 4, 9, 0, 0, TimeSpan.Zero);
 
-    public CoordinatorFixture(Func<string, AgentsToTabs.Core.Claude.LaunchSpec, AgentsToTabs.Core.Terminal.ITerminal>? terminal = null)
+    public CoordinatorFixture(Func<string, AgentsToTabs.Core.Claude.LaunchSpec, AgentsToTabs.Core.Terminal.ITerminal>? terminal = null, TimeZoneInfo? zone = null)
     {
         C = new Coordinator(new CoordinatorOptions
         {
             Paths = new AppPaths(Data.Path), StartTimers = false, HardenFolders = false,
             ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Clock = () => Clock,
-            TerminalFactory = terminal,
+            TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc,
         });
         C.Start();
     }

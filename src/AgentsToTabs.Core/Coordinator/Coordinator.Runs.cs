@@ -52,7 +52,10 @@ public sealed partial class Coordinator
         }
         try
         {
-            var addDirs = p.Grants.Where(g => g.Kind == "folder" && (g.Expires is null || g.Expires > Now)).Select(g => g.Target).ToList();
+            PruneGrantsLocked(p);
+            foreach (var g in p.Grants.Where(g => g.Scope == "session" && g.RunIds.Count == 0)) g.RunIds.Add(run.RunId);
+            SaveProject(p);
+            var addDirs = p.Grants.Where(g => g.Kind == "folder" && GrantLifetime.UsableAtLaunch(g, Now, RunLive) && (g.Scope != "session" || g.RunIds.Contains(run.RunId))).Select(g => g.Target).ToList();
             var runtime = Paths.ProfileRuntimeDir(acc.Id);
             var spec = LaunchBuilder.Build(Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
                 run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir));
@@ -120,6 +123,7 @@ public sealed partial class Coordinator
                 else Reservations[key] = res with { Uncertain = true, Expires = Now.AddMinutes(1) };
             }
             Runs.TryRemove(run.RunId, out _);
+            if (Projects.TryGetValue(run.ProjectId, out var exitedProject)) PruneGrantsLocked(exitedProject);
             var keep = run.Lease.ControllerViewId;
             var views = Workspaces.Values.SelectMany(w => w.Tabs).Where(t => t.MissionId == run.MissionId).ToList();
             if (keep is null || views.All(t => t.ViewId != keep)) keep = views.FirstOrDefault()?.ViewId;
@@ -455,7 +459,7 @@ public sealed partial class Coordinator
         var runtimeWrite = new List<string> { Path.GetTempPath() };
         return new PolicyContext
         {
-            Mode = run.Mode, ProjectRoot = project.Path, Grants = project.Grants.Where(g => g.Expires is null || g.Expires > Now).ToList(),
+            Mode = run.Mode, ProjectRoot = project.Path, Grants = project.Grants.Where(g => g.Scope != "once" && GrantLifetime.InEffectForRun(g, Now, run.RunId, null, RunLive)).ToList(),
             Cwd = cwd ?? project.Path, RuntimeReadRoots = runtimeRead, RuntimeWriteRoots = runtimeWrite, GitRemotes = GitRemotes.Read(project.Path),
         };
     }
@@ -473,7 +477,20 @@ public sealed partial class Coordinator
         run.LastTool = tool;
         if (run.Mode != PermissionMode.Turbo) run.ProtectionVerified = true;
         var toolUseId = Str(p, "tool_use_id");
-        var result = HookPolicy.Decide(tool, input, PolicyFor(run, Str(p, "cwd")));
+        var policy = PolicyFor(run, Str(p, "cwd"));
+        var result = HookPolicy.Decide(tool, input, policy);
+        if (result.Verdict != Verdict.Allow && toolUseId is not null)
+            foreach (var once in project.Grants.Where(g => g.Scope == "once" && GrantLifetime.InEffectForRun(g, Now, run.RunId, toolUseId, RunLive)).ToList())
+            {
+                var withOnce = HookPolicy.Decide(tool, input, policy.WithGrant(once));
+                if (withOnce.Verdict != Verdict.Allow) continue;
+                once.UsedBy = toolUseId;
+                once.UsedRunId = run.RunId;
+                SaveProject(project);
+                LogEvent("grant-once-used", run.AccountId, run.MissionId, run.RunId, new { grant = once.Id, toolUseId });
+                result = withOnce;
+                break;
+            }
         LogEvent("pretool", run.AccountId, run.MissionId, run.RunId, new { tool, verdict = result.Verdict.ToString(), git = result.IsGit, reason = result.Reason });
 
         if (result.Verdict == Verdict.Deny)
@@ -494,6 +511,8 @@ public sealed partial class Coordinator
 
         if (result.WritePaths is { Count: > 0 } writes)
         {
+            if (writes.FirstOrDefault(w => RestoreLockedFor(w) is not null) is { } restoring)
+                return Deny($"The user is restoring {Path.GetFileName(restoring)} right now. Wait a moment, read the file again, then retry.");
             foreach (var w in writes)
             {
                 if (Reservations.TryGetValue(w, out var res) && res.RunId != run.RunId && res.MissionId != m.Id && res.Expires > Now
@@ -885,4 +904,16 @@ public sealed partial class Coordinator
 
     internal CostTotals CostFor(string accountId, string? projectId, string? runId) =>
         CostLedger.Totals(Db.All<CostSegment>("cost", accountId), accountId, projectId, runId, Now);
+
+    private bool RunLive(string runId) => Runs.TryGetValue(runId, out var r) && r.Live;
+
+    internal void PruneGrantsLocked(Project p)
+    {
+        foreach (var g in p.Grants) GrantLifetime.Normalize(g);
+        var ended = p.Grants.Where(g => GrantLifetime.Expired(g, Now, RunLive)).ToList();
+        if (ended.Count == 0) return;
+        p.Grants.RemoveAll(ended.Contains);
+        SaveProject(p);
+        LogEvent("grants-ended", p.OwnerAccountId, null, null, new { ids = ended.Select(g => g.Id).ToList() });
+    }
 }

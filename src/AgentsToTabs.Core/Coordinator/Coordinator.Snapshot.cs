@@ -64,7 +64,7 @@ public sealed partial class Coordinator
                     peers = PeerRows(m.ProjectId, m.Id),
                     suggestions = Dependencies.Suggest(m, Missions.Values).Select(s => new { missionId = s.Other.Id, tab = s.Other.TabNumber, s.Reason }).Take(3).ToList(),
                     owner = Accounts.GetValueOrDefault(p.OwnerAccountId ?? "")?.Alias, transferState = p.TransferState,
-                    grants = p.Grants.Select(g => new { g.Id, g.Kind, g.Target, g.Write, g.Scope, g.Direction, g.Expires }).ToList(),
+                    grants = p.Grants.Where(g => !GrantLifetime.Expired(g, Now, RunLive)).Select(g => new { g.Id, g.Kind, g.Target, g.Write, g.Scope, g.Direction, g.Expires, until = GrantLifetime.Describe(g, Now, RunLive, Zone) }).ToList(),
                 };
             }).ToList();
 

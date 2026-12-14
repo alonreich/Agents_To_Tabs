@@ -35,6 +35,8 @@ public sealed class Bridge : IDisposable
     private int _stateDirty;
     private bool _disposed;
     public string? BoundAccountId { get; init; }
+    public string? BoundMissionId { get; init; }
+    public string? BoundViewId { get; init; }
 
     public static readonly JsonSerializerOptions JsonOpts = Json.Options;
 
@@ -211,9 +213,12 @@ public sealed class Bridge : IDisposable
         foreach (var (arg, kind) in Owned)
             if (SN(a, arg) is { Length: > 0 } id && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
         if (L(a, "changeId") is var ch && ch != 0 && !_c.BelongsTo(acc, "change", ch.ToString())) return "This change belongs to another account or expired.";
-        if (_isMain && Coordinator.MissionMutations.Contains(name))
-            return _c.MutationProblem(acc, name, _c.MissionOf(SN(a, "missionId"), SN(a, "draftId"), SN(a, "queueId"), a.TryGetProperty("changeId", out var chProp) && chProp.TryGetInt64(out var chId) ? chId : null, SN(a, "checkpointId")), SN(a, "viewId"));
-        return null;
+        if (!Coordinator.MissionMutations.Contains(name)) return null;
+        var target = _c.MissionOf(SN(a, "missionId"), SN(a, "draftId"), SN(a, "queueId"), a.TryGetProperty("changeId", out var chProp) && chProp.TryGetInt64(out var chId) ? chId : null, SN(a, "checkpointId"));
+        if (_isMain) return _c.MutationProblem(acc, name, target, SN(a, "viewId"));
+        if (BoundMissionId is null) return "Open this from the session's tab to change files.";
+        if (SN(a, "missionId") is { } asked && asked != BoundMissionId) return "This window belongs to another session. Nothing was changed.";
+        return _c.MutationProblem(acc, name, BoundMissionId, BoundViewId);
     }
 
     private async Task<object?> Handle(string name, JsonElement a)
@@ -322,9 +327,9 @@ public sealed class Bridge : IDisposable
                 return list.Select(c => new { c.Id, c.Path, c.OldPath, c.Kind, c.Attribution, c.MissionId, c.PromptId, c.At, c.Added, c.Removed, c.Evidence, c.Reviewed, tab = c.MissionId is null ? null : _c.GetMission(c.MissionId)?.TabNumber }).ToList();
             }
             case "openChange":
-                OpenDiffWindow(L(a, "changeId"), S(a, "missionId"));
+                OpenDiffWindow(L(a, "changeId"), S(a, "missionId"), SN(a, "viewId"));
                 return null;
-            case "resolveFileLink": return ResolveFileLink(S(a, "missionId"), S(a, "text"));
+            case "resolveFileLink": return ResolveFileLink(S(a, "missionId"), S(a, "text"), SN(a, "viewId"));
             case "diff": return DiffFor(L(a, "changeId"));
             case "fileVersions":
                 return _c.History.FileVersions(S(a, "missionId"), S(a, "path")).Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Kind }).ToList();
@@ -332,7 +337,7 @@ public sealed class Bridge : IDisposable
                 return _c.History.ForMission(S(a, "missionId")).Where(c => c.Attribution == "confirmed")
                     .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList();
             case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole"));
-            case "restoreApply": return RestoreApply(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
+            case "restoreApply": return _c.RestoreChange(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
             case "restoreSets": return RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0);
             case "checkpoint.create": return _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths"));
             case "checkpoint.list": return _c.ListCheckpoints(S(a, "missionId"));
@@ -355,7 +360,7 @@ public sealed class Bridge : IDisposable
                 var hashes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
                 if (a.TryGetProperty("hashes", out var hv) && hv.ValueKind == JsonValueKind.Object)
                     foreach (var kv in hv.EnumerateObject()) hashes[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? kv.Value.GetString() : null;
-                return RestoreSetApply(S(a, "missionId"), SN(a, "promptId"), hashes);
+                return _c.ApplyRestoreSet(S(a, "missionId"), SN(a, "promptId"), hashes);
             case "markReviewed": _c.History.MarkReviewed(L(a, "changeId")); return null;
             case "rescan": _c.RescanProject(S(a, "projectId")); return null;
 
@@ -538,7 +543,7 @@ public sealed class Bridge : IDisposable
         };
     }
 
-    private object? ResolveFileLink(string missionId, string text)
+    private object? ResolveFileLink(string missionId, string text, string? viewId)
     {
         var r = _c.ResolveFileLink(missionId, text);
         if (r is null) return null;
@@ -546,7 +551,7 @@ public sealed class Bridge : IDisposable
         if (r.None) return new { none = true, message = "No change to this file was recorded for this session." };
         if (r.OpenId is { } id)
         {
-            OpenDiffWindow(id, missionId, r.Line, exact: false);
+            OpenDiffWindow(id, missionId, viewId, r.Line, exact: false);
             return new { opened = id };
         }
         return new { path = r.Path, choose = r.Choose!.Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Attribution, latest = c.Id == r.Choose![0].Id }).ToList() };
@@ -598,19 +603,9 @@ public sealed class Bridge : IDisposable
         return new { prompts, more, nextSkip = skip + prompts.Count, sessionFiles = all.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() };
     }
 
-    private (Project? P, List<(ChangeRecord Net, Core.History.RestorePreview Preview)> Items, string? Error) BuildSet(string missionId, string? promptId)
-    {
-        var set = _c.History.ForSet(missionId, promptId);
-        if (set.Count == 0) return (null, [], "No restorable changes in this selection.");
-        var p = _c.GetProject(set[0].ProjectId)!;
-        if (set.Any(c => p.OwnerAccountId != c.AccountId || p.OwnerGeneration != c.OwnerGeneration))
-            return (p, [], "Ownership changed since some of these changes. Restore is disabled.");
-        return (p, _c.History.PreviewRestoreSet(set, p.Path), null);
-    }
-
     private object RestoreSetPreview(string missionId, string? promptId)
     {
-        var (_, items, error) = BuildSet(missionId, promptId);
+        var (_, items, error) = _c.BuildRestoreSet(missionId, promptId);
         if (error is not null) return new { canApply = false, reason = error, files = Array.Empty<object>() };
         var files = items.Select(i =>
         {
@@ -626,54 +621,14 @@ public sealed class Bridge : IDisposable
         };
     }
 
-    private object RestoreSetApply(string missionId, string? promptId, Dictionary<string, string?> hashes)
-    {
-        var (p, items, error) = BuildSet(missionId, promptId);
-        if (error is not null) return OpResult.Fail(error);
-        if (items.Count == 0 || items.Any(i => !i.Preview.CanApply)) return OpResult.Fail("Some files cannot be restored. Review the preview again.");
-        foreach (var i in items)
-            if (!hashes.TryGetValue(i.Preview.Path, out var h) || h != i.Preview.CurrentHash)
-                return OpResult.Fail($"{i.Preview.Path} changed after the preview. Review again.");
-        if (hashes.Count != items.Count) return OpResult.Fail("The set of files changed after the preview. Review again.");
-        var expires = DateTimeOffset.UtcNow.AddHours(_c.Settings.RetentionHours);
-        var done = new List<(string Path, string? Recovery)>();
-        foreach (var i in items)
-        {
-            var (ok, msg, recovery) = _c.History.ApplyRestore(i.Preview, p!.Path, i.Net, expires);
-            if (!ok)
-            {
-                var unrolled = done.AsEnumerable().Reverse().Where(x => !_c.History.RevertRestore(i.Net.AccountId, p.Path, x.Path, x.Recovery)).Select(x => x.Path).ToList();
-                _c.RescanProject(p.Id);
-                return OpResult.Fail(unrolled.Count == 0
-                    ? $"Stopped at {i.Preview.Path}: {msg} Nothing was changed: the {done.Count} file(s) restored before it were put back."
-                    : $"Stopped at {i.Preview.Path}: {msg} These files could not be put back and are restored: {string.Join(", ", unrolled)}. Each restore can be undone from the timeline.");
-            }
-            done.Add((i.Preview.Path, recovery));
-        }
-        _c.RescanProject(p!.Id);
-        return OpResult.Success(message: $"Restored {done.Count} file(s). Each restoration can be undone from the timeline.");
-    }
-
-    private object RestoreApply(long changeId, int? hunk, string? currentHash, List<int>? lines = null, bool whole = false)
-    {
-        var c = _c.History.Get(changeId);
-        if (c is null) return OpResult.Fail("This version expired.");
-        var p = _c.GetProject(c.ProjectId)!;
-        if (p.OwnerAccountId != c.AccountId || p.OwnerGeneration != c.OwnerGeneration) return OpResult.Fail("Ownership changed. Restore is disabled.");
-        var pv = _c.History.PreviewRestore(c, p.Path, hunk, lines, whole);
-        if (pv.CurrentHash != currentHash) return OpResult.Fail("The file changed after the preview. Review again.");
-        var (ok, msg, _) = _c.History.ApplyRestore(pv, p.Path, c, DateTimeOffset.UtcNow.AddHours(_c.Settings.RetentionHours));
-        _c.RescanProject(p.Id);
-        return ok ? OpResult.Success(message: msg) : OpResult.Fail(msg);
-    }
-
-    public void OpenDiffWindow(long changeId, string missionId, int? line = null, bool exact = true)
+    public void OpenDiffWindow(long changeId, string missionId, string? viewId, int? line = null, bool exact = true)
     {
         var m = _c.GetMission(missionId);
         var accountId = m?.AccountId ?? _c.ActiveAccountId ?? "";
+        if (viewId is not null && _c.ControlProblem(accountId, missionId, viewId) is "This tab is no longer open." or "This tab shows a different session. Nothing was changed.") viewId = null;
         _owner.Dispatcher.BeginInvoke(() =>
         {
-            var w = new DiffWindow(_c, accountId, changeId, missionId, line, exact);
+            var w = new DiffWindow(_c, accountId, changeId, missionId, viewId, line, exact);
             if (_owner is MainWindow main) main.TrackChild(w);
             w.Show();
         });

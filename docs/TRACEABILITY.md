@@ -147,7 +147,7 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-07 | Protection and readiness | Partially implemented | `ProtectionVerified`, Claude readiness states (first audit) | Fake-CLI proof per state |
 | R2-08 | Windows-user separation | Blocked | Private folder ACL and instance lock (first audit) | Second Windows user on a VM |
 | R2-09 | Diagnostics privacy | Partially implemented | Redacted command logging (first audit) | Canary scan of logs, events and exports |
-| R2-10 | Permission lifetimes | Partially implemented | Grant scopes persistent / session / once | One lifetime resolver and expiry tests |
+| R2-10 | Permission lifetimes | Implemented, awaiting verification | `GrantLifetime` resolves Once (one tool use, bound to its id), This session (ends with its processes), Until tomorrow (local midnight, DST-safe) and Always for launch, hooks, display and pruning. `R2_10_OnceGrantAuthorizesExactlyOneOperation`, `R2_10_SessionGrantEndsWithItsProcessAndNeverReachesAnotherLaunch`, `R2_10_UntilTomorrowEndsAtLocalMidnightAndIsRemoved`, `R2_10_EndOfDayHandlesDaylightSavingChanges`, `R2_10_RevokeTakesEffectBeforeTheNextOperationAndLegacyGrantsKeepTheirTime` | Sleep / resume and restart journey with the fake CLI |
 | R2-11 | Exact queued prompt match | Partially implemented | Unmatched prompt turns a pending dispatch into "delivery unknown" (second audit) | Fake-CLI interleaving journey |
 | R2-12 | Honest Stop | Partially implemented | `StopUnconfirmed`, `ConfirmStopped` (second audit) | Fake-CLI kill-timing matrix |
 | R2-13 | Paste vs typing collision | Partially implemented | `TerminalLineDirty` check | Desktop keyboard test |
@@ -171,7 +171,7 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-31 | Interrupted handovers | Partially implemented | `ReconcileTransfers` | Crash-point tests |
 | R2-32 | Copy & Go for closed tabs | Partially implemented | Cards and clipboard | Closed-tab delivery |
 | R2-33 | Who changed a file | Partially implemented | After-hash attribution (second audit) | Concurrent writer fixture |
-| R2-34 | Undo while running | Partially implemented | Undo needs the controlling view (R2-05 check) | Running-session undo test |
+| R2-34 | Undo while running | Implemented, awaiting verification | Restores moved into the Coordinator; they wait for a session writing the same file and lock the files while restoring. The history window is bound to the session and tab that opened it, so a former controller cannot undo from an old window. `R2_34_UndoWaitsForAWriterOfTheSameFile`, `R2_34_AgentWritesAreDeniedWhileAFileIsBeingRestored`, `R2_34_FormerControllerCannotUndoFromAnOldWindow` | Fake-CLI journey with the real popup |
 | R2-35 | Open the clicked historical edit | Partially implemented | File link chooser (second audit) | Renderer test |
 | R2-36 | Retained history reachable | Partially implemented | History list | Paging test |
 | R2-37 | Line selection and checkpoints | Partially implemented | `F56_*` tests | Desktop journey |

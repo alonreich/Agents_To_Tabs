@@ -19,6 +19,7 @@ public sealed class CoordinatorOptions
     public bool HardenFolders { get; init; } = true;
     public Func<string, LaunchSpec, ITerminal>? TerminalFactory { get; init; }
     public bool AllowSharedStorage { get; init; }
+    public TimeZoneInfo? TimeZone { get; init; }
 }
 
 public sealed partial class Coordinator : IDisposable
@@ -75,6 +76,7 @@ public sealed partial class Coordinator : IDisposable
     public event Action<string, string>? NavigateSuggestion;
 
     public DateTimeOffset Now => _opt.Clock?.Invoke() ?? DateTimeOffset.UtcNow;
+    internal TimeZoneInfo Zone => _opt.TimeZone ?? TimeZoneInfo.Local;
 
     public IReadOnlyCollection<Run> LiveRuns => Runs.Values.ToList();
     public Mission? GetMission(string id) { lock (_gate) return Missions.GetValueOrDefault(id); }

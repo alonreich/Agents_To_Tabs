@@ -261,9 +261,12 @@ public sealed partial class Coordinator
                 g.Target = g.Target.Trim().TrimEnd('/').ToLowerInvariant();
                 if (!System.Text.RegularExpressions.Regex.IsMatch(g.Target, @"^[a-z0-9.-]+\.[a-z]{2,}(/[a-z0-9._~-]+)*$")) return OpResult.Fail("Enter a host such as example.com or a repository such as github.com/owner/repo.");
             }
-            if (g.Scope is not ("persistent" or "session" or "once")) return OpResult.Fail("Unknown duration.");
-            if (g.Scope == "session") g.Expires = Now.AddHours(12);
-            if (g.Scope == "once") g.Expires = Now.AddMinutes(10);
+            if (!GrantLifetime.Scopes.Contains(g.Scope)) return OpResult.Fail("Unknown duration.");
+            if (g.Scope == "once" && g.Kind == "folder") return OpResult.Fail("A folder cannot be granted for one action. Choose This session or longer.");
+            g.Expires = g.Scope == "tomorrow" ? GrantLifetime.EndOfLocalDay(Now, Zone) : null;
+            g.RunIds = g.Scope == "session" ? Runs.Values.Where(r => r.ProjectId == projectId && r.Live).Select(r => r.RunId).ToList() : [];
+            g.UsedBy = null;
+            g.UsedRunId = null;
             p.Grants.Add(g);
             SaveProject(p);
         }

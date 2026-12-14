@@ -32,6 +32,12 @@ public sealed class PolicyContext
         "globalcdn.nuget.org", "crates.io", "static.crates.io", "proxy.golang.org", "rubygems.org",
     ];
 
+    public PolicyContext WithGrant(Grant extra) => new()
+    {
+        Mode = Mode, ProjectRoot = ProjectRoot, Grants = [.. Grants, extra], Cwd = Cwd, RuntimeReadRoots = RuntimeReadRoots,
+        RuntimeWriteRoots = RuntimeWriteRoots, TrustedDownloadHosts = TrustedDownloadHosts, GitRemotes = GitRemotes,
+    };
+
     public IEnumerable<string> ReadRoots() =>
         new[] { ProjectRoot }.Concat(Grants.Where(g => g.Kind == "folder").Select(g => g.Target)).Concat(RuntimeReadRoots).Concat(RuntimeWriteRoots);
 

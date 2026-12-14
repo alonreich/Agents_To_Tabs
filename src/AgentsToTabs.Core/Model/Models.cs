@@ -80,6 +80,9 @@ public sealed class Grant
     public string? Direction { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? Expires { get; set; }
+    public List<string> RunIds { get; set; } = [];
+    public string? UsedBy { get; set; }
+    public string? UsedRunId { get; set; }
 }
 
 public sealed class Project

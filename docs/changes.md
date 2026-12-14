@@ -4,6 +4,11 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, second increment (R2-10, R2-34)
+- R2-10: `Domain/GrantLifetime.cs` (scopes `once`, `session`, `tomorrow`, `persistent`, legacy `timed`); `Grant.RunIds`, `UsedBy`, `UsedRunId`; `CoordinatorOptions.TimeZone`; `PolicyContext.WithGrant`; once grants consumed in `OnPreToolUse` only when needed; `PruneGrantsLocked` on tick, run exit and launch; snapshot `grants[].until`; dialog offers the four scopes (no Once for folders).
+- R2-34: `Coordinator.Restore.cs` (`RestoreChange`, `BuildRestoreSet`, `ApplyRestoreSet`, `BeginRestore` / `EndRestore`, `RestoreLocks`), moved from `Bridge`; `ApplyCheckpoint` uses the same lock; pre-tool denies writes to a file being restored. `DiffWindow` bridge has `BoundMissionId` / `BoundViewId`, and its mutations go through `MutationProblem`.
+- Test fixture takes a time zone (default UTC).
+
 ### R2 audit, first increment (R2-04, R2-05, R2-21, part of R2-06)
 - R2-04: `Reclaim` validates through `ReclaimProblem` (only the source account, only while the destination still owns it at `TransferRecord.CommittedGeneration`), re-checks owner and generation after stopping destination runs, and always clears `Project.Grants`.
 - R2-06: `AddGrant` / `RevokeGrant` take the acting account; the bridge passes it, so only the current owner changes access.

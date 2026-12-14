@@ -474,6 +474,7 @@ public sealed partial class Coordinator
             var dispatch = new List<(Run Run, QueueItem Item, string Text)>();
             var toStart = new List<string>();
             var changed = false;
+            lock (_gate) foreach (var proj in Projects.Values.Where(x => x.Grants.Count > 0)) PruneGrantsLocked(proj);
             lock (_gate)
             {
                 if (ShuttingDown) return;

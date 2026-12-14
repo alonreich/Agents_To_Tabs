@@ -644,8 +644,11 @@ export { relTime };
 
 export function openGrants(getS: () => any, projectId: string, toast: Toast) {
   const body = h("div");
-  const scopeSel = () => h("select", { "aria-label": "How long" },
-    h("option", { value: "persistent" }, "Always (this project)"), h("option", { value: "session" }, "12 hours"), h("option", { value: "once" }, "10 minutes")) as HTMLSelectElement;
+  const scopeSel = (allowOnce: boolean) => h("select", { "aria-label": "How long" },
+    allowOnce && h("option", { value: "once" }, "Once (one action)"),
+    h("option", { value: "session", selected: true }, "This session (until Claude Code stops)"),
+    h("option", { value: "tomorrow" }, "Until tomorrow (ends at midnight)"),
+    h("option", { value: "persistent" }, "Always (this project)")) as HTMLSelectElement;
   const add = async (args: Record<string, unknown>) => {
     const r = await call("grants.add", { projectId, ...args });
     if (!r.ok) { toast(r.error ?? "Not added", "failure"); return false; }
@@ -662,19 +665,19 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
     const label = (g: any) => g.kind === "folder" ? `Folder · ${g.write ? "read & write" : "read only"}`
       : g.kind === "network" ? `Website · ${g.direction === "send" ? "may send/upload" : "download only"}` : "Tool (MCP server)";
     const rows = (t.grants ?? []).map((g: any) => {
-      const expired = g.expires && new Date(g.expires).getTime() < now;
+      const expired = g.until === "ended";
       return h("div", { class: "row grant-row" + (expired ? " muted" : "") },
         h("span", { class: "badge" }, label(g)),
         h("span", { class: "grow ellipsis mono", title: g.target }, g.kind === "command" ? g.target.replace(/^mcp:/, "") : g.target),
-        h("span", { class: "muted small" }, g.expires ? (expired ? "expired" : `until ${new Date(g.expires).toLocaleString()}`) : "always"),
+        h("span", { class: "muted small", title: g.expires ? new Date(g.expires).toLocaleString() : "" }, g.until ?? ""),
         h("button", { class: "danger", onclick: async () => { await call("grants.revoke", { projectId, grantId: g.id }); setTimeout(render, 250); } }, "Revoke"));
     });
     const folderIn = h("input", { type: "text", placeholder: "C:\\path\\to\\folder" }) as HTMLInputElement;
     const folderWrite = h("input", { type: "checkbox" }) as HTMLInputElement;
-    const folderScope = scopeSel();
+    const folderScope = scopeSel(false);
     const hostIn = h("input", { type: "text", placeholder: "example.com or github.com/owner/repo", "aria-label": "Website or Git repository" }) as HTMLInputElement;
     const hostDir = h("select", { "aria-label": "Direction" }, h("option", { value: "download" }, "Download only"), h("option", { value: "send" }, "May send / upload")) as HTMLSelectElement;
-    const hostScope = scopeSel();
+    const hostScope = scopeSel(true);
     const mcpIn = h("input", { type: "text", placeholder: "server name, e.g. github" }) as HTMLInputElement;
     put(body,
       h("p", { class: "muted" }, `Project: ${t.fullPath}. In Project Mode Claude may only work inside this folder; anything below is also allowed. This is policy enforced by a hook, not an OS sandbox. Restricted Mode still asks you every time; Turbo ignores these lists.`),
