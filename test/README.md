@@ -17,7 +17,7 @@ A failing audit regression marks a still-open defect. Its assertion states the i
 dotnet test test\AgentsToTabs.Tests        # core suite only, no transcript
 ```
 
-`dev_build.cmd` and `build.cmd` run the core suite before building. The renderer checks need Python with Playwright and Microsoft Edge; `run-tests` builds the UI first (`build\BuildUi.ps1`).
+`dev_build.cmd` and `build.cmd` run the core suite before building. The renderer checks need Python with Playwright and Microsoft Edge; `run-tests` builds the UI first (`build\BuildUi.ps1`). Edge runs with one reused profile, `%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`: a fresh profile makes Edge check for a blank Windows password, which Windows logs as a failed sign-in (event 4625) and counts toward account lockout.
 
 ## Output: `.\logs\` (git-ignored, latest run only)
 

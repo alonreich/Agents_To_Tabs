@@ -5,6 +5,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 ## [Unreleased]
 
 ### Implementation audit, second batch (03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56)
+- Renderer checks reuse one Edge profile (`%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`, `launch_persistent_context`). Each fresh profile ran Edge's blank-password check, logging a failed Windows sign-in (4625) per run.
 - Test seams: `ITerminal` (`TerminalWorker` implements it), `CoordinatorOptions.TerminalFactory`, `HookForTests`/`StatusForTests`, `GateForTests`; `CoordinatorFixture(terminal)`. New `AuditRemainingTests` (41 tests) and renderer checks "23".
 - 03: `WriteEvidence.AfterHash`; `Attribute(..., newHash)` confirms only a completed write whose after-hash equals the captured hash; `HistoryStore.ConfirmRecent`; pre-tool and failed writes are not evidence.
 - 09: `GitRemotes` reads `.git/config`; `HookPolicy.CheckGit` (remote edits refused, push needs a send grant for the canonical remote or host, fetch from configured remotes); network direction detection, redirects refused when sending; `AddGrant` validates kind, direction and target.

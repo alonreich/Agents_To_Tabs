@@ -1,5 +1,5 @@
 from playwright.sync_api import sync_playwright
-import pathlib,json,sys
+import pathlib,json,sys,os
 out=pathlib.Path(sys.argv[1]);out.mkdir(exist_ok=True,parents=True)
 root=pathlib.Path("src/AgentsToTabs.App/wwwroot").resolve()
 for name in ["app","diff"]:
@@ -7,8 +7,9 @@ for name in ["app","diff"]:
  m=json.loads((root/(name+".js.map")).read_text(encoding="utf8"))
  print('map comparison',[(s,(root/s).read_text(encoding='utf8')==c.replace('\r\n','\n')) for s,c in zip(m['sources'],m['sourcesContent']) if 'web/src' in s and (root/s).is_file()])
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",headless=True)
- page=b.new_page(viewport={"width":1200,"height":800})
+ profile=pathlib.Path(os.environ["LOCALAPPDATA"])/"AgentsToTabs_TestBrowserProfile"
+ b=p.chromium.launch_persistent_context(str(profile),executable_path=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",headless=True,viewport={"width":1200,"height":800})
+ page=b.new_page()
  page.on("pageerror", lambda x:print('ERR',x))
  page.on('console',lambda m:print(m.type,m.text[:200]) if m.type=="error" else None)
  page.route("**/*",lambda r:r.continue_() if r.request.url.startswith("file:") else r.abort())
