@@ -3,14 +3,13 @@ using AgentsToTabs.Core.Model;
 
 namespace AgentsToTabs.Core.Coordinator;
 
-/// <summary>Privacy-scoped projection of coordinator state for the active account's window. No secrets, no raw keys.</summary>
 public sealed partial class Coordinator
 {
     public object Snapshot()
     {
         lock (_gate)
         {
-            var accId = ActiveAccountId;
+            var accId = ActiveAccountId is { } active && Accounts.ContainsKey(active) ? active : null;
             var accounts = Accounts.Values.OrderBy(a => a.Created).Select(a =>
             {
                 var runs = Runs.Values.Where(r => r.AccountId == a.Id).ToList();
@@ -77,7 +76,8 @@ public sealed partial class Coordinator
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
                 stale = uev?.Stale ?? true, band5 = uev?.FiveHourBand ?? "unknown", bandW = uev?.WeeklyBand ?? "unknown", hint90 = uev?.Hint90 ?? false,
                 exhausted = uev?.Exhausted ?? false, explanations = uev?.Explanations ?? [],
-                needsDecision = (uev?.NeedsAnswer ?? []).Select(d => new { d.Id, d.Kind, d.ResetAt, d.TriggerPct }).ToList(),
+                needsDecision = (uev?.NeedsAnswer ?? []).OrderBy(d => d == UsageEvaluator.Shown(uev!.NeedsAnswer) ? 0 : 1)
+                    .Select(d => new { d.Id, kind = d.Kind == "week" ? "weekly" : d.Kind, d.ResetAt, d.TriggerPct }).ToList(),
                 affected = Missions.Values.Count(m => m.AccountId == accId && m.Status == MissionStatus.Open && m.Holds.Any(h => h.StartsWith("usage"))),
             };
             var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.bandW }).ToList();
@@ -92,7 +92,7 @@ public sealed partial class Coordinator
             {
                 accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
                 notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(),
-                onboarding = !Settings.OnboardingComplete, recovery = Recovery,
+                onboarding = !Settings.OnboardingComplete, recovery = RecoveryFor(accId),
                 storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
                 version = StateVersion,
             };
@@ -105,7 +105,6 @@ public sealed partial class Coordinator
         capabilities = Capabilities.Select(c => new { c.Name, c.Available, c.Evidence }).ToList(),
     };
 
-    /// <summary>First line of the prompt that produced a group of changes, if it is still known.</summary>
     public string? PromptPreview(string promptId)
     {
         lock (_gate)

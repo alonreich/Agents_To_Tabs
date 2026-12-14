@@ -2,20 +2,15 @@ using AgentsToTabs.Core.Model;
 
 namespace AgentsToTabs.Core.Domain;
 
-/// <summary>
-/// Mission dependencies (Wait for Tab). Rejects self-links and cycles, including across chains.
-/// All confirmed prerequisites are required. A model's claim, inactivity or end of response never releases.
-/// </summary>
 public static class Dependencies
 {
     public static string? ValidateLink(IReadOnlyDictionary<string, Mission> missions, string fromId, string onId)
     {
-        if (fromId == onId) return "A mission cannot wait for itself.";
+        if (fromId == onId) return "A session cannot wait for itself.";
         if (!missions.TryGetValue(onId, out var on)) return "That tab is no longer available.";
-        if (!missions.TryGetValue(fromId, out var from)) return "Unknown mission.";
+        if (!missions.TryGetValue(fromId, out var from)) return "This session no longer exists.";
         if (on.AccountId != from.AccountId) return "Dependencies stay within one account.";
         if (from.DependsOn.Any(d => d.OnMissionId == onId)) return "This dependency already exists.";
-        // Would adding from → on create a path on → ... → from?
         var stack = new Stack<string>([onId]);
         var seen = new HashSet<string>();
         while (stack.Count > 0)
@@ -43,10 +38,6 @@ public static class Dependencies
         return link;
     }
 
-    /// <summary>
-    /// Re-evaluates each link against the blocker's current state. Returns true when the dependency hold
-    /// state changed. A completion counts only when it is newer than the link's recorded revision.
-    /// </summary>
     public static bool Reevaluate(Mission m, IReadOnlyDictionary<string, Mission> missions, Func<string, string?>? hashFile = null)
     {
         foreach (var d in m.DependsOn)
@@ -54,7 +45,7 @@ public static class Dependencies
             if (!missions.TryGetValue(d.OnMissionId, out var on))
             {
                 d.Satisfied = false;
-                d.Reason = "Blocking mission is unavailable · remap or confirm";
+                d.Reason = "The session it waits for is unavailable · remap or confirm";
                 continue;
             }
             switch (d.Condition)
@@ -85,7 +76,6 @@ public static class Dependencies
         return had != blocked;
     }
 
-    /// <summary>Marks a mission complete (verified or user override). Bumps the revision so a stale event cannot release twice.</summary>
     public static void Complete(Mission m, string? overrideNote)
     {
         m.Status = MissionStatus.Completed;
@@ -94,7 +84,6 @@ public static class Dependencies
         m.CompletedOverrideNote = overrideNote;
     }
 
-    /// <summary>Suggests links when known files overlap. Requires user confirmation.</summary>
     public static IEnumerable<(Mission Other, string Reason)> Suggest(Mission m, IEnumerable<Mission> peers)
     {
         foreach (var p in peers)

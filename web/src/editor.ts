@@ -18,11 +18,10 @@ export interface EditorHost {
   canSend(): { ok: boolean; reason?: string; label: string };
   focusTerminal(): void;
   toast(text: string, kind?: string): void;
-  /** Toast with one action button, e.g. Undo. */
   toastAction(text: string, label: string, fn: () => void): void;
+  viewId(): string;
 }
 
-/** Bottom prompt editor for one mission. Enter adds a line, Ctrl+Enter sends or queues, Ctrl+S saves. */
 export class PromptEditor {
   readonly el: HTMLDivElement;
   private view: EditorView;
@@ -38,7 +37,7 @@ export class PromptEditor {
   private offDraft: () => void;
 
   constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
-    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)" }, "Send Ctrl+↵");
+    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)", "aria-label": "Send (Ctrl+Enter)", "aria-keyshortcuts": "Control+Enter" }, "Send Ctrl+↵");
     const save = debounce(() => this.save(false), 900);
     this.view = new EditorView({
       state: EditorState.create({
@@ -72,19 +71,19 @@ export class PromptEditor {
       h("div", { class: "ed-body" }, this.view.dom),
       h("div", { class: "ed-foot" }, this.pos, h("span", { class: "grow" }), this.sendBtn));
     this.view.dom.addEventListener("keydown", (e) => {
-      // Ignore key repeat for Send.
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.repeat) e.preventDefault();
     }, true);
     this.offDraft = on("draftChanged", (m) => { if (this.drafts.some((d) => d.id === m.draftId)) this.load(); });
     window.addEventListener("beforeunload", () => save.flush());
   }
 
-  async load() {
+  async load(preferDraftId?: string) {
     const r = await call<DraftView[]>("drafts", { missionId: this.missionId });
     if (!r.ok || !r.data) return;
     this.drafts = r.data;
-    const keep = this.draft ? this.drafts.find((d) => d.id === this.draft!.id) : null;
-    const next = keep ?? this.drafts.find((d) => d.kind === "correction") ?? this.drafts.find((d) => d.kind === "main") ?? this.drafts[0] ?? null;
+    const preferred = preferDraftId ? this.drafts.find((d) => d.id === preferDraftId) : null;
+    const keep = preferred ? null : this.draft ? this.drafts.find((d) => d.id === this.draft!.id) : null;
+    const next = preferred ?? keep ?? this.drafts.find((d) => d.kind === "main") ?? this.drafts.find((d) => d.kind === "correction") ?? this.drafts[0] ?? null;
     if (next) this.apply(next, !keep || keep.revision !== this.draft?.revision);
     this.renderDraftTabs();
   }
@@ -125,45 +124,63 @@ export class PromptEditor {
 
   private setStatus(s: string) { this.status.textContent = "• " + s; }
 
-  async save(deliberate: boolean) {
-    if (!this.draft) return;
+  async save(deliberate: boolean): Promise<boolean> {
+    if (!this.draft) return false;
+    const draftId = this.draft.id;
     const text = this.view.state.doc.toString();
     const sel = this.view.state.selection.main;
     const r = await call<any>("saveDraft", {
-      draftId: this.draft.id, text, baseRevision: this.draft.revision, deliberate,
+      draftId, text, baseRevision: this.draft.revision, deliberate, viewId: this.host.viewId(),
       caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop,
     });
-    if (!r.ok) { this.host.toast(r.error ?? "Save failed", "failure"); return; }
+    if (!r.ok) { this.host.toast(r.error ?? "Save failed", "failure"); this.setStatus("Not saved"); return false; }
+    if (this.draft?.id !== draftId) return true;
     if (r.data) {
       const merged = r.data as DraftView;
       const local = this.view.state.doc.toString();
       this.draft = merged;
       if (merged.text !== local && local === text) this.apply(merged, true);
       else this.apply(merged, false);
+      if (merged.externalState === "conflict") return false;
     }
     if (deliberate) this.setStatus("Saved");
+    return true;
   }
 
   updateSendState() {
     const s = this.host.canSend();
-    this.sendBtn.disabled = !s.ok;
+    this.sendBtn.disabled = !s.ok || this.sending;
     this.sendBtn.textContent = s.label;
     this.sendBtn.title = s.reason ?? "Send or queue (Ctrl+Enter)";
+    const verb = s.label.startsWith("Queue") ? "Queue" : s.label.startsWith("Mirror") ? "Send (unavailable in a mirror)" : "Send";
+    this.sendBtn.setAttribute("aria-label", `${verb} (Ctrl+Enter)${s.reason ? `. ${s.reason}` : ""}`);
   }
+
+  private sending = false;
 
   async send(correction: boolean) {
     const now = Date.now();
-    if (now - this.lastSendKey < 400) return;
+    if (now - this.lastSendKey < 400 || this.sending) return;
     this.lastSendKey = now;
+    const draft = this.draft;
     const text = this.view.state.doc.toString();
-    if (!text.trim() || !this.draft) return;
+    if (!text.trim() || !draft) return;
     const st = this.host.canSend();
     if (!st.ok) { this.host.toast(st.reason ?? "Cannot send now", "info"); return; }
-    await this.save(false);
-    const ok = await this.host.submit(text, this.draft.id, correction || this.draft.kind === "correction");
-    if (ok) {
-      this.draft = null;
-      await this.load();
+    this.sending = true;
+    this.updateSendState();
+    try {
+      const saved = await this.save(false);
+      if (!saved || this.draft?.id !== draft.id) { this.host.toast("Nothing was sent: the draft could not be saved first.", "failure"); return; }
+      if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
+      const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction");
+      if (ok && this.draft?.id === draft.id) {
+        this.draft = null;
+        await this.load();
+      }
+    } finally {
+      this.sending = false;
+      this.updateSendState();
     }
   }
 
@@ -189,14 +206,19 @@ export class PromptEditor {
   private async discard() {
     if (!this.draft) return;
     const text = this.view.state.doc.toString();
-    const r = await call("discardDraft", { draftId: this.draft.id });
+    const discardedId = this.draft.id;
+    const r = await call("discardDraft", { draftId: discardedId, viewId: this.host.viewId() });
     if (!r.ok) { this.host.toast(r.error ?? "Not discarded", "failure"); return; }
     this.draft = null;
     await this.load();
-    // Non-main drafts are deleted by the host, so Undo puts the text back into whatever draft is now shown.
-    if (text.trim()) this.host.toastAction("Draft discarded.", "Undo", () => {
+    if (text.trim()) this.host.toastAction("Draft discarded.", "Undo", async () => {
+      await this.load(discardedId);
+      const target = this.draft as DraftView | null;
+      if (!target) return;
+      const current = this.view.state.doc.toString();
+      if (target.id !== discardedId && current.trim()) { this.host.toast("Undo skipped: this draft already has new text. The discarded text is in History.", "info"); return; }
       this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
-      this.save(true);
+      await this.save(true);
       this.focus();
     });
   }
@@ -212,7 +234,7 @@ export class PromptEditor {
       ta,
       h("div", { class: "actions" }, h("button", {
         class: "primary", onclick: async () => {
-          const r = await call("resolveConflict", { draftId: d.id, text: ta.value });
+          const r = await call("resolveConflict", { draftId: d.id, text: ta.value, viewId: this.host.viewId() });
           if (r.ok) { dlg.remove(); this.draft = null; await this.load(); }
         },
       }, "Keep this text"))), { dirty: () => ta.value !== original });
@@ -227,7 +249,6 @@ export class PromptEditor {
 
 const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
-/** Asks before closing a dialog that holds typed text. */
 function confirmLeave(onDiscard: () => void) {
   const dlg = modal("Discard your text?", h("div", null,
     h("p", null, "What you typed in this dialog will be lost."),
@@ -236,10 +257,6 @@ function confirmLeave(onDiscard: () => void) {
       h("button", { class: "danger", onclick: () => { dlg.remove(); onDiscard(); } }, "Discard text"))));
 }
 
-/**
- * Dialog with a focus trap. Focus returns to the opener when it is removed (also by dlg.remove()).
- * `dirty` protects typed text: an outside click is ignored and Esc or × asks first.
- */
 export function modal(title: string, body: Node, opts: { wide?: boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
   const opener = document.activeElement as HTMLElement | null;
   const close = () => { dlg.remove(); opts.onClose?.(); };

@@ -4,7 +4,7 @@
 
 | Situation | What the app does | What you do |
 |---|---|---|
-| App or PC crashed | On next start nothing is sent automatically. In-flight sends become **delivery unknown**; running turns become **interrupted**; queues get a restart hold. A banner summarizes. | Review, then *Resume eligible*. Resolve each *delivery unknown* item: *It was sent*, *Send again* or *Discard*. |
+| App or PC crashed | On next start nothing is sent automatically. In-flight sends become **delivery unknown**; running turns become **interrupted**; queues get a restart hold. A banner summarizes. | Review, then *Resume interrupted* (clears only restart holds; sessions you paused stay paused) or *Keep paused*. *Resume all* (tray) also lifts your own pauses. Resolve each *delivery unknown* item: *It was sent*, *Send again* or *Discard*. |
 | Database integrity check fails | Opens in read-only recovery mode so nothing is overwritten. Automatic backups (5 kept) are in `data\backups`. | Close the app, copy `data\` aside, replace `agentstotabs.db` with the newest backup, restart. |
 | Hook unreachable (app closed while Claude runs elsewhere) | In Project/Restricted mode tool use is denied (fail-closed). | Start Agents To Tabs again. |
 | Handover publish failed | Ownership unchanged; staging file removed; previous file backed up under `handover-backups`. | Prepare again. |

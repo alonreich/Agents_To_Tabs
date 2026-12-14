@@ -11,7 +11,7 @@ Agents To Tabs is a personal, local Windows 11 desktop app. It hosts the genuine
 - **Change history**: every observed file version, attributed to the session that wrote it; diff windows with Earlier/Later; revert a block or undo a change with preview.
 - **Coordination**: peers in the same folder, review-before-send notes between sessions, Wait for tab dependencies, Mark Complete.
 - **Accounts and ownership**: your regular login, extra subscriptions (isolated profiles) or API keys; one owning account per project; verified `TASK-IN-PROGRESS.md` handover; selective ownership transfer and reclaim.
-- **Tray app**: close to tray, Exit Completely, optional start with Windows (with a *Never* veto).
+- **Tray app**: close to tray, Exit, optional start with Windows (with a *Never* veto).
 
 ## Install
 
@@ -36,11 +36,11 @@ Development loop:
 ```powershell
 cd web; npm ci; node build.mjs; cd ..            # UI → src/AgentsToTabs.App/wwwroot (generated)
 dotnet build AgentsToTabs.sln
-dotnet test tests/AgentsToTabs.Tests
+dotnet test test/AgentsToTabs.Tests
 src/AgentsToTabs.App/bin/Debug/net11.0-windows/agentstotabs.exe
 ```
 
-Optional live smoke test (launches the real `claude` in a throwaway folder with an isolated profile; sends nothing): `$env:AGENTSTOTABS_LIVE=1; dotnet test tests/AgentsToTabs.Tests --filter LiveTests`.
+Optional live smoke test (launches the real `claude` in a throwaway folder with an isolated profile; sends nothing): `$env:AGENTSTOTABS_LIVE=1; dotnet test test/AgentsToTabs.Tests --filter LiveTests`.
 Run the app against an isolated data folder: set `AGENTSTOTABS_DATA=<folder>`.
 
 Tooling: .NET SDK 11, Node.js/npm, WiX v5 (restored from NuGet automatically), Python + Pillow only for regenerating the icon.
@@ -52,7 +52,7 @@ src/AgentsToTabs.Core    coordinator, domain rules, terminal hosting, hooks IPC,
 src/AgentsToTabs.App     WPF + WebView2 host (agentstotabs.exe), tray, bridge
 src/AgentsToTabs.Hook    agentstotabs-hook.exe (Claude Code hook + status-line bridge, fail-closed)
 web/                     TypeScript UI (xterm.js, CodeMirror 6, esbuild)
-tests/                   xUnit tests
+test/                    xUnit tests + UI renderer checks (run: .\test\run-tests.cmd)
 installer/               WiX v5 MSI
 docs/                    topic documentation
 ```

@@ -1,6 +1,6 @@
 # 02 · Coordinator
 
-Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Model/Models.cs` · Tests: `tests/AgentsToTabs.Tests/CoordinatorTests.cs`
+Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Model/Models.cs` · Tests: `test/AgentsToTabs.Tests/CoordinatorTests.cs`
 
 ## Partial files
 
@@ -9,7 +9,7 @@ Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Mo
 | `Coordinator.cs` | Options (`CoordinatorOptions`: paths, hook exe, test seams `StartTimers`, `ClaudeExeOverride`, `Clock`), in-memory dictionaries, `Start` (load docs, recovery, hook server, Claude detection, timers), `RecoverAfterRestart`, `ShutdownAsync`, Save* helpers, `Hold`/`Release`, `AddNotice` (coalesced by `GroupKey`), settings, `RunCleanup`, events. |
 | `Coordinator.Workspace.cs` | `OpResult`; accounts (add/verify/switch/remove, billing confirmation); `ClaimProject` (canonical path + folder identity, overlap and ownership checks); `NewSession`, `OpenMission`; views/tabs (activate, reorder, layout, `QueryClose`/`CloseView`, `ReopenClosed`); rename, priority, pin, archive. |
 | `Coordinator.Runs.cs` | `StartRun`/`StopRunAsync`/`OnRunExited`; `TerminalInput`/`Resize`/`Snapshot` (lease validated); `TakeControl`; `SetMode`; `HandleHookAsync` and per-event handlers; change attribution (`confirmed`/`possible`/`unknown`); capture start/stop. |
-| `Coordinator.Queue.cs` | `Submit`, `EditQueued`, `CancelQueued`, `ReorderQueue`, `ResolveDelivery`, `Stop(andEdit)`, `ResumeQueue`, `PauseAll`, `ResumeEligible`, `WaitFor`, `MarkComplete`, `Reopen`, `RecordUsage`/`EvaluateUsageLocked`/`AnswerUsage`, `Tick`. |
+| `Coordinator.Queue.cs` | `Submit`, `EditQueued`, `CancelQueued`, `ReorderQueue`, `ResolveDelivery`, `Stop(andEdit)`, `ResumeQueue`, `PauseAll`, `ResumeEligible` (restart holds only, optional mission list), `ResumeAll` (manual + restart holds), `RestoreQueued` (undo a cancel within 10 min), `WaitFor`, `MarkComplete`, `Reopen`, `RecordUsage`/`EvaluateUsageLocked`/`AnswerUsage(decisionId)` (answers only the shown decision; never changes per-session auto-resume), `Tick`. |
 | `Coordinator.Drafts.cs` | See [09-drafts-editor](09-drafts-editor.md). |
 | `Coordinator.Coordination.cs` | Peer rows/digests, coordination cards, finder `Search` (missions + verified external sessions), `ResumeExternal`, grants. |
 | `Coordinator.Ownership.cs` | See [08-handover-ownership](08-handover-ownership.md). |
@@ -43,3 +43,6 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 2. Bridge case in `src/AgentsToTabs.App/Bridge.cs` (and allow-list it for diff windows only if read-only).
 3. UI call via `call("name", args)` in `web/src`.
 4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude).
+
+`Coordinator.Access.cs`: `BelongsTo(account, kind, id)`, `ControlProblem(account, mission, viewId)`, `DraftControlProblem`, `QueueControlProblem`, `RunAccount`. The bridge calls them before every request: items of another account are refused, and mutations of a running session need the controlling view. `RecoveryFor(accountId)` computes the restart banner live for one account (counts only, no titles).
+

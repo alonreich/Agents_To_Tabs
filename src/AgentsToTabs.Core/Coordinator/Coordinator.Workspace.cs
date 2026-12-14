@@ -13,7 +13,6 @@ public sealed record OpResult(bool Ok, string? Message = null, string? Id = null
 
 public sealed partial class Coordinator
 {
-    // ------------------------------------------------------------------ accounts
 
     private static readonly string[] Palette = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#ef4444"];
 
@@ -48,10 +47,6 @@ public sealed partial class Coordinator
         }
     }
 
-    /// <summary>
-    /// Verifies the effective identity from the profile's own non-secret metadata. Two profiles that resolve to the same
-    /// principal are flagged: the same allowance is never presented twice.
-    /// </summary>
     public string? VerifyAccountLocked(Account a)
     {
         var principal = a.Kind == AccountKind.ApiKey ? "api-key:" + (a.ProtectedApiKey is null ? "none" : BlobStore.Hash(System.Text.Encoding.UTF8.GetBytes(Protector.UnprotectSecret(a.ProtectedApiKey)))[..16])
@@ -72,7 +67,6 @@ public sealed partial class Coordinator
             }
             if (a.VerifiedPrincipal is not null && a.VerifiedPrincipal != principal)
             {
-                // Identity changed: pause billing-dependent work.
                 foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Hold(m.Id, HoldKinds.Billing);
                 AddNotice(new Notice
                 {
@@ -89,7 +83,6 @@ public sealed partial class Coordinator
         return principal;
     }
 
-    /// <summary>Re-reads the signed-in email of a subscription profile. Returns true when it changed.</summary>
     internal bool RefreshEmailLocked(Account a)
     {
         string? email = a.Kind == AccountKind.ApiKey ? null : ExternalSessions.ProfileEmail(a.ConfigDir);
@@ -102,7 +95,6 @@ public sealed partial class Coordinator
 
     private DateTimeOffset _lastEmailRefresh;
 
-    /// <summary>Picks up sign-ins that happened inside a tab (e.g. /login) without waiting for an auth hook.</summary>
     private bool RefreshEmailsLocked()
     {
         if (Now - _lastEmailRefresh < TimeSpan.FromSeconds(20)) return false;
@@ -132,10 +124,10 @@ public sealed partial class Coordinator
         return OpResult.Success(accountId, "Switched to " + Accounts[accountId].Alias);
     }
 
-    private void SetActiveAccountLocked(string accountId)
+    private void SetActiveAccountLocked(string? accountId)
     {
-        ActiveAccountId = accountId;
-        Db.Put("ui", "active-account", null, new[] { accountId });
+        ActiveAccountId = string.IsNullOrEmpty(accountId) ? null : accountId;
+        Db.Put("ui", "active-account", null, new[] { ActiveAccountId ?? "" });
     }
 
     public OpResult RemoveAccount(string accountId, bool removeCredentials)
@@ -152,7 +144,8 @@ public sealed partial class Coordinator
             {
                 try { Directory.Delete(Path.GetDirectoryName(a.ConfigDir)!, true); } catch { }
             }
-            if (ActiveAccountId == accountId) SetActiveAccountLocked(Accounts.Keys.FirstOrDefault() ?? "");
+            Workspaces.Remove(accountId);
+            if (ActiveAccountId == accountId) SetActiveAccountLocked(Accounts.Keys.FirstOrDefault());
         }
         Changed();
         return OpResult.Success();
@@ -170,14 +163,8 @@ public sealed partial class Coordinator
         return w;
     }
 
-    // ------------------------------------------------------------------ projects and ownership
-
     public sealed record ClaimResult(bool Ok, string? ProjectId, string? Message, bool NeedsTransfer, string? OwnerAlias);
 
-    /// <summary>
-    /// Validates and claims a folder atomically for an account. A folder owned elsewhere (by any alias: symlink,
-    /// junction, different spelling) requires the transfer review. Never starts work in a fallback directory.
-    /// </summary>
     public ClaimResult ClaimProject(string folder, string accountId)
     {
         lock (_gate)
@@ -192,7 +179,6 @@ public sealed partial class Coordinator
             var identity = PathPolicy.Identity(canonical);
             var key = canonical.ToLowerInvariant();
             var existing = Projects.Values.FirstOrDefault(p => p.CanonicalKey == key || (identity is not null && p.FolderIdentity == identity));
-            // Overlapping roots: a parent or child of an owned project is owned by that owner.
             var overlapping = existing ?? Projects.Values.FirstOrDefault(p => p.OwnerAccountId is not null &&
                 (PathPolicy.IsUnder(canonical, p.Path) || PathPolicy.IsUnder(p.Path, canonical)) && p.OwnerAccountId != accountId);
             if (existing is not null)
@@ -225,7 +211,6 @@ public sealed partial class Coordinator
         }
     }
 
-    /// <summary>Rechecks that a project's folder is still the same folder (moved projects / reused paths).</summary>
     internal string? VerifyProjectIdentity(Project p)
     {
         if (!Directory.Exists(p.Path)) return "The project folder is missing. Locate the folder to continue.";
@@ -249,8 +234,6 @@ public sealed partial class Coordinator
         Changed();
         return OpResult.Success(projectId);
     }
-
-    // ------------------------------------------------------------------ missions and views
 
     public OpResult NewSession(string accountId, string folder, Priority priority, PermissionMode? mode, string? title = null, bool start = true)
     {
@@ -280,15 +263,14 @@ public sealed partial class Coordinator
         return OpResult.Success(missionId, claim.Message);
     }
 
-    /// <summary>Opens (or focuses) a view for a mission. A second view of a live run becomes a live mirror.</summary>
     public OpResult OpenMission(string missionId, bool mirror = false, bool startIfStopped = true)
     {
         string? viewId;
         bool needsStart;
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
-            if (m.AccountId != ActiveAccountId) return OpResult.Fail("Switch to the mission's account first.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (m.AccountId != ActiveAccountId) return OpResult.Fail("Switch to this session's account first.");
             var p = Projects[m.ProjectId];
             if (p.OwnerAccountId != m.AccountId && m.Status == MissionStatus.Open)
                 return new(false, "This project is owned by another account. Review the transfer first.", p.Id, new { needsTransfer = true });
@@ -384,7 +366,6 @@ public sealed partial class Coordinator
 
     public sealed record CloseQuery(bool NeedsChoice, int QueueCount, int MirrorCount, bool Active, bool IsMirror);
 
-    /// <summary>What closing this view would affect. Active controlling tabs need an explicit choice.</summary>
     public CloseQuery QueryClose(string viewId)
     {
         lock (_gate)
@@ -395,15 +376,12 @@ public sealed partial class Coordinator
             var queue = Queue.Values.Count(q => q.MissionId == v.MissionId && QueueMachine.IsPending(q.State));
             var isMirror = run is not null && !run.Lease.IsController(viewId);
             var mirrors = run is null ? 0 : run.Lease.Views.Count - 1;
-            var active = run is not null && (run.Busy || run.State == RunState.AwaitingInput || Queue.Values.Any(q => q.MissionId == v.MissionId && QueueMachine.IsInFlight(q.State)));
+            var uncertain = Queue.Values.Any(q => q.MissionId == v.MissionId && q.State == QueueState.DeliveryUncertain);
+            var active = queue > 0 || uncertain || (run is not null && (run.Busy || run.State == RunState.AwaitingInput || Queue.Values.Any(q => q.MissionId == v.MissionId && QueueMachine.IsInFlight(q.State))));
             return new(!isMirror && active, queue, mirrors, active, isMirror);
         }
     }
 
-    /// <summary>
-    /// Smart close. choice: "background" keeps running, "stop" safely stops the whole run, "auto" for idle tabs
-    /// (persist view and draft, then retire the idle process after a verified save).
-    /// </summary>
     public async Task<OpResult> CloseView(string viewId, string choice)
     {
         Run? stopRun = null;
@@ -444,7 +422,6 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    /// <summary>Ctrl+Shift+T: reopen the last closed view of the active account.</summary>
     public OpResult ReopenClosed()
     {
         string? missionId = null;
@@ -461,7 +438,6 @@ public sealed partial class Coordinator
             }
         }
         if (missionId is null) return OpResult.Fail("No closed tabs to reopen.");
-        // Reopening never reclaims an occupied controller: OpenMission makes it a mirror if needed.
         var already = Workspace(ActiveAccountId!).Tabs.Any(t => t.MissionId == missionId);
         return OpenMission(missionId, mirror: already, startIfStopped: true);
     }
@@ -470,7 +446,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             title = title.Trim();
             if (title.Length == 0) return OpResult.Fail("Title cannot be empty.");
             m.Title = title.Length > 80 ? title[..80] : title;
@@ -486,7 +462,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             m.Priority = p;
             SaveMission(m);
         }
@@ -498,7 +474,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             m.Pinned = pinned;
             SaveMission(m);
         }
@@ -510,7 +486,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             m.AutoResumeOnReset = on;
             SaveMission(m);
         }
@@ -522,7 +498,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             if (RunFor(missionId) is { Live: true }) return OpResult.Fail("Stop the session first.");
             m.Status = MissionStatus.Archived;
             SaveMission(m);

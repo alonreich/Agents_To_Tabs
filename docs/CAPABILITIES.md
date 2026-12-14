@@ -29,8 +29,13 @@ Legend: **Verified** = automated test or direct observation in this environment 
 
 - Folder / website / MCP **grants** are managed per project (tab › More › *Folder & website access*). Folder grants reach a running Claude process only after it restarts (`--add-dir`).
 - Undo sets cover one prompt or the whole session; renamed files must be restored one by one. Prompt grouping needs Claude Code's `prompt_id` (falls back to the queue item).
-- App data removal: selected categories immediately (Settings › Data); *everything* is deleted after Exit Completely. Uninstall alone preserves data.
+- App data removal: selected categories immediately (Settings › Data); *everything* is deleted after Exit (native confirmation shows the exact folder). Uninstall alone preserves data.
 - Component installation: Claude Code (visible npm install) and Node.js LTS (visible `winget install OpenJS.NodeJS.LTS`, may ask for elevation).
 - Auto-navigation (Q52) shows a **Go to tab** toast and never switches by itself.
 - Performance: only a 20k-line diff budget (< 2 s) is measured automatically; UI frame times are not measured.
 - The MSI is unsigned; SmartScreen may warn.
+
+## Implementation audit status (14 Dec 2026)
+
+Fixed and covered by tests: 01, 02, 12, 13, 14, 16, 17, 18, 21, 24, 26, 31, 32, 33, 39, 41, 42, 43, 45, 48, 55. Fixed in code, end-to-end check pending: 04 (restart in the middle of a multi-file undo), 05 and 06 (bridge filtering and guard), 07, 08 (wording only), 15, 22, 27, 29, 35, 36, 44, 50, 52. Still open: 03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56. Details: `TRACEABILITY.md`.
+

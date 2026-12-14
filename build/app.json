@@ -12,7 +12,7 @@
   "techChangelog": { "path": "docs/changes.md", "pending": "[Unreleased]", "format": "## [v{version}] - {date}" },
   "checks": [
     { "title": "Web UI: type check and release bundle", "devRun": true, "run": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build/BuildUi.ps1", "-RepoRoot", "{repo}"] },
-    { "title": "Unit tests", "run": ["dotnet", "test", "tests/AgentsToTabs.Tests/AgentsToTabs.Tests.csproj", "-c", "Release", "--nologo", "-v", "q"] }
+    { "title": "Unit tests", "run": ["dotnet", "test", "test/AgentsToTabs.Tests/AgentsToTabs.Tests.csproj", "-c", "Release", "--nologo", "-v", "q"] }
   ],
   "clean": ["compiled", "obj/publish", "obj/msi"],
   "outputDir": "compiled",

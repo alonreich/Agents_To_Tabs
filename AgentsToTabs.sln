@@ -8,7 +8,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AgentsToTabs.App", "src\Age
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AgentsToTabs.Hook", "src\AgentsToTabs.Hook\AgentsToTabs.Hook.csproj", "{A1B2C3D4-0003-4000-8000-000000000003}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AgentsToTabs.Tests", "tests\AgentsToTabs.Tests\AgentsToTabs.Tests.csproj", "{A1B2C3D4-0004-4000-8000-000000000004}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AgentsToTabs.Tests", "test\AgentsToTabs.Tests\AgentsToTabs.Tests.csproj", "{A1B2C3D4-0004-4000-8000-000000000004}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

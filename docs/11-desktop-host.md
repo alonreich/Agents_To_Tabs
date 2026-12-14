@@ -26,4 +26,4 @@ Validates the message source origin, dispatches `Handle(name, args)` to the coor
 
 ## Tray.cs / DiffWindow.cs
 
-Tray menu: Open Workspace, New Session, live counts, Pause All, Resume Eligible, Settings, Exit Completely; tooltip shows counts only, never project content. `DiffWindow` is a separate non-modal window bound to account + mission + change; it remembers its size.
+Tray menu: Open, Open or start a session, live counts, Pause all, Resume all (`ResumeAll`: clears manual and restart holds), Settings, Exit; tooltip shows counts only, never project content. `DiffWindow` is a separate non-modal window bound to account + mission + change; it remembers its size.

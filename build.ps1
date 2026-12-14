@@ -1,11 +1,3 @@
-<#
-  Builds Agents To Tabs end to end:
-    1. Web UI (esbuild, release bundle)          -> src/AgentsToTabs.App/wwwroot
-    2. Tests (xUnit)                             -> must pass
-    3. Self-contained win-x64 publish (app+hook) -> artifacts/publish
-    4. MSI (WiX v5)                              -> artifacts/Agents_To_Tabs.msi
-  Nothing is installed, signed or published. Usage: pwsh ./build.ps1 [-SkipTests]
-#>
 param([switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -21,7 +13,7 @@ Get-ChildItem (Join-Path $root 'src/AgentsToTabs.App/wwwroot') -Filter *.map | R
 
 if (-not $SkipTests) {
   Write-Host '== Tests' -ForegroundColor Cyan
-  dotnet test (Join-Path $root 'tests/AgentsToTabs.Tests') -c Release; if ($LASTEXITCODE) { throw 'Tests failed' }
+  dotnet test (Join-Path $root 'test/AgentsToTabs.Tests') -c Release; if ($LASTEXITCODE) { throw 'Tests failed' }
 }
 
 Write-Host '== Publish' -ForegroundColor Cyan

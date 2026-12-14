@@ -10,7 +10,6 @@ public sealed record RestorePreview(
     long ChangeId, string Path, string Current, string Proposed, string? CurrentHash, bool Clean, int Conflicts,
     string Scope, bool CanApply, string? Reason, string? RecoveryHash = null);
 
-/// <summary>Change records, exact-version lookups and reversible restoration.</summary>
 public sealed class HistoryStore
 {
     private readonly Db _db;
@@ -64,7 +63,6 @@ public sealed class HistoryStore
         _db.Query($"SELECT {Cols} FROM changes WHERE project_id=$p AND account_id=$a AND expires>$now ORDER BY id DESC LIMIT $l", Map,
             ("$p", projectId), ("$a", accountId), ("$now", Now), ("$l", limit));
 
-    /// <summary>Attributable versions of one file within one conversation, oldest first (Previous/Next navigation).</summary>
     public List<ChangeRecord> FileVersions(string missionId, string path) =>
         _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND (path=$p OR old_path=$p) AND attribution='confirmed' AND expires>$now ORDER BY id", Map,
             ("$m", missionId), ("$p", path), ("$now", Now));
@@ -88,27 +86,57 @@ public sealed class HistoryStore
         return (before, after, LineDiff.Compute(before, after), missing);
     }
 
-    /// <summary>
-    /// Builds the current → proposed preview for undoing a change (whole change, or a single hunk), using a three-way
-    /// inverse patch so later independent edits are preserved.
-    /// </summary>
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    public static string? SafeTarget(string projectRoot, string relative)
+    {
+        var root = Path.GetFullPath(projectRoot).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(root, relative));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+        for (var dir = new DirectoryInfo(Path.GetDirectoryName(full)!); dir is not null && dir.FullName.Length >= root.Length - 1; dir = dir.Parent)
+            if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+        if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return null;
+        return full;
+    }
+
+    private static string? DecodeText(byte[] bytes)
+    {
+        try
+        {
+            var start = bytes is [0xEF, 0xBB, 0xBF, ..] ? 3 : 0;
+            return StrictUtf8.GetString(bytes, start, bytes.Length - start);
+        }
+        catch (DecoderFallbackException) { return null; }
+    }
+
+    private (string? Text, bool Exists, string? Hash, string? Problem) ReadCurrent(string projectRoot, string relative)
+    {
+        var full = SafeTarget(projectRoot, relative);
+        if (full is null) return (null, false, null, "The file path leaves the project folder or goes through a link. Restore is disabled.");
+        if (!File.Exists(full)) return ("", false, null, null);
+        var bytes = ChangeCapture.StableRead(full);
+        if (bytes is null) return (null, true, null, "The current file could not be read.");
+        var text = DecodeText(bytes);
+        if (text is null) return (null, true, null, "This file is not UTF-8 text. Restore it manually.");
+        return (text, true, BlobStore.Hash(bytes), null);
+    }
+
     public RestorePreview PreviewRestore(ChangeRecord c, string projectRoot, int? hunkIndex = null)
     {
-        var full = Path.Combine(projectRoot, c.Path);
         if (c.Kind == "gap") return new(c.Id, c.Path, "", "", null, false, 0, "gap", false, "A capture gap cannot be restored.");
+        if (c.Kind == "rename") return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "Renames are not undone automatically. Rename the file back yourself, then undo its content changes.");
+        if (c.OldHash is null && c.Kind != "create")
+            return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "The earlier version of this file was not recorded, so it cannot be restored.");
         var before = c.OldHash is null ? "" : Text(c.AccountId, c.OldHash);
         var after = c.NewHash is null ? "" : Text(c.AccountId, c.NewHash);
         if (before is null || after is null)
             return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "A required version expired. Restore is disabled; copy what remains instead.");
-        var exists = File.Exists(full);
-        var currentBytes = exists ? ChangeCapture.StableRead(full) : null;
-        if (exists && currentBytes is null) return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "The current file could not be read.");
-        var current = currentBytes is null ? "" : Encoding.UTF8.GetString(currentBytes);
-        var curHash = currentBytes is null ? null : BlobStore.Hash(currentBytes);
+        var (currentText, exists, curHash, problem) = ReadCurrent(projectRoot, c.Path);
+        if (problem is not null) return new(c.Id, c.Path, "", "", null, false, 0, "file", false, problem);
+        var current = currentText!;
 
         if (c.Kind == "create" && hunkIndex is null)
         {
-            // Undo a creation = delete, only if unchanged since.
             var unchanged = curHash == c.NewHash;
             return new(c.Id, c.Path, current, "", curHash, unchanged, unchanged ? 0 : 1, "delete-file", unchanged && exists,
                 unchanged ? null : "The file changed after it was created. Review manually.");
@@ -125,29 +153,19 @@ public sealed class HistoryStore
             merge.Clean, merge.Clean ? null : "Later edits overlap this change. Resolve manually or restore independent parts.");
     }
 
-    /// <summary>Confirmed changes made by one prompt of a conversation (or the whole conversation when promptId is null), oldest first.</summary>
     public List<ChangeRecord> ForSet(string missionId, string? promptId) =>
         _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND attribution='confirmed' AND kind<>'gap' AND expires>$now" +
                   (promptId is null ? "" : " AND prompt_id=$p") + " ORDER BY id", Map,
             ("$m", missionId), ("$p", (object?)promptId ?? DBNull.Value), ("$now", Now));
 
-    /// <summary>
-    /// Multi-file restore set: per file, the net change from the first "before" to the last "after" in the set is
-    /// reverted with the same three-way inverse patch as a single change, so later independent edits survive.
-    /// Files created and deleted again inside the set have no net effect and are omitted.
-    /// </summary>
     public List<(ChangeRecord Net, RestorePreview Preview)> PreviewRestoreSet(IEnumerable<ChangeRecord> changes, string projectRoot)
     {
         var result = new List<(ChangeRecord, RestorePreview)>();
         foreach (var g in changes.OrderBy(c => c.Id).GroupBy(c => c.Path, StringComparer.OrdinalIgnoreCase))
         {
-            var first = g.First();
-            var last = g.Last();
-            if (g.Any(c => c.Kind == "rename"))
-            {
-                result.Add((last, new RestorePreview(last.Id, last.Path, "", "", null, false, 0, "file", false, "Renamed files must be restored one by one.")));
-                continue;
-            }
+            var steps = g.ToList();
+            var first = steps[0];
+            var last = steps[^1];
             var createdHere = first.OldHash is null && first.Kind == "create";
             if (createdHere && last.NewHash is null) continue;
             var net = new ChangeRecord
@@ -156,7 +174,37 @@ public sealed class HistoryStore
                 Path = last.Path, OldHash = first.OldHash, NewHash = last.NewHash, MissionId = last.MissionId, PromptId = last.PromptId,
                 Kind = createdHere ? "create" : last.NewHash is null ? "delete" : "modify", Attribution = "confirmed",
             };
-            result.Add((net, PreviewRestore(net, projectRoot)));
+            RestorePreview Blocked(string why, string current = "", string? hash = null) => new(last.Id, last.Path, current, current, hash, false, 0, "file", false, why);
+            if (steps.Any(c => c.Kind == "rename")) { result.Add((net, Blocked("Renamed files must be restored one by one."))); continue; }
+            if (steps.Any(c => c.OldHash is null && c.Kind != "create")) { result.Add((net, Blocked("An earlier version of this file was not recorded, so it cannot be restored."))); continue; }
+            var (currentText, exists, curHash, problem) = ReadCurrent(projectRoot, last.Path);
+            if (problem is not null) { result.Add((net, Blocked(problem))); continue; }
+            var text = currentText!;
+            var clean = true;
+            var conflicts = 0;
+            var deleteFile = false;
+            string? missing = null;
+            for (var i = steps.Count - 1; i >= 0; i--)
+            {
+                var s = steps[i];
+                var before = s.OldHash is null ? "" : Text(s.AccountId, s.OldHash);
+                var after = s.NewHash is null ? "" : Text(s.AccountId, s.NewHash);
+                if (before is null || after is null) { missing = "A required version expired. Restore is disabled; copy what remains instead."; break; }
+                if (i == 0 && createdHere)
+                {
+                    if (text == after) deleteFile = true;
+                    else { clean = false; conflicts++; }
+                    break;
+                }
+                var merge = Merge3.Revert(before, after, text);
+                text = merge.Text;
+                if (!merge.Clean) { clean = false; conflicts += merge.Conflicts.Count; }
+            }
+            if (missing is not null) { result.Add((net, Blocked(missing, currentText!, curHash))); continue; }
+            var reason = clean ? null : "Later edits overlap these changes. Nothing is applied for this file; undo it from its own history or edit it manually.";
+            result.Add((net, deleteFile
+                ? new RestorePreview(last.Id, last.Path, currentText!, "", curHash, true, 0, "delete-file", exists, exists ? null : "The file is already gone.")
+                : new RestorePreview(last.Id, last.Path, currentText!, text, curHash, clean, conflicts, "file", clean, reason)));
         }
         return result;
     }
@@ -168,7 +216,6 @@ public sealed class HistoryStore
         var start = h.NewStart > 0 ? h.NewStart - 1 : 0;
         var inserted = h.Lines.Where(l => l.Op == LineOp.Insert).Select(l => l.Text).ToList();
         var deleted = h.Lines.Where(l => l.Op == LineOp.Delete).Select(l => l.Text).ToList();
-        // Locate inserted run at its recorded position (fallback: search).
         var idx = start;
         if (inserted.Count > 0 && !(idx + inserted.Count <= lines.Count && lines.Skip(idx).Take(inserted.Count).SequenceEqual(inserted)))
             idx = Enumerable.Range(0, Math.Max(0, lines.Count - inserted.Count + 1)).FirstOrDefault(i => lines.Skip(i).Take(inserted.Count).SequenceEqual(inserted), -1);
@@ -180,14 +227,32 @@ public sealed class HistoryStore
         return after.EndsWith('\n') && lines.Count > 0 ? text + nl : text;
     }
 
-    /// <summary>
-    /// Applies an exact, confirmed preview: revalidates the current hash, creates a verified recovery snapshot first,
-    /// replaces the file and records the restoration as another undoable change.
-    /// </summary>
+    public bool RevertRestore(string accountId, string projectRoot, string path, string? recoveryHash)
+    {
+        var full = SafeTarget(projectRoot, path);
+        if (full is null) return false;
+        try
+        {
+            if (recoveryHash is null) { if (File.Exists(full)) File.Delete(full); return true; }
+            if (_blobs.Get(accountId, recoveryHash) is not { } bytes) return false;
+            var tmp = full + "." + Guid.NewGuid().ToString("N")[..12] + ".agentstotabs-rollback";
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(bytes); fs.Flush(true); }
+            try
+            {
+                if (File.Exists(full)) File.Replace(tmp, full, null, true);
+                else File.Move(tmp, full);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+            return true;
+        }
+        catch { return false; }
+    }
+
     public (bool Ok, string Message, string? RecoveryHash) ApplyRestore(RestorePreview p, string projectRoot, ChangeRecord source, DateTimeOffset expires)
     {
         if (!p.CanApply) return (false, p.Reason ?? "Restore is not available.", null);
-        var full = Path.Combine(projectRoot, p.Path);
+        var full = SafeTarget(projectRoot, p.Path);
+        if (full is null) return (false, "The file path leaves the project folder or goes through a link. Nothing was changed.", null);
         var nowBytes = File.Exists(full) ? ChangeCapture.StableRead(full) : null;
         var nowHash = nowBytes is null ? null : BlobStore.Hash(nowBytes);
         if (nowHash != p.CurrentHash) return (false, "The file changed after the preview. Review again.", null);
@@ -203,10 +268,16 @@ public sealed class HistoryStore
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                var tmp = full + ".agentstotabs-restore";
-                File.WriteAllText(tmp, p.Proposed, new UTF8Encoding(nowBytes is { Length: >= 3 } b && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF));
-                if (File.Exists(full)) File.Replace(tmp, full, null, true);
-                else File.Move(tmp, full);
+                var tmp = full + "." + Guid.NewGuid().ToString("N")[..12] + ".agentstotabs-restore";
+                var bom = nowBytes is [0xEF, 0xBB, 0xBF, ..];
+                var payload = new UTF8Encoding(bom).GetPreamble().Concat(new UTF8Encoding(false).GetBytes(p.Proposed)).ToArray();
+                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(payload); fs.Flush(true); }
+                try
+                {
+                    if (File.Exists(full)) File.Replace(tmp, full, null, true);
+                    else File.Move(tmp, full);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
             }
         }
         catch (Exception e)

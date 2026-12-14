@@ -12,10 +12,6 @@ public sealed partial class Coordinator
 
     internal string DraftScope(string accountId) => "draft-" + accountId;
 
-    /// <summary>
-    /// Send / Queue (Ctrl+Enter): commits the approved content and target. Sends immediately when the run is ready
-    /// and no hold applies; otherwise stays queued and is delivered at the next verified opportunity.
-    /// </summary>
     public OpResult Submit(string viewId, long leaseGen, string text, string? draftId, bool correction = false)
     {
         lock (_gate)
@@ -27,21 +23,31 @@ public sealed partial class Coordinator
             if (run is not null && (!run.Lease.IsController(viewId) || run.Lease.Generation != leaseGen))
                 return OpResult.Fail("This view is a live mirror. Take Control first.");
             if (string.IsNullOrWhiteSpace(text)) return OpResult.Fail("Nothing to send.");
-            if (m.Status != MissionStatus.Open) return OpResult.Fail("This mission is " + m.Status.ToString().ToLowerInvariant() + ".");
+            if (draftId is not null && Queue.Values.FirstOrDefault(q => q.DraftId == draftId) is { } already)
+                return already.MissionId == m.Id ? OpResult.Success(already.Id, "Already queued · this draft was sent once") : OpResult.Fail("This draft belongs to another session.");
+            Draft? sourceDraft = null;
+            if (draftId is not null)
+            {
+                if (!Drafts.TryGetValue(draftId, out sourceDraft)) return OpResult.Fail("This draft changed. Nothing was sent. Try again.");
+                if (sourceDraft.MissionId != m.Id) return OpResult.Fail("This draft belongs to another session.");
+                if (sourceDraft.Kind == "sent") return OpResult.Fail("This draft was already sent.");
+                var saved = U(sourceDraft.AccountId, sourceDraft.ProtectedText);
+                if (saved.Length > 0 && saved.TrimEnd() != text.TrimEnd()) return OpResult.Fail("The draft was not saved. Nothing was sent. Try again.");
+            }
+            if (m.Status != MissionStatus.Open) return OpResult.Fail("This session is " + m.Status.ToString().ToLowerInvariant() + ".");
             if (Projects[m.ProjectId].OwnerAccountId != m.AccountId) return OpResult.Fail("Project owned by another account.");
             var item = new QueueItem
             {
                 MissionId = m.Id, ProtectedText = Protector.ProtectString(DraftScope(m.AccountId), text.TrimEnd()),
                 TextHash = Hash(text), Order = NextOrder(m.Id), Origin = "editor", State = QueueState.Approved,
                 Priority = correction && m.Holds.Contains(HoldKinds.StopEdit),
-                PeerRevision = PeerRevision.GetValueOrDefault(m.ProjectId),
+                PeerRevision = PeerRevision.GetValueOrDefault(m.ProjectId), DraftId = draftId,
             };
             if (item.Priority) item.Order = Queue.Values.Where(q => q.MissionId == m.Id).Select(q => q.Order).DefaultIfEmpty(1).Min() - 1;
             Queue[item.Id] = item;
             SaveQueue(item);
-            // Freeze the submitted revision; the next draft is allocated separately.
-            if (draftId is not null && Drafts.TryGetValue(draftId, out var d)) FreezeDraftAfterSend(d);
-            if (run is null && m.Started == false && !m.Holds.Any()) { /* starts below */ }
+            if (sourceDraft is not null) FreezeDraftAfterSend(sourceDraft);
+            if (run is null && m.Started == false && !m.Holds.Any()) {  }
             var ahead = Queue.Values.Count(q => q.MissionId == m.Id && q.Id != item.Id && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
             Changed();
             var reason = WaitReason(m, run);
@@ -91,6 +97,26 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
+    public OpResult RestoreQueued(string queueId)
+    {
+        lock (_gate)
+        {
+            if (!Queue.TryGetValue(queueId, out var q) || q.State != QueueState.Canceled) return OpResult.Fail("This message can no longer be put back.");
+            if (q.FinishedAt is { } at && Now - at > TimeSpan.FromMinutes(10)) return OpResult.Fail("Too late to undo. Copy the text from Session details instead.");
+            if (!Missions.TryGetValue(q.MissionId, out var m) || m.Status != MissionStatus.Open) return OpResult.Fail("This session is closed. Reopen it first.");
+            if (Queue.Values.Any(x => x.SupersedesId == q.Id && !QueueMachine.IsTerminal(x.State))) return OpResult.Success(message: "Already back in the queue");
+            var copy = new QueueItem
+            {
+                MissionId = q.MissionId, ProtectedText = q.ProtectedText, TextHash = q.TextHash, Order = q.Order, Origin = q.Origin,
+                Priority = q.Priority, SupersedesId = q.Id, State = QueueState.Approved,
+            };
+            Queue[copy.Id] = copy;
+            SaveQueue(copy);
+        }
+        Changed();
+        return OpResult.Success(message: "Back in the queue");
+    }
+
     public OpResult ReorderQueue(string missionId, List<string> ids)
     {
         lock (_gate)
@@ -103,7 +129,6 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    /// <summary>Resolves an ambiguous delivery: mark sent, discard, or deliberately resend as a new item.</summary>
     public OpResult ResolveDelivery(string queueId, string choice)
     {
         lock (_gate)
@@ -146,19 +171,13 @@ public sealed partial class Coordinator
 
     public string QueueText(QueueItem q) => Protector.UnprotectString(DraftScope(MissionAccount(q.MissionId)!), q.ProtectedText);
 
-    // ------------------------------------------------------------------ stop
-
-    /// <summary>
-    /// Stop freezes later dispatch first, requests the supported interrupt and keeps a visible Stopping state until
-    /// confirmed. Stop & Edit also restores the original prompt into a separate correction draft.
-    /// </summary>
     public OpResult Stop(string missionId, bool andEdit)
     {
         Run? run;
         string? draftId = null;
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             run = RunFor(missionId);
             Hold(missionId, andEdit ? HoldKinds.StopEdit : HoldKinds.ManualPause);
             if (andEdit && run?.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q))
@@ -180,7 +199,6 @@ public sealed partial class Coordinator
             }
         }
         try { run?.Worker?.Interrupt(); } catch { }
-        // Confirm via Interrupt/Stop hook; otherwise settle after output goes quiet (shown as unconfirmed).
         if (run is not null)
         {
             _ = Task.Run(async () =>
@@ -227,15 +245,28 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    /// <summary>Resume Eligible releases only the holds it is authorized to clear (manual pause and restart).</summary>
-    public OpResult ResumeEligible(string accountId)
+    public OpResult ResumeEligible(string accountId, IReadOnlyCollection<string>? missionIds = null)
+    {
+        var n = 0;
+        lock (_gate)
+        {
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && (missionIds is null || missionIds.Contains(m.Id))))
+                if (m.Holds.Contains(HoldKinds.Restart)) { Release(m.Id, HoldKinds.Restart); n++; }
+        }
+        Changed();
+        return OpResult.Success(message: n == 0 ? "Nothing was waiting after the restart." : $"{n} session(s) can continue. Sessions you paused stay paused.");
+    }
+
+    public OpResult ResumeAll(string accountId)
     {
         lock (_gate)
+        {
             foreach (var m in Missions.Values.Where(m => m.AccountId == accountId))
             {
                 Release(m.Id, HoldKinds.ManualPause);
                 Release(m.Id, HoldKinds.Restart);
             }
+        }
         Changed();
         return OpResult.Success();
     }
@@ -250,8 +281,6 @@ public sealed partial class Coordinator
         Changed();
         return OpResult.Success();
     }
-
-    // ------------------------------------------------------------------ dependencies and completion
 
     public OpResult WaitFor(string missionId, string onMissionId)
     {
@@ -270,7 +299,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             m.DependsOn.RemoveAll(d => d.OnMissionId == onMissionId);
             Dependencies.Reevaluate(m, Missions);
             SaveMission(m);
@@ -279,13 +308,12 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    /// <summary>Mark Mission Complete: a user override is recorded; it never releases file operations or other holds.</summary>
     public OpResult MarkComplete(string missionId, string? note)
     {
         var released = new List<Mission>();
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             var run = RunFor(missionId);
             var warn = run is { Busy: true } || Queue.Values.Any(q => q.MissionId == missionId && QueueMachine.IsPending(q.State));
             Dependencies.Complete(m, note ?? (warn ? "Completed by you while activity or queued work remained" : "Completed by you"));
@@ -309,7 +337,6 @@ public sealed partial class Coordinator
                 }, toast: false);
             }
         }
-        // Navigation is a suggestion; the UI applies the focus rules (idle, no modal, same account).
         var first = released.OrderBy(r => r.Priority).FirstOrDefault();
         if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"Tab {first.TabNumber} resumed"); } catch { }
         Changed();
@@ -321,11 +348,16 @@ public sealed partial class Coordinator
         string conversationId;
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             if (m.Status is MissionStatus.Completed or MissionStatus.Archived) { m.Status = MissionStatus.Open; SaveMission(m); }
             conversationId = m.ConversationId;
+            foreach (var dep in Missions.Values.Where(x => x.Status == MissionStatus.Open && x.DependsOn.Any(d => d.OnMissionId == missionId)))
+            {
+                foreach (var link in dep.DependsOn.Where(d => d.OnMissionId == missionId)) link.ConditionRevision = m.CompletionRevision;
+                Dependencies.Reevaluate(dep, Missions, HashProjectFile(dep.ProjectId));
+                SaveMission(dep);
+            }
         }
-        // Reopening a session removed from the list also brings it back to the list.
         if (Settings.HiddenSessionIds.Contains(conversationId)) UpdateSettings(s => s.HiddenSessionIds.Remove(conversationId));
         Changed();
         return OpResult.Success();
@@ -338,11 +370,8 @@ public sealed partial class Coordinator
         return File.Exists(full) ? Storage.BlobStore.Hash(File.ReadAllBytes(full)) : null;
     };
 
-    // ------------------------------------------------------------------ usage
-
     internal void RecordUsage(UsageObservation obs)
     {
-        // Deduplicate delayed samples: never let an older reading replace a newer one.
         if (LatestUsage.TryGetValue(obs.AccountId, out var prev) && prev.ObservedAt > obs.ObservedAt) return;
         if (prev is not null && !obs.ProviderRefused)
         {
@@ -372,7 +401,6 @@ public sealed partial class Coordinator
                 if (ev.Holds.Contains(h)) Hold(m.Id, h);
                 else if (m.Holds.Contains(h))
                 {
-                    // A reset clears only its own hold. With auto-resume off, the mission becomes Ready · Resume.
                     Release(m.Id, h);
                     if (!m.AutoResumeOnReset || ev.Cleared.Any(c => !c.AutoResume)) Hold(m.Id, HoldKinds.ManualPause);
                 }
@@ -397,24 +425,23 @@ public sealed partial class Coordinator
         }
     }
 
-    public OpResult AnswerUsage(string accountId, string answer, bool autoResume)
+    public OpResult AnswerUsage(string accountId, string answer, bool autoResume, string? decisionId = null)
     {
         lock (_gate)
         {
             if (!UsageState.TryGetValue(accountId, out var ev) || ev.NeedsAnswer.Count == 0) return OpResult.Fail("No pending usage decision.");
             if (ev.Exhausted && answer == "continue") return OpResult.Fail("The limit is reached. Continue is unavailable until reset.");
-            var windows = ev.NeedsAnswer.ToList();
-            UsageEvaluator.Answer(windows, answer == "continue" ? UsageDecisionState.Continue : UsageDecisionState.Handover, autoResume);
-            foreach (var d in windows) SaveDecision(d);
-            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) { m.AutoResumeOnReset = autoResume && m.AutoResumeOnReset; SaveMission(m); }
+            var shown = decisionId is null ? UsageEvaluator.Shown(ev.NeedsAnswer) : ev.NeedsAnswer.FirstOrDefault(d => d.Id == decisionId);
+            if (shown is null) return OpResult.Fail("This usage warning changed. Review the new one.");
+            UsageEvaluator.Answer([shown], answer == "continue" ? UsageDecisionState.Continue : UsageDecisionState.Handover, autoResume);
+            SaveDecision(shown);
             EvaluateUsageLocked(accountId);
-            foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.Action == "usage-decision" && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+            if (UsageState[accountId].NeedsAnswer.Count == 0)
+                foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.Action == "usage-decision" && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
         }
         Changed();
         return OpResult.Success();
     }
-
-    // ------------------------------------------------------------------ the scheduler tick
 
     private void Tick()
     {
@@ -430,10 +457,8 @@ public sealed partial class Coordinator
                 if (RefreshEmailsLocked()) changed = true;
                 foreach (var accId in Accounts.Keys) EvaluateUsageLocked(accId);
 
-                // Lease heartbeat expiry.
                 foreach (var r in Runs.Values) if (r.Lease.ExpireIfSilent(Now)) changed = true;
 
-                // Ambiguous deliveries: no evidence within the timeout.
                 foreach (var q in Queue.Values.Where(q => q.State == QueueState.DispatchAttempted && q.DispatchAttemptAt is { } t && Now - t > DeliveryTimeout).ToList())
                 {
                     QueueMachine.Transition(q, QueueState.DeliveryUncertain, Actor.Scheduler);
@@ -450,11 +475,9 @@ public sealed partial class Coordinator
                     changed = true;
                 }
 
-                // Opening runs without hooks: Claude may be on a login or trust screen. Never type into it.
                 foreach (var r in Runs.Values.Where(r => r.State == RunState.Opening && Now - r.StartedAt > TimeSpan.FromSeconds(45) && !r.HooksObserved))
                     r.PendingQuestion ??= "Claude Code is waiting in the terminal (sign-in or folder trust). Answer it there.";
 
-                // Candidates: eligible missions with approved queue heads and a ready run.
                 var candidates = new List<Candidate>();
                 foreach (var m in Missions.Values.Where(m => m.Status == MissionStatus.Open))
                 {
@@ -464,12 +487,10 @@ public sealed partial class Coordinator
                     var ready = run is { State: RunState.Ready, OutstandingOpId: null, IdentityProblem: null } && run.Worker is { TerminalLineDirty: false }
                                 && run.OwnerGeneration == Projects[m.ProjectId].OwnerGeneration;
                     var holds = m.Holds.ToList();
-                    // After Stop & Edit only the reviewed correction may go ahead.
                     if (holds.Contains(HoldKinds.StopEdit) && head.Priority) holds.Remove(HoldKinds.StopEdit);
                     candidates.Add(new Candidate(m.Id, m.ProjectId, m.Priority, head.Created, holds, ready));
                     if (run is null && holds.Count == 0 && !m.Holds.Contains(HoldKinds.Restart) && Workspaces.Values.SelectMany(w => w.Tabs).Any(t => t.MissionId == m.Id))
                     {
-                        // A queued item for a stopped-but-open tab needs the process; start it (no prompt is typed until ready).
                     }
                 }
                 var plan = Scheduler.Plan(candidates, Now);
@@ -480,10 +501,9 @@ public sealed partial class Coordinator
                     var m = Missions[decision.MissionId];
                     var run = RunFor(m.Id)!;
                     var head = Queue.Values.Where(q => q.MissionId == m.Id && q.State == QueueState.Approved).OrderBy(q => q.Order).First();
-                    // Final recheck at the last safe point under the current generation.
                     if (Projects[m.ProjectId].OwnerAccountId != m.AccountId) continue;
                     QueueMachine.Transition(head, QueueState.Reserved, Actor.Scheduler);
-                    QueueMachine.Transition(head, QueueState.DispatchAttempted, Actor.Scheduler); // recorded durably before the write
+                    QueueMachine.Transition(head, QueueState.DispatchAttempted, Actor.Scheduler);
                     head.RunId = run.RunId;
                     SaveQueue(head);
                     run.OutstandingOpId = head.Id;
@@ -520,6 +540,5 @@ public sealed partial class Coordinator
         }
     }
 
-    /// <summary>Test seam: run one scheduler pass synchronously.</summary>
     internal void TickForTests() => Tick();
 }

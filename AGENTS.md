@@ -4,7 +4,7 @@
 
 - **Read first:** `project_structure.txt`; its table names the docs for your task.
 - **Changelog:** users: `docs/CHANGELOG.md`. Developers: `docs/changes.md`. Both under `## [Unreleased]`.
-- **Test:** `dotnet test tests/AgentsToTabs.Tests`. UI changes also: `cd web; npx tsc --noEmit; node build.mjs`.
+- **Test:** `dotnet test test/AgentsToTabs.Tests`. UI changes also: `cd web; npx tsc --noEmit; node build.mjs`.
 - **Build:** `.\dev.cmd` runs the app in a sandbox (`%LOCALAPPDATA%\AgentsToTabs_DEV`), `.\dev_build.cmd` builds `compiled\Agents_To_Tabs.msi`, `.\build.cmd` is the official release.
 - **Private data:** `..\Projects_Sensitive_Data\Agents_to_Tabs\`
 - All state changes go through the Coordinator under its one lock. The web UI has no authority; the host checks every request.

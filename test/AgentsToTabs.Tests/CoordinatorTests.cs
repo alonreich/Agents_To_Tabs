@@ -6,10 +6,6 @@ using Xunit;
 
 namespace AgentsToTabs.Tests;
 
-/// <summary>
-/// Coordinator integration without launching Claude: sessions are created with start=false, so nothing is spent.
-/// Uses a private temporary data root and project folders.
-/// </summary>
 public sealed class CoordinatorFixture : IDisposable
 {
     public TempDir Data { get; } = new();
@@ -64,7 +60,7 @@ public class CoordinatorTests
         var b = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
         var accA = f.C.Accounts[a]; var accB = f.C.Accounts[b];
         Assert.NotEqual(accA.Color, accB.Color);
-        Assert.Null(accA.Email); // not signed in yet
+        Assert.Null(accA.Email);
         foreach (var (acc, mail) in new[] { (accA, "alpha@example.com"), (accB, "beta@example.com") })
         {
             Directory.CreateDirectory(acc.ConfigDir!);
@@ -88,11 +84,12 @@ public class CoordinatorTests
         Assert.True(r1.Ok, r1.Message);
         Assert.Contains("Queued", r1.Message);
         Assert.Single(f.C.Queue.Values, q => q.MissionId == mid && q.State == QueueState.Approved);
-        // Queued text is stored encrypted.
         Assert.DoesNotContain("playback", f.C.Queue.Values.First().ProtectedText);
         f.C.PauseAll(acc);
         Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(mid)!.Holds);
         f.C.ResumeEligible(acc);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(mid)!.Holds);
+        f.C.ResumeAll(acc);
         Assert.DoesNotContain(HoldKinds.ManualPause, f.C.GetMission(mid)!.Holds);
         var q = f.C.Queue.Values.First(x => x.MissionId == mid);
         Assert.True(f.C.EditQueued(q.Id, "Fix the playback timeline and tests").Ok);
@@ -121,7 +118,6 @@ public class CoordinatorTests
         Assert.Contains(HoldKinds.UsageFiveHour, f.C.GetMission(mid)!.Holds);
         Assert.True(f.C.AnswerUsage(acc, "continue", true).Ok);
         Assert.DoesNotContain(HoldKinds.UsageFiveHour, f.C.GetMission(mid)!.Holds);
-        // Exhaustion cannot be continued.
         f.C.RecordUsage(new UsageObservation { AccountId = acc, ObservedAt = f.Clock.AddMinutes(1), FiveHourPct = 100, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 20, WeeklyReset = f.Clock.AddDays(3) });
         Assert.Contains(HoldKinds.UsageExhausted, f.C.GetMission(mid)!.Holds);
     }
@@ -134,7 +130,7 @@ public class CoordinatorTests
         var m1 = f.NewMission(acc, f.ProjectA.Path);
         var m2 = f.NewMission(acc, f.ProjectA.Path);
         Assert.True(f.C.WaitFor(m2, m1).Ok);
-        Assert.False(f.C.WaitFor(m1, m2).Ok); // cycle
+        Assert.False(f.C.WaitFor(m1, m2).Ok);
         Assert.Contains(HoldKinds.Dependency, f.C.GetMission(m2)!.Holds);
         Assert.True(f.C.MarkComplete(m1, null).Ok);
         Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(m2)!.Holds);
@@ -151,7 +147,6 @@ public class CoordinatorTests
         Assert.True(f.C.PublishHandover(plan.Id, plan.Hash).Ok);
         var text = File.ReadAllText(Path.Combine(f.ProjectA.Path, HandoverDocument.FileName));
         Assert.Contains("Test", text);
-        // Approval is bound to the preview hash.
         var plan2 = f.C.PrepareHandover(f.C.GetMission(mid)!.ProjectId, [mid]);
         Assert.False(f.C.PublishHandover(plan2.Id, "wrong-hash").Ok);
     }
@@ -164,6 +159,8 @@ public class CoordinatorTests
         var b = f.C.AddAccount(AccountKind.Subscription, "Dst").Id!;
         var m1 = f.NewMission(a, f.ProjectA.Path);
         var m2 = f.NewMission(a, f.ProjectA.Path);
+        f.C.Accounts[a].VerifiedPrincipal = "org-a:user-a";
+        f.C.Accounts[b].VerifiedPrincipal = "org-b:user-b";
         var pid = f.C.GetMission(m1)!.ProjectId;
         var plan = f.C.PrepareTransfer(pid, b, [m1], userContentReviewed: true);
         Assert.False(plan.Blocked, plan.BlockReason);
@@ -175,7 +172,6 @@ public class CoordinatorTests
         Assert.Contains(HoldKinds.Ownership, f.C.GetMission(m2)!.Holds);
         var received = f.C.Missions.Values.Single(m => m.AccountId == b && m.TransferredFromMissionId == m1);
         Assert.Contains(HoldKinds.ManualPause, received.Holds);
-        // Reclaim returns ownership and never restarts the old copy.
         var back = await f.C.Reclaim(pid, a);
         Assert.True(back.Ok, back.Message);
         Assert.Equal(a, f.C.GetProject(pid)!.OwnerAccountId);
@@ -211,7 +207,6 @@ public class CoordinatorTests
             mid = c.NewSession(acc, proj.Path, Priority.Critical, PermissionMode.Project, "Persist", start: false).Id!;
             var view = c.Workspace(acc).Tabs.Single().ViewId;
             c.Submit(view, 0, "Keep this queued", null);
-            // simulate crash: no ShutdownAsync
         }
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         using (var c2 = new Coordinator(opts))
@@ -221,7 +216,7 @@ public class CoordinatorTests
             Assert.Equal("Persist", m.Title);
             Assert.Equal(Priority.Critical, m.Priority);
             Assert.Single(c2.Queue.Values, q => q.MissionId == mid && q.State == QueueState.Approved);
-            Assert.NotNull(c2.Recovery);
+            Assert.NotNull(c2.RecoveryFor(acc));
         }
     }
 
@@ -273,7 +268,7 @@ public class FinderTests
         f.C.Missions[m1].LastActive = f.Clock.AddHours(-2);
         f.C.Missions[m2].LastActive = f.Clock.AddHours(-1);
         var list = f.C.Search(a, "", "all", out _).Where(r => r.Kind == "mission").ToList();
-        Assert.Equal([m2, m1], list.Select(r => r.Id).ToList()); // newest first, both accounts
+        Assert.Equal([m2, m1], list.Select(r => r.Id).ToList());
         Assert.Equal("Work", list[0].AccountAlias);
         Assert.True(f.C.RemoveFromList("mission", m1).Ok);
         Assert.DoesNotContain(f.C.Search(a, "", "all", out _), r => r.Id == m1);

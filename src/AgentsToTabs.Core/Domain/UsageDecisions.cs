@@ -4,12 +4,11 @@ namespace AgentsToTabs.Core.Domain;
 
 public enum UsageDecisionState { Pending, Continue, Handover, Cleared }
 
-/// <summary>A durable decision for one account window, identified by principal, kind and reset boundary.</summary>
 public sealed class UsageDecision
 {
     public string Id { get; set; } = Ids.New("usd");
     public string AccountId { get; set; } = "";
-    public string Kind { get; set; } = "5h"; // 5h | week | exhausted
+    public string Kind { get; set; } = "5h";
     public DateTimeOffset? ResetAt { get; set; }
     public UsageDecisionState State { get; set; } = UsageDecisionState.Pending;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -33,10 +32,6 @@ public sealed class UsageEvaluation
     public bool HandoverAllowed => !Exhausted;
 }
 
-/// <summary>
-/// Implements the account-wide decision table. Exhaustion wins over every Continue. Weekly takes precedence
-/// over five-hour. Each reset clears only its own hold. A rolled-over clock or a stale reading never releases.
-/// </summary>
 public static class UsageEvaluator
 {
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
@@ -69,7 +64,6 @@ public static class UsageEvaluator
         ev.WeeklyBand = Band(obs.WeeklyPct);
         ev.Stale = now - obs.ObservedAt > StaleAfter;
 
-        // Reset confirmation: a fresh observation made after the recorded reset boundary.
         foreach (var d in mine.Where(d => d.State != UsageDecisionState.Cleared))
         {
             if (ev.Stale || d.ResetAt is null || obs.ObservedAt <= d.ResetAt) continue;
@@ -85,9 +79,19 @@ public static class UsageEvaluator
             }
         }
 
+        foreach (var d in mine.Where(d => d.Kind == "exhausted" && d.ResetAt is null && d.State != UsageDecisionState.Cleared))
+        {
+            var verified = !ev.Stale && !obs.ProviderRefused && obs.ObservedAt > d.CreatedAt
+                && obs.FiveHourPct is < 100 && obs.WeeklyPct is < 100 && obs.FiveHourReset is not null && obs.WeeklyReset is not null;
+            if (verified)
+            {
+                d.State = UsageDecisionState.Cleared;
+                ev.Cleared.Add(d);
+            }
+        }
+
         if (!ev.Stale)
         {
-            // 1. Exhaustion wins over everything.
             var exhausted = obs.ProviderRefused || obs.FiveHourPct >= 100 || obs.WeeklyPct >= 100;
             if (exhausted)
             {
@@ -96,11 +100,9 @@ public static class UsageEvaluator
                 Ensure(mine, decisions, accountId, "exhausted", reset, 100, UsageDecisionState.Pending);
             }
 
-            // 2. Weekly ≥ threshold (below exhaustion), at any distance from reset.
             if (obs.WeeklyPct is { } w && w >= s.WeeklyThreshold && w < 100 && s.UsageDecisionsEnabled)
                 Ensure(mine, decisions, accountId, "week", obs.WeeklyReset, s.WeeklyThreshold, UsageDecisionState.Pending);
 
-            // 3. Five-hour ≥ threshold with at least N hours left. Unknown remaining time at a critical reading: cautious hold.
             if (obs.FiveHourPct is { } f && f >= s.FiveHourThreshold && f < 100 && s.UsageDecisionsEnabled)
             {
                 var remaining = obs.FiveHourReset - now;
@@ -125,7 +127,6 @@ public static class UsageEvaluator
 
     private static void Ensure(List<UsageDecision> mine, List<UsageDecision> all, string accountId, string kind, DateTimeOffset? reset, double trigger, UsageDecisionState initial)
     {
-        // Same window if the reset boundary matches within tolerance (a changed estimate does not grant another Continue).
         var existing = mine.FirstOrDefault(d => d.Kind == kind && SameWindow(d.ResetAt, reset));
         if (existing is not null)
         {
@@ -138,7 +139,6 @@ public static class UsageEvaluator
         all.Add(d);
     }
 
-    // An unknown boundary on either side is treated as the same window: conservative, never grants a second Continue.
     private static bool SameWindow(DateTimeOffset? a, DateTimeOffset? b) =>
         a is null || b is null || (a.Value - b.Value).Duration() <= SameWindowTolerance;
 
@@ -164,14 +164,16 @@ public static class UsageEvaluator
         }
     }
 
-    /// <summary>Applies the owner's answer to exactly the windows listed when approved.</summary>
+    public static UsageDecision? Shown(IEnumerable<UsageDecision> needsAnswer) =>
+        needsAnswer.OrderBy(d => d.Kind == "week" ? 0 : 1).ThenBy(d => d.CreatedAt).FirstOrDefault();
+
     public static void Answer(IEnumerable<UsageDecision> windows, UsageDecisionState answer, bool autoResume)
     {
         if (answer is not (UsageDecisionState.Continue or UsageDecisionState.Handover))
             throw new ArgumentException("Answer must be Continue or Handover.");
         foreach (var d in windows)
         {
-            if (d.Kind == "exhausted") continue; // a refusal or verified 100% wins over every Continue
+            if (d.Kind == "exhausted") continue;
             if (d.State != UsageDecisionState.Pending) continue;
             d.State = answer;
             d.AnsweredAt = DateTimeOffset.UtcNow;

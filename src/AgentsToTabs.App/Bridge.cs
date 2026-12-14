@@ -14,10 +14,6 @@ using Microsoft.Web.WebView2.Core;
 
 namespace AgentsToTabs.App;
 
-/// <summary>
-/// Narrow typed channel between a renderer and the coordinator. Validates the source origin of every message.
-/// The renderer has no host objects, no Node access and no authority: every request is rechecked by the coordinator.
-/// </summary>
 public sealed class Bridge : IDisposable
 {
     public const string Origin = "https://agentstotabs.app";
@@ -62,8 +58,12 @@ public sealed class Bridge : IDisposable
     private void FlushState()
     {
         if (_disposed || Interlocked.Exchange(ref _stateDirty, 0) == 0) return;
-        Post(new { t = "state", data = _c.Snapshot() });
+        Post(new { t = "state", data = _isMain ? _c.Snapshot() : ThemeOnly() });
     }
+
+    private object ThemeOnly() => new { settings = new { theme = _c.Settings.Theme } };
+
+    private bool ForActiveAccount(string runId) => _c.ActiveAccountId is { } acc && _c.RunAccount(runId) == acc;
 
     private void OnTerminalOutput(string runId, AgentsToTabs.Core.Terminal.OutputChunk chunk)
     {
@@ -81,6 +81,7 @@ public sealed class Bridge : IDisposable
         foreach (var key in _pendingOut.Keys)
         {
             if (!_pendingOut.TryGetValue(key, out var entry)) continue;
+            if (!ForActiveAccount(key)) { lock (entry.Buf) entry.Buf.SetLength(0); continue; }
             byte[] data;
             long seq;
             lock (entry.Buf)
@@ -94,10 +95,10 @@ public sealed class Bridge : IDisposable
         }
     }
 
-    private void OnTerminalExited(string runId, int? code) => _owner.Dispatcher.BeginInvoke(() => Post(new { t = "exit", runId, code }));
+    private void OnTerminalExited(string runId, int? code) => _owner.Dispatcher.BeginInvoke(() => { if (ForActiveAccount(runId)) Post(new { t = "exit", runId, code }); });
     private void OnToast(Notice n) => _owner.Dispatcher.BeginInvoke(() => { if (n.AccountId == _c.ActiveAccountId) Post(new { t = "toast", notice = n }); });
-    private void OnNavigate(string missionId, string message) => _owner.Dispatcher.BeginInvoke(() => Post(new { t = "navigate", missionId, message }));
-    private void OnDraftChanged(string draftId) => _owner.Dispatcher.BeginInvoke(() => Post(new { t = "draftChanged", draftId }));
+    private void OnNavigate(string missionId, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "mission", missionId)) Post(new { t = "navigate", missionId, message }); });
+    private void OnDraftChanged(string draftId) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "draft", draftId)) Post(new { t = "draftChanged", draftId }); });
     private void OnChange(ChangeRecord c) => _owner.Dispatcher.BeginInvoke(() =>
     {
         if (BoundAccountId is not null && c.AccountId != BoundAccountId) return;
@@ -114,7 +115,6 @@ public sealed class Bridge : IDisposable
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        // Validate the source frame: only our packaged local origin.
         if (!e.Source.StartsWith(Origin + "/", StringComparison.Ordinal)) return;
         JsonDocument doc;
         try { doc = JsonDocument.Parse(e.WebMessageAsJson); } catch { return; }
@@ -130,7 +130,6 @@ public sealed class Bridge : IDisposable
             try { result = await Handle(name, args); }
             catch (Exception ex)
             {
-                // Internal exception text is logged, never shown: it means nothing to the user.
                 result = null;
                 error = "Something went wrong. Details are in the diagnostic log.";
                 App.Log("bridge:" + name, ex);
@@ -157,15 +156,56 @@ public sealed class Bridge : IDisposable
 
     private string Acc => _c.ActiveAccountId ?? throw new InvalidOperationException("Add an account first.");
 
+    private static readonly (string Arg, string Kind)[] Owned =
+    [
+        ("missionId", "mission"), ("fromMissionId", "mission"), ("toMissionId", "mission"), ("onMissionId", "mission"), ("queueId", "queue"),
+        ("draftId", "draft"), ("viewId", "view"), ("cardId", "card"), ("projectId", "project"),
+    ];
+
+    private readonly HashSet<string> _offeredExecutables = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> HostOnlySettings = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds),
+    };
+
+    private bool ConfirmNative(string title, string text) =>
+        System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
+
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.confirmBilling", "reclaim", "state", "theme"];
+
+    private static readonly HashSet<string> ControllerOnly =
+    [
+        "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "reopenMission", "waitFor", "removeWait", "archive",
+        "restoreApply", "restoreSet.apply",
+    ];
+
+    private static readonly HashSet<string> QueueControllerOnly = ["editQueued", "cancelQueued", "resolveDelivery", "restoreQueued"];
+
+    private string? Guard(string name, JsonElement a)
+    {
+        if (Unscoped.Contains(name) || a.ValueKind != JsonValueKind.Object) return null;
+        var acc = _isMain ? _c.ActiveAccountId : BoundAccountId ?? _c.ActiveAccountId;
+        if (acc is null) return name.StartsWith("accounts.") || name.StartsWith("onboarding") || name.StartsWith("components") || name.StartsWith("settings") || name is "pickFolder" or "openExternal" or "hide" or "exit" ? null : "Add an account first.";
+        foreach (var (arg, kind) in Owned)
+            if (SN(a, arg) is { Length: > 0 } id && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
+        if (L(a, "changeId") is var ch && ch != 0 && !_c.BelongsTo(acc, "change", ch.ToString())) return "This change belongs to another account or expired.";
+        if (_isMain && ControllerOnly.Contains(name) && SN(a, "missionId") is { } mid) return _c.ControlProblem(acc, mid, SN(a, "viewId"));
+        if (_isMain && QueueControllerOnly.Contains(name)) return _c.QueueControlProblem(acc, S(a, "queueId"), SN(a, "viewId"));
+        if (_isMain && name == "reorderQueue") return _c.ControlProblem(acc, S(a, "missionId"), SN(a, "viewId"));
+        if (_isMain && name is "saveDraft" or "discardDraft" or "resolveConflict") return _c.DraftControlProblem(acc, S(a, "draftId"), SN(a, "viewId"));
+        return null;
+    }
+
     private async Task<object?> Handle(string name, JsonElement a)
     {
-        // Diff/file windows may only read history and perform their bound restore operations.
         if (!_isMain && !(name.StartsWith("diff") || name is "fileVersions" or "sessionChanges" or "restorePreview" or "restoreApply" or "markReviewed" or "clipboard.write" or "state" or "theme"))
             throw new UnauthorizedAccessException("Not available in this window.");
+        if (Guard(name, a) is { } denied) return OpResult.Fail(denied);
         switch (name)
         {
             case "theme": WindowTheme.Apply(_owner, WindowTheme.Resolve(SN(a, "theme"))); return null;
-            case "state": return _c.Snapshot();
+            case "state": return _isMain ? _c.Snapshot() : ThemeOnly();
             case "snapshot":
                 var snap = _c.TerminalSnapshot(S(a, "runId"));
                 return snap is null ? null : new { data = Convert.ToBase64String(snap.Value.Data), seq = snap.Value.Seq, truncated = snap.Value.Truncated };
@@ -182,7 +222,6 @@ public sealed class Bridge : IDisposable
             case "finder.remove": return _c.RemoveFromList(S(a, "kind"), S(a, "id"));
             case "finder.open":
             {
-                // Opening a session of another account switches the window to that account first.
                 var target = S(a, "accountId");
                 var switched = false;
                 if (target != _c.ActiveAccountId)
@@ -198,7 +237,6 @@ public sealed class Bridge : IDisposable
             }
             case "pickFolder":
                 var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a project folder", Multiselect = false };
-                // Start where the user last worked, so a second session in the same area is a short pick.
                 if (SN(a, "initial") is { } initial && Directory.Exists(initial)) dlg.InitialDirectory = initial;
                 return dlg.ShowDialog(_owner) == true ? dlg.FolderName : null;
             case "newSession":
@@ -220,7 +258,7 @@ public sealed class Bridge : IDisposable
             case "stopProcess": return await _c.StopMissionProcess(S(a, "missionId"));
             case "startProcess":
                 var mm = _c.GetMission(S(a, "missionId"));
-                return mm is null ? OpResult.Fail("Unknown mission.") : _c.StartRun(mm.Id, mm.Started);
+                return mm is null ? OpResult.Fail("This session no longer exists.") : _c.StartRun(mm.Id, mm.Started);
             case "takeControl": return _c.TakeControl(S(a, "viewId"));
             case "missionDetails": return _c.MissionDetails(S(a, "missionId"));
 
@@ -237,12 +275,14 @@ public sealed class Bridge : IDisposable
                 var qd = _c.MissionDetails(S(a, "missionId"));
                 return qd;
             case "cancelQueued": return _c.CancelQueued(S(a, "queueId"));
+            case "restoreQueued": return _c.RestoreQueued(S(a, "queueId"));
             case "reorderQueue": return _c.ReorderQueue(S(a, "missionId"), SL(a, "ids"));
             case "resolveDelivery": return _c.ResolveDelivery(S(a, "queueId"), S(a, "choice"));
             case "stop": return _c.Stop(S(a, "missionId"), B(a, "edit"));
             case "resumeQueue": return _c.ResumeQueue(S(a, "missionId"));
             case "pauseAll": return _c.PauseAll(Acc);
-            case "resumeEligible": return _c.ResumeEligible(Acc);
+            case "resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } sel ? sel : null);
+            case "resumeAll": return _c.ResumeAll(Acc);
             case "clearReview": return _c.ClearReviewHold(S(a, "missionId"));
             case "autoResume": return _c.SetAutoResume(S(a, "missionId"), B(a, "on"));
 
@@ -283,7 +323,7 @@ public sealed class Bridge : IDisposable
                 return sw;
             case "accounts.remove": return _c.RemoveAccount(S(a, "accountId"), B(a, "removeCredentials"));
             case "accounts.confirmBilling": _c.ConfirmBilling(S(a, "accountId")); return OpResult.Success();
-            case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"));
+            case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"), SN(a, "decisionId"));
 
             case "handover.prepare": return _c.PrepareHandover(S(a, "projectId"), SL(a, "missionIds"));
             case "handover.publish": return _c.PublishHandover(S(a, "planId"), S(a, "hash"));
@@ -320,22 +360,35 @@ public sealed class Bridge : IDisposable
 
             case "settings.update":
                 var patch = a.TryGetProperty("patch", out var pv) ? pv : default;
+                try { ApplyPatch(Json.Clone(_c.Settings), patch); }
+                catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
             case "settings.reset": return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
             case "components": return Components();
             case "components.chooseClaude":
                 var path = S(a, "path");
+                if (!_offeredExecutables.Contains(path)) return OpResult.Fail("Choose Claude Code from the list or with Choose another….");
                 if (!File.Exists(path)) return OpResult.Fail("File not found.");
                 _c.UpdateSettings(s => s.ClaudePath = path);
                 await Task.Run(_c.DetectClaude);
                 return OpResult.Success();
             case "components.browseClaude":
                 var ofd = new Microsoft.Win32.OpenFileDialog { Filter = "Claude Code|claude.exe", Title = "Choose the Claude Code executable" };
-                return ofd.ShowDialog(_owner) == true ? ofd.FileName : null;
+                if (ofd.ShowDialog(_owner) != true) return null;
+                _offeredExecutables.Add(ofd.FileName);
+                return ofd.FileName;
+            case "settings.browseNotepad":
+            {
+                var nd = new Microsoft.Win32.OpenFileDialog { Filter = "Notepad++|notepad++.exe", Title = "Choose Notepad++" };
+                if (nd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing chosen.");
+                var chosen = nd.FileName;
+                _c.UpdateSettings(s => s.NotepadPlusPlusPath = chosen);
+                return OpResult.Success(message: "Notepad++ selected");
+            }
+            case "settings.clearNotepad": _c.UpdateSettings(s => s.NotepadPlusPlusPath = null); return OpResult.Success(message: "Notepad++ is detected automatically again");
             case "components.recheck": await Task.Run(_c.DetectClaude); return Components();
             case "components.installNode":
-                // Visible, user-started install of Node.js LTS via winget (official package id). Never silent.
                 try
                 {
                     Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/k", "winget install --id OpenJS.NodeJS.LTS --exact --source winget && echo. && echo Done. Restart Agents To Tabs, then Recheck." }, UseShellExecute = true });
@@ -343,7 +396,6 @@ public sealed class Bridge : IDisposable
                 }
                 catch (Exception ex) { return OpResult.Fail("Could not start winget: " + ex.Message + ". Download Node.js from nodejs.org instead."); }
             case "components.installClaude":
-                // Visible, consented install through the official npm package. Never silent, never system-wide elevation.
                 Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/k", "npm install -g @anthropic-ai/claude-code" }, UseShellExecute = true });
                 return OpResult.Success(message: "The official installer is running in a separate window. Recheck when it finishes.");
             case "grants.add":
@@ -355,8 +407,17 @@ public sealed class Bridge : IDisposable
             case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"));
             case "cleanupNow": return await Task.Run(_c.RunCleanup);
             case "data.summary": return _c.DataSummary();
-            case "data.remove": var cats = SL(a, "categories"); return await Task.Run(() => _c.RemoveAppData(cats));
-            case "data.removeAll": return _c.ScheduleFullRemoval(B(a, "on"));
+            case "data.remove":
+            {
+                var cats = SL(a, "categories");
+                if (cats.Count == 0) return OpResult.Fail("Choose what to remove.");
+                if (!ConfirmNative("Remove app data", "Agents To Tabs will permanently remove:\n\n• " + string.Join("\n• ", cats) + "\n\nfrom " + _c.Paths.Root + "\n\nYour project files are not touched. This cannot be undone.")) return OpResult.Fail("Nothing was removed.");
+                return await Task.Run(() => _c.RemoveAppData(cats));
+            }
+            case "data.removeAll":
+                if (B(a, "on") && !ConfirmNative("Remove all app data", "When you choose Exit, Agents To Tabs will delete this folder and everything in it:\n\n" + _c.Paths.Root + "\n\nSettings, tabs, queues, drafts, history and the sign-in profiles of added accounts are removed. Your project files are not touched."))
+                    return OpResult.Fail("Nothing was scheduled.");
+                return _c.ScheduleFullRemoval(B(a, "on"));
             case "storage":
                 return new { used = _c.Retention.UsedBytes(), limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
             case "openExternal":
@@ -372,9 +433,7 @@ public sealed class Bridge : IDisposable
             case "hide": if (_owner is MainWindow h) h.HideToTray(); return null;
             case "exit": _ = App.Current.ExitCompletely(); return null;
             case "onboarding.complete": _c.UpdateSettings(s => s.OnboardingComplete = true); return OpResult.Success();
-            case "recovery.resumeEligible":
-                _c.ResumeEligible(Acc);
-                return OpResult.Success();
+            case "recovery.resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } rsel ? rsel : null);
             default: throw new InvalidOperationException("Unknown request " + name);
         }
     }
@@ -385,7 +444,9 @@ public sealed class Bridge : IDisposable
         foreach (var prop in patch.EnumerateObject())
         {
             var pi = typeof(AppSettings).GetProperties().FirstOrDefault(p => string.Equals(p.Name, prop.Name, StringComparison.OrdinalIgnoreCase));
-            if (pi is null || !pi.CanWrite) continue;
+            if (pi is null || !pi.CanWrite || HostOnlySettings.Contains(pi.Name)) throw new InvalidOperationException("Setting not allowed: " + prop.Name);
+            if (pi.PropertyType.IsEnum && (prop.Value.ValueKind != JsonValueKind.String || !Enum.TryParse(pi.PropertyType, prop.Value.GetString(), true, out _)))
+                throw new InvalidOperationException("Invalid value for " + prop.Name);
             var value = JsonSerializer.Deserialize(prop.Value.GetRawText(), pi.PropertyType, JsonOpts);
             pi.SetValue(s, value);
         }
@@ -416,7 +477,7 @@ public sealed class Bridge : IDisposable
             npm = File.Exists(npm) ? Ver("cmd.exe", "/c npm --version") : Ver("cmd.exe", "/c npm --version"),
             git = Ver("git", "--version"),
             notepadpp = Coordinator.FindNotepadPlusPlus(_c.Settings.NotepadPlusPlusPath),
-            claudeInstalls = ClaudeLocator.FindAll(_c.Settings.ClaudePath).Select(ClaudeLocator.Probe).ToList(),
+            claudeInstalls = ClaudeLocator.FindAll(_c.Settings.ClaudePath).Select(i => { _offeredExecutables.Add(i.Path); return ClaudeLocator.Probe(i); }).ToList(),
             selected = _c.Claude,
             capabilities = _c.Capabilities,
             inherited = LaunchBuilder.InheritedCustomizations(_c.ActiveAccountId is { } id && _c.GetAccount(id) is { Kind: not AccountKind.ExistingLogin } acc ? acc.ConfigDir : null),
@@ -480,7 +541,6 @@ public sealed class Bridge : IDisposable
         };
     }
 
-    /// <summary>Sets available for "undo a prompt": confirmed changes grouped by prompt, newest first.</summary>
     private object RestoreSets(string missionId)
     {
         var all = _c.History.ForSet(missionId, null);
@@ -524,24 +584,27 @@ public sealed class Bridge : IDisposable
         var (p, items, error) = BuildSet(missionId, promptId);
         if (error is not null) return OpResult.Fail(error);
         if (items.Count == 0 || items.Any(i => !i.Preview.CanApply)) return OpResult.Fail("Some files cannot be restored. Review the preview again.");
-        // All-or-nothing preflight: every file must still be exactly what the preview showed.
         foreach (var i in items)
             if (!hashes.TryGetValue(i.Preview.Path, out var h) || h != i.Preview.CurrentHash)
                 return OpResult.Fail($"{i.Preview.Path} changed after the preview. Review again.");
+        if (hashes.Count != items.Count) return OpResult.Fail("The set of files changed after the preview. Review again.");
         var expires = DateTimeOffset.UtcNow.AddHours(_c.Settings.RetentionHours);
-        var done = 0;
+        var done = new List<(string Path, string? Recovery)>();
         foreach (var i in items)
         {
-            var (ok, msg, _) = _c.History.ApplyRestore(i.Preview, p!.Path, i.Net, expires);
+            var (ok, msg, recovery) = _c.History.ApplyRestore(i.Preview, p!.Path, i.Net, expires);
             if (!ok)
             {
+                var unrolled = done.AsEnumerable().Reverse().Where(x => !_c.History.RevertRestore(i.Net.AccountId, p.Path, x.Path, x.Recovery)).Select(x => x.Path).ToList();
                 _c.RescanProject(p.Id);
-                return OpResult.Fail($"Stopped at {i.Preview.Path}: {msg} {done} file(s) were restored before this; each restore can be undone from the timeline.");
+                return OpResult.Fail(unrolled.Count == 0
+                    ? $"Stopped at {i.Preview.Path}: {msg} Nothing was changed: the {done.Count} file(s) restored before it were put back."
+                    : $"Stopped at {i.Preview.Path}: {msg} These files could not be put back and are restored: {string.Join(", ", unrolled)}. Each restore can be undone from the timeline.");
             }
-            done++;
+            done.Add((i.Preview.Path, recovery));
         }
         _c.RescanProject(p!.Id);
-        return OpResult.Success(message: $"Restored {done} file(s). Each restoration can be undone from the timeline.");
+        return OpResult.Success(message: $"Restored {done.Count} file(s). Each restoration can be undone from the timeline.");
     }
 
     private object RestoreApply(long changeId, int? hunk, string? currentHash)

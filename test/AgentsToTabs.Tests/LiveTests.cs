@@ -7,14 +7,16 @@ using Xunit;
 
 namespace AgentsToTabs.Tests;
 
-/// <summary>
-/// Live launch smoke test of the real Claude Code CLI. Runs only when AGENTSTOTABS_LIVE=1.
-/// Uses a throwaway project folder and an isolated profile (CLAUDE_CONFIG_DIR inside a temp data root), so the
-/// owner's real login and settings are never touched. Sends no prompt and types nothing: spends no usage.
-/// </summary>
+public sealed class LiveFactAttribute : FactAttribute
+{
+    public LiveFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("AGENTSTOTABS_LIVE") != "1") Skip = "Live check: set AGENTSTOTABS_LIVE=1 to run it against the real Claude Code CLI.";
+    }
+}
+
 public class LiveTests
 {
-    private static bool Enabled => Environment.GetEnvironmentVariable("AGENTSTOTABS_LIVE") == "1";
 
     private static string HookExe()
     {
@@ -27,19 +29,17 @@ public class LiveTests
         return "";
     }
 
-    [Fact]
+    [LiveFact]
     public void ClaudeIsDiscoverable()
     {
-        if (!Enabled) return;
         var best = ClaudeLocator.Best(null);
         Assert.NotNull(best);
         Assert.False(string.IsNullOrEmpty(best!.Version));
     }
 
-    [Fact]
+    [LiveFact]
     public async Task LaunchesRealClaudeInIsolatedProfileWithoutPrompting()
     {
-        if (!Enabled) return;
         using var data = new TempDir();
         using var project = new TempDir();
         var hook = HookExe();
@@ -68,7 +68,6 @@ public class LiveTests
         {
             Assert.True(text.Length > 0, "No terminal output from Claude Code.");
             Assert.True(settingsFile is not null && File.Exists(settingsFile), "Generated settings file missing.");
-            // The isolated profile must live in the temp data root, never the owner's ~/.claude.
             Assert.StartsWith(data.Path, c.GetAccount(acc)!.ConfigDir ?? "");
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-smoke.txt"), text);
         }

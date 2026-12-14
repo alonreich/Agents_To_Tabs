@@ -9,8 +9,9 @@
 ```powershell
 cd web; npm ci; npx tsc --noEmit; node build.mjs        # UI -> src/AgentsToTabs.App/wwwroot (add --release to minify)
 dotnet build AgentsToTabs.sln                           # Debug build; App copies agentstotabs-hook.exe next to itself
-dotnet test tests/AgentsToTabs.Tests                    # unit + integration tests
-$env:AGENTSTOTABS_LIVE=1; dotnet test tests/AgentsToTabs.Tests --filter LiveTests   # real claude, isolated temp profile, sends nothing
+.\test\run-tests.cmd                                   # core tests + renderer checks, results in .\logs\ (latest run only)
+dotnet test test/AgentsToTabs.Tests                    # unit + integration tests
+$env:AGENTSTOTABS_LIVE=1; dotnet test test/AgentsToTabs.Tests --filter LiveTests   # real claude, isolated temp profile, sends nothing
 .\dev.cmd                                              # sandboxed run: AGENTSTOTABS_DATA=%LOCALAPPDATA%\AgentsToTabs_DEV\data
 .\dev_build.cmd                                        # local build -> compiled/Agents_To_Tabs.msi
 .\build.cmd                                            # official release (ask the user first)
@@ -19,14 +20,17 @@ python tools/make_icon.py                               # regenerate assets/agen
 
 The three `.cmd` files run `build/Bootstrap.ps1` -> `build/RepoBuild` (shared with the other projects; master copy in `..\Sanitization\build\RepoBuild`), configured by `build/app.json`. Checks: `build/BuildUi.ps1` (TypeScript check, release bundle, maps removed) and the tests. Build: `dotnet publish` App and Hook self-contained `win-x64` into `obj/publish` → sign (skipped with a warning in dev builds without a certificate) → WiX → `compiled/Agents_To_Tabs.msi` → sign → privacy scan. `compiled\` holds only the MSI. Log: `build.log`. `build.cmd` also needs a clean pushed `main`, `gh` signed in, notes under `## [Unreleased]` in `docs/CHANGELOG.md`, and the code-signing certificate named in `ssl-certificate/thumbprint.txt`.
 
-## Tests (`tests/AgentsToTabs.Tests`)
+## Tests (`test/AgentsToTabs.Tests`)
 
 | File | Covers |
 |---|---|
 | `DomainTests.cs` | TitleDeriver, TabLabels, QueueMachine, Scheduler, Dependencies, UsageEvaluator, ControlLease, PathPolicy, HookPolicy |
 | `InfraTests.cs` | LineDiff/Merge3, Db/Protector/BlobStore, Handover build/publish, ConPTY with `cmd.exe` |
 | `CoordinatorTests.cs` | Accounts, queue/pause, ownership claim, usage holds, dependencies, handover, transfer/cancel/reclaim, restart persistence, snapshot privacy (`CoordinatorFixture`: temp data root, `StartTimers=false`, sessions created with `start: false`) |
-| `LiveTests.cs` | Opt-in (`AGENTSTOTABS_LIVE=1`): Claude discovery and a real launch in an isolated profile |
+| `AuditRegressionTests.cs` | The 15 checks from the implementation audit kit (all failed on the audited code) |
+| `AuditFollowUpTests.cs` | Positive cases for those fixes and checks for the other audit fixes (undo per step, path and encoding safety, rollback, resume rules, account checks, reclaim, notes, peers) |
+| `LiveTests.cs` | Opt-in (`AGENTSTOTABS_LIVE=1`): Claude discovery and a real launch in an isolated profile; reported as *skipped* otherwise |
+| `test/ui/renderer_checks.py` | Headless Edge against the real bundle with a mocked host (see `test/README.md`) |
 
 Rules: tests use temp folders only, never the user's projects or `~/.claude`, and never send prompts.
 
@@ -36,7 +40,7 @@ Per-user (`Scope="perUser"`), installs to `%LOCALAPPDATA%\Programs\AgentsToTabs`
 
 ## Versioning
 
-Never edit versions by hand. `build.cmd` stamps `version.txt` and `Directory.Build.props` (scheme `short`: `YY.M.DDHH.0`; dev builds `0.YY.N.M`, always lower). `Package.wxs` takes `$(Version)`; MSI allows major/minor ≤ 255, so do not switch to `calver`. `MajorUpgrade AllowDowngrades` lets a dev build replace a release. `UpgradeCode` never changes.
+Never edit versions by hand. `build.cmd` stamps `version.txt` and `Directory.Build.props` (scheme `short`: `YY.M.DDHH.0`; dev builds `0.YY.N.M`, always lower). `Package.wxs` takes `$(Version)`; MSI allows major/minor ≤ 255, so do not switch to `calver`. Dev builds (`0.*`, `DevChannel=yes`) use `MajorUpgrade AllowDowngrades` so they can replace a release; release builds block downgrades with a message. `UpgradeCode` never changes.
 
 ## Troubleshooting
 

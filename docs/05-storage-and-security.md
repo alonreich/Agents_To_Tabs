@@ -37,7 +37,7 @@ Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified afte
 
 ## Removing app data (Settings › Data)
 
-`Coordinator.RemoveAppData(categories)` (`Coordinator.Data.cs`): `history` (change rows + unreferenced blobs; baselines/protected blobs kept; refused while sessions run), `draftRevisions`, `notices` (actionable unresolved kept; `events` table cleared), `usage`, `diagnostics`; then VACUUM. `ScheduleFullRemoval` sets a flag; on Exit Completely the host unregisters startup and a hidden PowerShell waits for the process to exit and deletes the root — only if `LooksLikeAppRoot` (contains `data\agentstotabs.db` and `keys\`, only known entries, never a drive root).
+`Coordinator.RemoveAppData(categories)` (`Coordinator.Data.cs`): `history` (change rows + unreferenced blobs; baselines/protected blobs kept; refused while sessions run), `draftRevisions`, `notices` (actionable unresolved kept; `events` table cleared), `usage`, `diagnostics`; then VACUUM. `ScheduleFullRemoval` sets a flag; on Exit the host unregisters startup and a hidden PowerShell waits for the process to exit and deletes the root — only if `LooksLikeAppRoot` (contains `data\agentstotabs.db` and `keys\`, only known entries, never a drive root).
 
 ## Secrets rules
 

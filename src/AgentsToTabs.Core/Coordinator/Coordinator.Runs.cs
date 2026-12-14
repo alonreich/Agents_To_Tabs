@@ -11,12 +11,7 @@ namespace AgentsToTabs.Core.Coordinator;
 
 public sealed partial class Coordinator
 {
-    // ------------------------------------------------------------------ starting and stopping runs
 
-    /// <summary>
-    /// Starts the one authoritative process for a conversation. Reserves the key first so concurrent opens converge
-    /// on the same run. Rechecks project identity, ownership and permission mode before launch.
-    /// </summary>
     public OpResult StartRun(string missionId, bool resume)
     {
         Run run;
@@ -26,7 +21,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (ShuttingDown) return OpResult.Fail("The workspace is exiting.");
-            if (!Missions.TryGetValue(missionId, out m!)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out m!)) return OpResult.Fail("This session no longer exists.");
             if (RunFor(missionId) is { } existing) return OpResult.Success(existing.RunId, "Reconnected");
             p = Projects[m.ProjectId];
             acc = Accounts[m.AccountId];
@@ -35,7 +30,6 @@ public sealed partial class Coordinator
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
             if (Claude is null) return OpResult.Fail("Claude Code was not found. Open Settings › Components to choose the installation.");
             if (m.External && ExternalPossiblyActive(m)) return OpResult.Fail("This conversation may be active in another terminal. Close it there, then recheck.");
-            // Restored, resumed and transferred sessions never inherit Turbo; only a fresh session gets the general default.
             if (resume && m.Mode == PermissionMode.Turbo && m.TurboRunId is null) { m.Mode = PermissionMode.Project; SaveMission(m); }
             var runId = Ids.New("run");
             var lease = new ControlLease(runId, m.AccountId);
@@ -56,7 +50,7 @@ public sealed partial class Coordinator
         }
         try
         {
-            var addDirs = p.Grants.Where(g => g.Kind == "folder").Select(g => g.Target).ToList();
+            var addDirs = p.Grants.Where(g => g.Kind == "folder" && (g.Expires is null || g.Expires > Now)).Select(g => g.Target).ToList();
             var runtime = Paths.ProfileRuntimeDir(acc.Id);
             var spec = LaunchBuilder.Build(Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
                 run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir));
@@ -97,7 +91,6 @@ public sealed partial class Coordinator
             if (Missions.TryGetValue(run.MissionId, out var m))
             {
                 if (m.TurboRunId == run.RunId) { m.TurboRunId = null; if (m.Mode == PermissionMode.Turbo) m.Mode = PermissionMode.Project; }
-                // In-flight work without an end event: outcome unknown, never assumed finished.
                 foreach (var q in Queue.Values.Where(q => q.MissionId == m.Id && QueueMachine.IsInFlight(q.State)).ToList())
                 {
                     if (q.State == QueueState.DispatchAttempted) { q.State = QueueState.DeliveryUncertain; Hold(m.Id, HoldKinds.DeliveryUncertain); }
@@ -153,9 +146,6 @@ public sealed partial class Coordinator
         return StopRunAsync(run, "User stopped process").ContinueWith(_ => OpResult.Success());
     }
 
-    // ------------------------------------------------------------------ terminal I/O
-
-    /// <summary>Keystrokes from a view. Only the current controller with the current lease generation may write.</summary>
     public OpResult TerminalInput(string viewId, long leaseGen, string opId, string data)
     {
         Run? run;
@@ -182,7 +172,6 @@ public sealed partial class Coordinator
             if (v is null) return OpResult.Fail("Unknown view.");
             var run = RunFor(v.MissionId);
             if (run?.Worker is null) return OpResult.Fail("Not running.");
-            // Only the controller can change the shared grid's dimensions.
             if (!run.Lease.IsController(viewId) || run.Lease.Generation != leaseGen) return OpResult.Fail("Mirror cannot resize.");
             run.Worker.Resize(cols, rows);
         }
@@ -201,10 +190,6 @@ public sealed partial class Coordinator
         }
     }
 
-    /// <summary>
-    /// Take Control: freezes the prior writer (its drafts are already server-side), advances the generation and
-    /// revokes the old writer in one step. Never presses Enter or replays input.
-    /// </summary>
     public OpResult TakeControl(string viewId)
     {
         lock (_gate)
@@ -223,16 +208,12 @@ public sealed partial class Coordinator
         return OpResult.Success(viewId);
     }
 
-    /// <summary>
-    /// Changes permission mode. Turbo is a per-run grant that expires with the process. A meaningful change of
-    /// isolation requires a controlled restart of an idle process.
-    /// </summary>
     public async Task<OpResult> SetMode(string missionId, PermissionMode mode)
     {
         Run? restart = null;
         lock (_gate)
         {
-            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             var run = RunFor(missionId);
             if (run is not null && (run.Busy || run.State == RunState.AwaitingInput))
                 return OpResult.Fail("Finish or stop the current turn before changing mode.");
@@ -253,13 +234,10 @@ public sealed partial class Coordinator
             : null);
     }
 
-    // ------------------------------------------------------------------ hooks: evidence from the CLI
-
     private async Task<HookResponse> HandleHookAsync(HookRequest req)
     {
         if (!Runs.TryGetValue(req.Run, out var run) || run.Nonce.Length == 0 || !CryptoEquals(run.Nonce, req.Nonce))
         {
-            // Unknown or forged run: gate events fail closed, others are ignored.
             var ev = req.Payload.ValueKind == JsonValueKind.Object && req.Payload.TryGetProperty("hook_event_name", out var e) ? e.GetString() : null;
             return ev == "PreToolUse"
                 ? new HookResponse("", "Agents To Tabs could not match this session; action held.", 2)
@@ -314,14 +292,13 @@ public sealed partial class Coordinator
         }
         else if (Str(p, "source") is "clear" or "fork" or "compact")
         {
-            // A native conversation switch never retargets queued work.
             if (Str(p, "source") is "clear" or "fork")
             {
                 Hold(m.Id, HoldKinds.Review);
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "info", Actionable = true, GroupKey = "switch-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} changed conversation", Sentence = "Queued work is held under the original mission until you review it.",
+                    Headline = $"Tab {m.TabNumber} changed conversation", Sentence = "Queued work is held under the original session until you review it.",
                     ActionLabel = "Review queue", Action = "open:" + m.Id,
                 });
             }
@@ -393,7 +370,6 @@ public sealed partial class Coordinator
         var input = p.TryGetProperty("tool_input", out var ti) ? ti : default;
         var m = Missions[run.MissionId];
         var project = Projects[run.ProjectId];
-        // Ownership and stop beat everything.
         if (project.OwnerGeneration != run.OwnerGeneration || project.OwnerAccountId != run.AccountId)
             return Deny("Project ownership changed. This session may not write anymore.");
         if (run.StopRequested) return Deny("The owner stopped this session.");
@@ -418,7 +394,6 @@ public sealed partial class Coordinator
             return Deny(result.AgentMessage(Trim(result.Reason ?? tool, 120)));
         }
 
-        // First writer protection: a write to a file reserved by another active mission is deferred.
         if (result.WritePaths is { Count: > 0 } writes)
         {
             foreach (var w in writes)
@@ -449,7 +424,7 @@ public sealed partial class Coordinator
         {
             Verdict.Allow => new HookResponse(PreToolJson("allow", "Verified in-scope operation"), "", 0),
             Verdict.Ask => new HookResponse(PreToolJson("ask", result.Reason ?? "Needs your approval"), "", 0),
-            _ => HookResponse.Empty, // native permission flow (Restricted) or Turbo
+            _ => HookResponse.Empty,
         };
     }
 
@@ -484,10 +459,8 @@ public sealed partial class Coordinator
                 var rel = Path.GetRelativePath(Projects[run.ProjectId].Path, full);
                 if (!m.KnownFiles.Contains(rel, StringComparer.OrdinalIgnoreCase)) { m.KnownFiles.Add(rel); if (m.KnownFiles.Count > 200) m.KnownFiles.RemoveAt(0); SaveMission(m); BumpPeers(run.ProjectId); }
                 if (!run.TouchedFiles.Contains(rel)) run.TouchedFiles.Add(rel);
-                // Observe immediately so the edit is attributed with confirmed evidence.
                 if (Captures.TryGetValue(run.ProjectId, out var cap)) _ = Task.Run(() => { try { cap.Observe(full); } catch { } });
             }
-            // Release the reservation after the write completes and the hash is captured.
             Reservations.Remove(full);
         }
         if (run.Mode == PermissionMode.Turbo && tool is not ("Read" or "Glob" or "Grep" or "LS"))
@@ -531,7 +504,6 @@ public sealed partial class Coordinator
         }
         if (matched is null && !prompt.StartsWith('/'))
         {
-            // A direct terminal submission enters the same activity model.
             var t = new QueueItem
             {
                 MissionId = m.Id, ProtectedText = Protector.ProtectString("draft-" + m.AccountId, prompt), State = QueueState.Processing,
@@ -545,7 +517,6 @@ public sealed partial class Coordinator
         if (matched is not null)
         {
             run.OutstandingOpId = matched.Id;
-            // Without a CLI prompt_id, the queue item id identifies the prompt for change grouping.
             run.ActivePromptId ??= matched.Id;
             matched.HookPromptId = run.ActivePromptId;
             SaveQueue(matched);
@@ -558,7 +529,6 @@ public sealed partial class Coordinator
         SaveMission(m);
         SetRunState(run, RunState.Busy);
 
-        // Compact peer context accompanies the next normal prompt only after a material change.
         var context = PeerContextFor(m);
         if (context is null) return HookResponse.Empty;
         m.PeerRevisionDelivered = PeerRevision.GetValueOrDefault(m.ProjectId);
@@ -675,8 +645,6 @@ public sealed partial class Coordinator
     private static DateTimeOffset? Epoch(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds((long)v.GetDouble()) : null;
 
-    // ------------------------------------------------------------------ attribution and capture
-
     internal Attribution Attribute(string projectId, string relPath, DateTimeOffset at)
     {
         lock (_gate)
@@ -730,7 +698,6 @@ public sealed partial class Coordinator
         cap.Dispose();
     }
 
-    /// <summary>Closes the prior owner's capture interval (permission change or transfer).</summary>
     internal void RestartCaptureLocked(string projectId)
     {
         if (Captures.Remove(projectId, out var cap)) cap.Dispose();
@@ -743,7 +710,6 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            // Late events from a stale owner generation are rejected.
             if (Projects.TryGetValue(c.ProjectId, out var p) && p.OwnerGeneration != c.OwnerGeneration) return;
             if (c.MissionId is not null && Missions.TryGetValue(c.MissionId, out var m) && c.Kind != "gap")
             {

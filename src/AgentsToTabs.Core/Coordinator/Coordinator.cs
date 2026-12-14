@@ -14,17 +14,11 @@ public sealed class CoordinatorOptions
     public AppPaths Paths { get; init; } = new();
     public string HookExePath { get; init; } = "";
     public bool StartTimers { get; init; } = true;
-    /// <summary>Test seam: replaces the Claude executable (for fixtures).</summary>
     public string? ClaudeExeOverride { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
     public bool HardenFolders { get; init; } = true;
 }
 
-/// <summary>
-/// Per-user coordinator: the single authoritative writer for state and scheduling. Owns the session registry,
-/// control leases, queues, holds, ownership, usage decisions, drafts, history capture and terminal workers.
-/// All mutations are serialized under one gate; the UI only sends narrow typed requests.
-/// </summary>
 public sealed partial class Coordinator : IDisposable
 {
     private readonly Lock _gate = new();
@@ -49,7 +43,7 @@ public sealed partial class Coordinator : IDisposable
     internal readonly List<UsageDecision> UsageDecisions = [];
     internal readonly Dictionary<string, UsageObservation> LatestUsage = new();
     internal readonly Dictionary<string, UsageEvaluation> UsageState = new();
-    internal readonly ConcurrentDictionary<string, Run> Runs = new(); // by RunId
+    internal readonly ConcurrentDictionary<string, Run> Runs = new();
     internal readonly Dictionary<string, ChangeCapture> Captures = new();
     internal readonly List<WriteEvidence> RecentWrites = [];
     internal readonly Dictionary<string, FileReservation> Reservations = new(StringComparer.OrdinalIgnoreCase);
@@ -63,7 +57,7 @@ public sealed partial class Coordinator : IDisposable
     public List<Capability> Capabilities { get; private set; } = [];
     public DateTimeOffset? LastStagger { get; private set; }
     public bool ShuttingDown { get; private set; }
-    public RecoverySummary? Recovery { get; private set; }
+    private bool _uncleanExit;
     public CleanupReport? LastCleanup { get; private set; }
 
     private Timer? _tick;
@@ -72,10 +66,10 @@ public sealed partial class Coordinator : IDisposable
     private int _ticking;
 
     public event Action? StateChanged;
-    public event Action<string, OutputChunk>? TerminalOutput; // runId
+    public event Action<string, OutputChunk>? TerminalOutput;
     public event Action<string, int?>? TerminalExited;
     public event Action<Notice>? Toast;
-    public event Action<string, string>? NavigateSuggestion; // missionId, message
+    public event Action<string, string>? NavigateSuggestion;
 
     public DateTimeOffset Now => _opt.Clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
@@ -96,8 +90,6 @@ public sealed partial class Coordinator : IDisposable
         Hooks = new HookServer(HandleHookAsync);
     }
 
-    // ------------------------------------------------------------------ lifecycle
-
     public void Start()
     {
         lock (_gate)
@@ -112,7 +104,7 @@ public sealed partial class Coordinator : IDisposable
             foreach (var c in Db.All<Card>("card")) Cards[c.Id] = c;
             foreach (var w in Db.All<AccountWorkspace>("workspace")) Workspaces[w.AccountId] = w;
             UsageDecisions.AddRange(Db.All<UsageDecision>("usage-decision"));
-            ActiveAccountId = Db.Get<string[]>("ui", "active-account")?.FirstOrDefault();
+            ActiveAccountId = Db.Get<string[]>("ui", "active-account")?.FirstOrDefault() is { Length: > 0 } saved && Accounts.ContainsKey(saved) ? saved : null;
             if (ActiveAccountId is null || !Accounts.ContainsKey(ActiveAccountId)) ActiveAccountId = Accounts.Keys.FirstOrDefault();
             RecoverAfterRestart();
             ReconcileTransfers();
@@ -144,18 +136,27 @@ public sealed partial class Coordinator : IDisposable
 
     public List<ClaudeInstall> ListClaudeInstalls() => ClaudeLocator.FindAll(Settings.ClaudePath).Select(ClaudeLocator.Probe).ToList();
 
-    public sealed record RecoverySummary(int Unfinished, int Queued, int Uncertain, bool Unclean, List<string> Missions);
+    public sealed record RecoverySummary(int Unfinished, int Queued, int Uncertain, bool Unclean);
 
-    /// <summary>
-    /// After restart: nothing is dispatched by default. In-flight sends become "delivery uncertain", busy runs become
-    /// interrupted, pending queues get a restart hold unless auto-resume after restart is explicitly enabled.
-    /// </summary>
+    public RecoverySummary? RecoveryFor(string accountId)
+    {
+        lock (_gate)
+        {
+            var mine = Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open).ToList();
+            var held = mine.Where(m => m.Holds.Contains(HoldKinds.Restart)).Select(m => m.Id).ToHashSet();
+            var ids = mine.Select(m => m.Id).ToHashSet();
+            var unfinished = mine.Count(m => m.Interrupted && held.Contains(m.Id));
+            var queued = Queue.Values.Count(q => held.Contains(q.MissionId) && QueueMachine.IsPending(q.State));
+            var uncertain = Queue.Values.Count(q => ids.Contains(q.MissionId) && q.State == QueueState.DeliveryUncertain);
+            return unfinished + queued + uncertain == 0 ? null : new RecoverySummary(unfinished, queued, uncertain, _uncleanExit);
+        }
+    }
+
     private void RecoverAfterRestart()
     {
         var clean = Db.Get<string[]>("ui", "clean-exit")?.FirstOrDefault() == "1";
         Db.Put("ui", "clean-exit", null, new[] { "0" });
         int unfinished = 0, queued = 0, uncertain = 0;
-        var names = new List<string>();
         foreach (var q in Queue.Values)
         {
             if (q.State is QueueState.Reserved) { q.State = QueueState.Approved; SaveQueue(q); }
@@ -175,16 +176,15 @@ public sealed partial class Coordinator : IDisposable
                 m.Interrupted = true;
                 m.InterruptedNote = clean ? "Stopped at exit while working" : "Workspace interrupted while working";
                 unfinished++;
-                names.Add(m.Title);
             }
             m.LastRunState = "Stopped";
-            m.TurboRunId = null; // a temporary Turbo grant never survives restart
+            m.TurboRunId = null;
             var pending = Queue.Values.Count(q => q.MissionId == m.Id && QueueMachine.IsPending(q.State));
             queued += pending;
             if ((pending > 0 || m.Interrupted) && !Settings.AutoResumeAfterRestart) m.Holds.Add(HoldKinds.Restart);
             SaveMission(m);
         }
-        Recovery = new RecoverySummary(unfinished, queued, uncertain, !clean, names);
+        _uncleanExit = !clean;
         if (!clean && (unfinished > 0 || queued > 0 || uncertain > 0) && ActiveAccountId is { } acc)
         {
             AddNotice(new Notice
@@ -203,7 +203,6 @@ public sealed partial class Coordinator : IDisposable
         lock (_gate)
         {
             ShuttingDown = true;
-            // Stop admissions and pause queues first.
             foreach (var q in Queue.Values.Where(q => q.State == QueueState.Reserved)) { q.State = QueueState.Approved; SaveQueue(q); }
             runs = Runs.Values.ToList();
             foreach (var r in runs)
@@ -218,7 +217,6 @@ public sealed partial class Coordinator : IDisposable
         _tick?.Dispose();
         _cleanupTimer?.Dispose();
         await Task.WhenAll(runs.Select(r => StopRunAsync(r, "Explicit exit")));
-        // Exit callbacks run on worker threads: wait for them so no run outlives shutdown, then force what remains.
         for (var i = 0; i < 40 && !Runs.IsEmpty; i++) await Task.Delay(75);
         foreach (var r in Runs.Values.ToList())
         {
@@ -241,8 +239,6 @@ public sealed partial class Coordinator : IDisposable
         try { ShutdownAsync().Wait(TimeSpan.FromSeconds(15)); } catch { }
         Db.Dispose();
     }
-
-    // ------------------------------------------------------------------ persistence helpers
 
     internal void SaveMission(Mission m) { Missions[m.Id] = m; Db.Put("mission", m.Id, m.AccountId, m); }
     internal void SaveQueue(QueueItem q) => Db.Put("queue", q.Id, MissionAccount(q.MissionId), q);
@@ -284,11 +280,8 @@ public sealed partial class Coordinator : IDisposable
         catch { }
     }
 
-    // ------------------------------------------------------------------ notices (bell)
-
     internal Notice AddNotice(Notice n, bool toast = true)
     {
-        // Coalesce repeated notices by group key.
         if (n.GroupKey is not null)
         {
             var existing = Notices.Values.FirstOrDefault(x => x.GroupKey == n.GroupKey && x.AccountId == n.AccountId && !x.Resolved);
@@ -323,15 +316,12 @@ public sealed partial class Coordinator : IDisposable
         Changed();
     }
 
-    // ------------------------------------------------------------------ settings
-
     public void UpdateSettings(Action<AppSettings> change)
     {
         lock (_gate)
         {
             var copy = Json.Clone(Settings);
             change(copy);
-            // The Never veto disables automatic launch registrations.
             if (copy.NeverStartAutomatically) copy.StartWithWindows = false;
             copy.RetentionHours = Math.Clamp(copy.RetentionHours, 1, 168);
             copy.StorageBudgetBytes = Math.Max(64L * 1024 * 1024, copy.StorageBudgetBytes);
@@ -344,7 +334,6 @@ public sealed partial class Coordinator : IDisposable
         Changed();
     }
 
-    /// <summary>Resets one setting to its default. The UI sends camelCase names, so the match ignores case. Returns the default.</summary>
     public object? ResetSetting(string name)
     {
         var defaults = new AppSettings();
@@ -354,8 +343,6 @@ public sealed partial class Coordinator : IDisposable
         UpdateSettings(s => prop.SetValue(s, value));
         return value;
     }
-
-    // ------------------------------------------------------------------ cleanup
 
     public CleanupReport RunCleanup()
     {
@@ -378,7 +365,6 @@ public sealed partial class Coordinator : IDisposable
                     ActionLabel = "Storage settings", Action = "settings:storage",
                 });
             }
-            // Expired notices and stale cards.
             foreach (var n in Notices.Values.Where(n => n.Resolved && Now - n.Created > TimeSpan.FromHours(Settings.RetentionHours)).ToList())
             {
                 Notices.Remove(n.Id);

@@ -9,7 +9,6 @@ public enum MissionStatus { Open, Completed, Transferred, Archived, HandedOver }
 public enum RunState { Opening, Ready, Busy, AwaitingInput, Stopping, Stopped, Failed, Unknown }
 public enum ViewRole { Controller, Mirror, Disconnected, Hidden }
 
-/// <summary>Independent reasons a mission may not dispatch. Each is cleared only by its own rule.</summary>
 public static class HoldKinds
 {
     public const string UsageFiveHour = "usage-5h";
@@ -27,7 +26,6 @@ public static class HoldKinds
     public const string DeliveryUncertain = "delivery-uncertain";
     public const string Transfer = "transfer";
 
-    /// <summary>Order in which the user is shown the hold they can act on first.</summary>
     public static readonly string[] DisplayOrder =
     [
         DeliveryUncertain, Ownership, Transfer, Billing, UsageExhausted, UsageWeekly, UsageFiveHour,
@@ -61,11 +59,9 @@ public sealed class Account
     public AccountKind Kind { get; set; }
     public string Color { get; set; } = "#6366f1";
     public string Icon { get; set; } = "spark";
-    /// <summary>CLAUDE_CONFIG_DIR for this profile. Null for ExistingLogin (uses the user's regular config).</summary>
     public string? ConfigDir { get; set; }
     public string? ProtectedApiKey { get; set; }
     public string? VerifiedPrincipal { get; set; }
-    /// <summary>Signed-in email read from the profile's own metadata (local display only; never sent anywhere).</summary>
     public string? Email { get; set; }
     public string? BillingKind { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -76,11 +72,11 @@ public sealed class Account
 public sealed class Grant
 {
     public string Id { get; set; } = Ids.New("grt");
-    public string Kind { get; set; } = "folder"; // folder | command | network
+    public string Kind { get; set; } = "folder";
     public string Target { get; set; } = "";
     public bool Write { get; set; }
-    public string Scope { get; set; } = "session"; // once | session | persistent
-    public string? Direction { get; set; } // download | send
+    public string Scope { get; set; } = "session";
+    public string? Direction { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? Expires { get; set; }
 }
@@ -93,7 +89,6 @@ public sealed class Project
     public string? FolderIdentity { get; set; }
     public string? OwnerAccountId { get; set; }
     public long OwnerGeneration { get; set; }
-    /// <summary>None, Transferring, ExternalOwner</summary>
     public string TransferState { get; set; } = "None";
     public string? ExternalOwnerNote { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -106,7 +101,6 @@ public sealed class Project
 public sealed class DependencyLink
 {
     public string OnMissionId { get; set; } = "";
-    /// <summary>complete (verified Mark Complete), artifact (file exists with hash)</summary>
     public string Condition { get; set; } = "complete";
     public string? ArtifactPath { get; set; }
     public string? ArtifactHash { get; set; }
@@ -127,7 +121,6 @@ public sealed class Mission
     public MissionStatus Status { get; set; } = MissionStatus.Open;
     public Priority Priority { get; set; } = Priority.Normal;
     public PermissionMode Mode { get; set; } = PermissionMode.Project;
-    /// <summary>A temporary Turbo grant on the live process. Expires with the process.</summary>
     public string? TurboRunId { get; set; }
     public List<DependencyLink> DependsOn { get; set; } = [];
     public SortedSet<string> Holds { get; set; } = [];
@@ -163,7 +156,6 @@ public sealed class QueueItem
 {
     public string Id { get; set; } = Ids.New("op");
     public string MissionId { get; set; } = "";
-    /// <summary>Claude Code's prompt_id for this submission (links file changes to the prompt that caused them).</summary>
     public string? HookPromptId { get; set; }
     public int Revision { get; set; } = 1;
     public string ProtectedText { get; set; } = "";
@@ -178,7 +170,8 @@ public sealed class QueueItem
     public bool Priority { get; set; }
     public string? RunId { get; set; }
     public string? TextHash { get; set; }
-    public string? Origin { get; set; } // editor | card | terminal
+    public string? Origin { get; set; }
+    public string? DraftId { get; set; }
     public long PeerRevision { get; set; }
 }
 
@@ -196,10 +189,10 @@ public sealed class Draft
     public double Scroll { get; set; }
     public string? ExternalPath { get; set; }
     public string? ExternalBaseHash { get; set; }
-    public string ExternalState { get; set; } = "none"; // none | synced | pending | conflict
+    public string ExternalState { get; set; } = "none";
     public bool BackedUpUnsaved { get; set; }
     public DateTimeOffset Updated { get; set; } = DateTimeOffset.UtcNow;
-    public string Kind { get; set; } = "main"; // main | correction | incoming-card | recovered
+    public string Kind { get; set; } = "main";
     public string? Label { get; set; }
 }
 
@@ -208,7 +201,7 @@ public sealed class Notice
     public string Id { get; set; } = Ids.New("ntc");
     public string AccountId { get; set; } = "";
     public string? MissionId { get; set; }
-    public string Kind { get; set; } = "info"; // info | denied | partial | failure | success | unknown | safety | usage | handover | coordination
+    public string Kind { get; set; } = "info";
     public string Headline { get; set; } = "";
     public string Sentence { get; set; } = "";
     public string? ActionLabel { get; set; }
@@ -229,11 +222,12 @@ public sealed class Card
     public string ProjectId { get; set; } = "";
     public string FromMissionId { get; set; } = "";
     public string ToMissionId { get; set; } = "";
-    public string Type { get; set; } = "question"; // question | warning | constraint | reply
+    public string Type { get; set; } = "question";
     public string Text { get; set; } = "";
-    public string State { get; set; } = "proposed"; // proposed | copied | delivered | dismissed | stale
+    public string State { get; set; } = "proposed";
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public string? StaleReason { get; set; }
+    public string? DeliveredDraftId { get; set; }
 }
 
 public sealed class UsageObservation
@@ -298,14 +292,12 @@ public sealed class AppSettings
     public string? NotepadPlusPlusPath { get; set; }
     public string? ClaudePath { get; set; }
     public bool ExternalDiscovery { get; set; } = true;
-    /// <summary>Conversation ids the owner removed from the session list (Claude Code's own transcripts are kept).</summary>
     public List<string> HiddenSessionIds { get; set; } = [];
-    public string Theme { get; set; } = "system"; // system | light | dark | contrast
-    public string EditorTheme { get; set; } = "calm"; // vivid | calm | colorblind
+    public string Theme { get; set; } = "system";
+    public string EditorTheme { get; set; } = "calm";
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }
-    /// <summary>Lets screen readers read terminal output (xterm.js screen reader mode).</summary>
     public bool ScreenReader { get; set; }
     public bool OnboardingComplete { get; set; }
     public long MaxCaptureFileBytes { get; set; } = 2 * 1024 * 1024;
@@ -329,8 +321,8 @@ public sealed class ChangeRecord
     public string? OldHash { get; set; }
     public string? NewHash { get; set; }
     public long Size { get; set; }
-    public string Kind { get; set; } = "modify"; // create | modify | delete | rename | gap | restore
-    public string Attribution { get; set; } = "unknown"; // confirmed | possible | unknown | gap
+    public string Kind { get; set; } = "modify";
+    public string Attribution { get; set; } = "unknown";
     public string? MissionId { get; set; }
     public string? RunId { get; set; }
     public string? PromptId { get; set; }

@@ -6,10 +6,6 @@ namespace AgentsToTabs.Core.History;
 
 public sealed record Attribution(string Kind, string? MissionId, string? RunId, string? PromptId, string? Evidence);
 
-/// <summary>
-/// Observes an authorized project root: bounded baseline, directory notifications, stable reads, hashes, rename
-/// correlation, overflow detection and reconciliation from the last good manifest. Never fabricates intermediate saves.
-/// </summary>
 public sealed class ChangeCapture : IDisposable
 {
     private readonly Db _db;
@@ -60,7 +56,6 @@ public sealed class ChangeCapture : IDisposable
             or ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".ico" or ".webp" or ".mp3" or ".mp4" or ".wav" or ".mov" or ".avi" or ".mkv"
             or ".pdf" or ".psd" or ".iso" or ".msi" or ".nupkg" or ".class" or ".jar" or ".pyc" or ".db" or ".sqlite" or ".lock" or ".tmp" or ".swp")
             return true;
-        // Secrets are never captured.
         if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase) || ext is ".pem" or ".key" or ".pfx" or ".p12" || name.Contains("credentials", StringComparison.OrdinalIgnoreCase))
             return true;
         return false;
@@ -75,7 +70,6 @@ public sealed class ChangeCapture : IDisposable
 
     private DateTimeOffset Expires(DateTimeOffset at) => at.AddHours(_settings.RetentionHours);
 
-    /// <summary>Establishes or reconciles the baseline against the stored manifest.</summary>
     public List<ChangeRecord> Reconcile(string reason)
     {
         var recorded = new List<ChangeRecord>();
@@ -147,7 +141,6 @@ public sealed class ChangeCapture : IDisposable
             try
             {
                 var di = new DirectoryInfo(dir);
-                // Never follow junctions/symlinks out of the root.
                 if (dir != root && (di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                 files = Directory.GetFiles(dir);
                 dirs = Directory.GetDirectories(dir);
@@ -206,7 +199,7 @@ public sealed class ChangeCapture : IDisposable
         _watcher.Created += (_, e) => Schedule(e.FullPath, null);
         _watcher.Deleted += (_, e) => Schedule(e.FullPath, null);
         _watcher.Renamed += (_, e) => Schedule(e.FullPath, e.OldFullPath);
-        _watcher.Error += (_, e) => OnOverflow(e.GetException()?.Message ?? "Watcher error");
+        _watcher.Error += (_, e) => { if (_watcher is not null) try { OnOverflow(e.GetException()?.Message ?? "Watcher error"); } catch { } };
         _watcher.EnableRaisingEvents = true;
     }
 
@@ -242,12 +235,11 @@ public sealed class ChangeCapture : IDisposable
         }, TaskScheduler.Default);
     }
 
-    /// <summary>Observes one path: compares against the manifest, stores the distinct version actually seen.</summary>
     public ChangeRecord? Observe(string fullPath, string? oldFullPath = null)
     {
         lock (_gate)
         {
-            if (_watcher is null && oldFullPath is null && !Active) { /* manual observation allowed in tests */ }
+            if (_watcher is null && oldFullPath is null && !Active) {  }
             var rel = Rel(fullPath);
             var oldRel = oldFullPath is null ? null : Rel(oldFullPath);
             var prev = ManifestEntry(oldRel ?? rel);
@@ -280,7 +272,7 @@ public sealed class ChangeCapture : IDisposable
                     Evidence = prev?.Hash == hash ? "Observed rename" : "Observed rename with content change",
                 });
             }
-            if (prev?.Hash == hash) { UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks); return null; } // duplicate notification
+            if (prev?.Hash == hash) { UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks); return null; }
             _blobs.Put(AccountId, bytes, Expires(now));
             UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks);
             return Record(new ChangeRecord

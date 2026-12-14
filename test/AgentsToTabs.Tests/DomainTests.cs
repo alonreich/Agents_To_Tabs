@@ -219,7 +219,6 @@ public class UsageEvaluatorTests
     {
         var d = new List<UsageDecision>();
         UsageEvaluator.Evaluate("a", Obs(96, 99, fiveResetHours: 3, weekResetHours: 48), Now, S, d);
-        // After the 5h reset: new 5h window, weekly still high.
         var later = Now.AddHours(3.5);
         var obs = new UsageObservation { AccountId = "a", ObservedAt = later, FiveHourPct = 2, WeeklyPct = 99, FiveHourReset = later.AddHours(5), WeeklyReset = Now.AddHours(48) };
         var ev = UsageEvaluator.Evaluate("a", obs, later, S, d);
@@ -310,7 +309,12 @@ public class PathPolicyTests : IDisposable
         {
             var link = Path.Combine(_root, "link");
             try { Directory.CreateSymbolicLink(link, outside); }
-            catch { return; } // symlink creation not permitted in this environment
+            catch
+            {
+                using var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "mklink", "/J", link, outside }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+                mk.WaitForExit(10000);
+            }
+            Assert.True(Directory.Exists(link), "Could not create a symbolic link or junction for the test.");
             Assert.False(PathPolicy.Check(Path.Combine(link, "x.txt"), [_root]).Inside);
         }
         finally { try { Directory.Delete(outside, true); } catch { } }

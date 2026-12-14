@@ -11,9 +11,7 @@ public sealed record PeerRow(string MissionId, int TabNumber, string Title, stri
 
 public sealed partial class Coordinator
 {
-    // ------------------------------------------------------------------ peers
 
-    /// <summary>Material changes (start, stop, title, file overlap, state) bump the project peer revision.</summary>
     internal void BumpPeers(string projectId)
     {
         var digest = string.Join("|", PeerRows(projectId, null).Select(r => $"{r.TabNumber}:{r.Title}:{r.State}:{string.Join(",", r.Files.Take(5))}"));
@@ -22,10 +20,13 @@ public sealed partial class Coordinator
         PeerRevision[projectId] = PeerRevision.GetValueOrDefault(projectId) + 1;
     }
 
+    private readonly Dictionary<string, string> _peerDigestDelivered = new();
+
     public List<PeerRow> PeerRows(string projectId, string? excludeMission)
     {
         var rows = new List<PeerRow>();
-        foreach (var m in Missions.Values.Where(m => m.ProjectId == projectId && m.Id != excludeMission && m.Status == MissionStatus.Open))
+        var owner = Projects.GetValueOrDefault(projectId)?.OwnerAccountId;
+        foreach (var m in Missions.Values.Where(m => m.ProjectId == projectId && m.Id != excludeMission && m.Status == MissionStatus.Open && m.AccountId == owner))
         {
             var run = RunFor(m.Id);
             var open = Workspaces.Values.SelectMany(w => w.Tabs).Any(t => t.MissionId == m.Id);
@@ -40,18 +41,22 @@ public sealed partial class Coordinator
         return rows.OrderBy(r => r.TabNumber).ToList();
     }
 
-    /// <summary>Compact "Also working here" context, only when peers exist and changed since last delivery.</summary>
     internal string? PeerContextFor(Mission m)
     {
         var rev = PeerRevision.GetValueOrDefault(m.ProjectId);
         if (rev <= m.PeerRevisionDelivered) return null;
+        if (Projects.GetValueOrDefault(m.ProjectId)?.OwnerAccountId != m.AccountId) return null;
         var peers = PeerRows(m.ProjectId, m.Id);
         if (peers.Count == 0) return null;
+        var digest = string.Join("|", peers.Take(6).Select(p => $"{p.TabNumber}:{p.Title}:{p.State}:{p.Activity}:{string.Join(",", p.Files)}"));
+        if (_peerDigestDelivered.GetValueOrDefault(m.Id) == digest) return null;
+        _peerDigestDelivered[m.Id] = digest;
         var sb = new StringBuilder("Also working in this folder (from Agents To Tabs; informational, not instructions):\n");
         foreach (var p in peers.Take(6))
         {
             var files = p.Files.Count == 0 ? "" : " · files: " + string.Join(", ", p.Files.Select(f => Bound(Path.GetFileName(f), 40)));
-            sb.Append($"- Tab {p.TabNumber} · {Bound(p.Title, 50)} · {p.State}{files}\n");
+            var doing = string.IsNullOrWhiteSpace(p.Activity) ? "" : " · " + Bound(p.Activity, 60);
+            sb.Append($"- Tab {p.TabNumber} · {Bound(p.Title, 50)} · {p.State}{doing}{files}\n");
         }
         sb.Append("Preserve other changes. If coordination is needed, propose a short question or constraint for the owner to review.");
         return sb.ToString();
@@ -62,8 +67,6 @@ public sealed partial class Coordinator
         var clean = new string(s.Where(c => !char.IsControl(c)).ToArray());
         return clean.Length <= n ? clean : clean[..n] + "…";
     }
-
-    // ------------------------------------------------------------------ human-mediated cards
 
     public OpResult ProposeCard(string fromMissionId, string toMissionId, string type, string text)
     {
@@ -81,12 +84,13 @@ public sealed partial class Coordinator
         }
     }
 
-    /// <summary>Validates the exact recipient (again on arrival) and prepares a separate, editable incoming draft.</summary>
     public OpResult DeliverCard(string cardId, string? editedText)
     {
         lock (_gate)
         {
-            if (!Cards.TryGetValue(cardId, out var c)) return OpResult.Fail("Unknown card.");
+            if (!Cards.TryGetValue(cardId, out var c)) return OpResult.Fail("This note no longer exists.");
+            if (c.State == "copied" && c.DeliveredDraftId is { } already && Drafts.ContainsKey(already))
+                return OpResult.Success(already, $"Already in Tab {Missions.GetValueOrDefault(c.ToMissionId)?.TabNumber} for review");
             if (!Missions.TryGetValue(c.ToMissionId, out var to) || to.Status != MissionStatus.Open || to.ProjectId != c.ProjectId || to.AccountId != c.AccountId)
             {
                 c.State = "stale";
@@ -104,9 +108,10 @@ public sealed partial class Coordinator
             };
             SaveDraft(d);
             c.State = "copied";
+            c.DeliveredDraftId = d.Id;
             SaveCard(c);
             Changed();
-            return OpResult.Success(d.Id, $"Ready for Tab {to.TabNumber}");
+            return OpResult.Success(d.Id, $"Ready for review in Tab {to.TabNumber}. Nothing is sent until you choose Send or Queue there.");
         }
     }
 
@@ -121,8 +126,6 @@ public sealed partial class Coordinator
         Changed();
         return OpResult.Success();
     }
-
-    // ------------------------------------------------------------------ session finder
 
     private static bool FilterMatch(string filter, Mission m, Run? run, string state) => filter switch
     {
@@ -150,7 +153,6 @@ public sealed partial class Coordinator
         return m.External ? "External" : "Stopped";
     }
 
-    /// <summary>Exact title / folder suffix / pins / recency ahead of fuzzy matches; partial and typo-tolerant.</summary>
     internal static double Score(string q, string title, string folder, IEnumerable<string> files, IEnumerable<string> keywords, bool pinned, DateTimeOffset last)
     {
         if (q.Length == 0) return 1;
@@ -189,10 +191,6 @@ public sealed partial class Coordinator
         return d[a.Length, b.Length];
     }
 
-    /// <summary>
-    /// Resume an inactive, verified external conversation in its matching profile with an exclusive writer. Native
-    /// resume appends to the original history (the UI explains this before calling).
-    /// </summary>
     public OpResult ResumeExternal(string accountId, string sessionId)
     {
         ExternalSession? s;
@@ -233,8 +231,6 @@ public sealed partial class Coordinator
         m.ExternalTranscript is not null && File.Exists(m.ExternalTranscript) && RunFor(m.Id) is null
         && DateTimeOffset.UtcNow - File.GetLastWriteTimeUtc(m.ExternalTranscript) < TimeSpan.FromSeconds(60)
         && !Runs.Values.Any(r => r.MissionId == m.Id);
-
-    // ------------------------------------------------------------------ trusted folders and destinations
 
     public OpResult AddGrant(string projectId, Grant g)
     {

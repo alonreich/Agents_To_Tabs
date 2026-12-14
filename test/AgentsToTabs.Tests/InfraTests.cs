@@ -76,8 +76,8 @@ public class DiffTests
     public void RevertKeepsLaterUnrelatedEdits()
     {
         var before = "a\nb\nc\nd\n";
-        var after = "a\nB\nc\nd\n";     // the change to undo
-        var current = "a\nB\nc\nD\n";   // someone edited later
+        var after = "a\nB\nc\nd\n";
+        var current = "a\nB\nc\nD\n";
         var r = Merge3.Revert(before, after, current);
         Assert.True(r.Clean);
         Assert.Equal("a\nb\nc\nD\n", r.Text);
@@ -207,7 +207,6 @@ public class HandoverTests
         var r1 = HandoverPublisher.Publish(t.Path, "one", null, backup);
         Assert.True(r1.Ok, r1.Error);
         Assert.Equal("one", File.ReadAllText(System.IO.Path.Combine(t.Path, HandoverDocument.FileName)));
-        // A stale expected hash must refuse and leave the file untouched.
         var r2 = HandoverPublisher.Publish(t.Path, "two", "deadbeef", backup);
         Assert.False(r2.Ok);
         Assert.Equal("one", File.ReadAllText(System.IO.Path.Combine(t.Path, HandoverDocument.FileName)));
@@ -286,7 +285,6 @@ public class RestoreSetTests
                 Attribution = "confirmed", MissionId = "m", PromptId = prompt,
             }, exp);
 
-        // Prompt P edits a.txt twice and creates b.txt; prompt Q then appends to a.txt independently.
         Rec("a.txt", "1\n2\n", "1\nX\n2\n", "modify", "P");
         Rec("a.txt", "1\nX\n2\n", "1\nX\nY\n2\n", "modify", "P");
         Rec("b.txt", null, "new\n", "create", "P");
@@ -308,7 +306,7 @@ public class RestoreSetTests
     public void FullRemovalOnlyForRecognizedAppFolder()
     {
         using var t = new TempDir();
-        Assert.False(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(t.Path)); // empty folder
+        Assert.False(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(t.Path));
         var paths = new AppPaths(t.Path);
         paths.EnsureCreated(harden: false);
         using (new Db(paths.Database)) { }

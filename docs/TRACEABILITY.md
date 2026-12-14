@@ -1,13 +1,13 @@
 # Traceability checklist
 
-Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. Tests live in `tests/AgentsToTabs.Tests` (104 passing, incl. 2 live tests gated by `AGENTSTOTABS_LIVE=1`).
+Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. Tests live in `test/AgentsToTabs.Tests` (138 passing, 2 live tests reported as skipped unless `AGENTSTOTABS_LIVE=1`) and `test/ui` (10 renderer checks).
 
 ## Decisions
 
 | ID | Status | Where / note |
 |---|---|---|
 | Q01 / Q03 | I | ACL-hardened data, `CurrentUserOnly` pipes, per-SID mutex. Second-user test pending. |
-| Q02 | V / I | `ControlLease` (tests: mirror, take control, replay, expiry). UI Take Control implemented. |
+| Q02 | V / I | `ControlLease` (tests: mirror, take control, replay, expiry). UI *Take control* implemented; the host refuses mutations from mirrors and stale views (`Coordinator.Access.cs`). |
 | Q04 | V | `ClaudeLocator` + live test against npm Claude Code 2.1.346. |
 | Q05 | V | Tabs with left-truncated folder suffix (`TabLabels` tests), 16 px italic title; UI render checked. |
 | Q06 | V | `TitleDeriver` tests; inline rename (Enter/Escape). |
@@ -40,9 +40,9 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | Q40, Q41 | I | Turbo = `bypassPermissions`, session-only (reset on process exit); default setting. |
 | Q44, Q45 | V | Git compound commands allowed without extra notifications. |
 | Q46 | I | Native CLAUDE.md/AGENTS.md loading; InstructionsLoaded evidence shown in mission details. |
-| Q47, Q48 | I | Close-to-tray, Exit Completely, HKCU Run startup with Never veto. |
+| Q47, Q48 | I | Close-to-tray, Exit, HKCU Run startup with Never veto. |
 | Q49 | P | Detection of Windows/WebView2/Node/npm/Git/Notepad++/Claude; consented visible npm install of Claude only. |
-| Q50 | V / I | Settings › Data: selective removal (`DataRemovalTests`); full removal after Exit Completely, only for a recognized app folder. |
+| Q50 | V / I | Settings › Data: selective removal (`DataRemovalTests`); full removal after Exit (native confirmation names the folder), only for a recognized app folder. |
 | Q52 | P | Go to tab toast; no automatic switch. |
 | Q53 | V | This document, capability report and threat model. |
 
@@ -65,3 +65,47 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | A26 | MSI build + administrative extract V; install/upgrade/uninstall on a clean machine pending |
 | A28, A48 | Locator + capability matrix V (live) |
 | A01, A04, A06, A07, A09, A10, A14, A24, A25, A27, A29, A30, A34, A35, A38, A47 | I — require interactive or multi-user runs |
+
+## Implementation audit (14 Dec 2026)
+
+**V** = failing regression added and now passing, with a positive case. **I** = fixed in code, not yet exercised end to end. **O** = open.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| 01 Undo keeps manual edits | V | `UndoLeavesManualEdit`, `UndoSetReversesEachStepAndKeepsManualLine` |
+| 02 Missing snapshot | V | `MissingBeforeImageCannotBeInverted`, `UndoSetBlocksWhenAStepHasNoBeforeImage`, `RestoreKeepsByteOrderMark`, `RestoreRefusesNonUtf8Text` |
+| 04 Restore target and partial results | V / I | `RestoreRefusesPathsOutsideTheProject`, `RevertRestorePutsExactBytesBack`; interrupted multi-file run after restart is I |
+| 05 Cross-account material | V / I | `NewAccountHasNoPriorRecoveryTitles`; bridge event filtering is I |
+| 06 Mirror and stale views | V / I | `UnsentDraftFromOtherMissionSurvivesSend`, `AccountChecksKeepItemsApart`; bridge guard is I |
+| 07 Bridge trusts the page | I | typed settings, host-picked executables, native removal confirmation |
+| 08 Project Mode promise | I | onboarding text corrected; containment unchanged |
+| 12 Private title in transfer | V | `SelectionKeepsOtherTitlePrivate`, `LeftBehindBlockerKeepsReceivedSessionInReview` |
+| 13 Grants follow the project | V | `ExtraFolderDoesNotMoveToAnotherOwner` |
+| 14 Unverified recipient | V | `UnknownRecipientHeld`, `OnlyTheHandingOverAccountCanReclaim` |
+| 15 Crash between publish and commit | I | stage persisted, commit in one transaction |
+| 16 One click, two limits | V | `UsageReplyBoundToOneShownWindow`, `AnsweringOneUsageWarningKeepsMissionPreferences`, renderer "16 Weekly label" |
+| 17 Recovery overrides pauses | V | `RecoveryDoesNotOverrideManualPause`, `ResumeAllLiftsManualPause`, `ResumeEligibleClearsOnlySelectedRestartHolds` |
+| 18 Same draft twice | V | `SamePromptCannotBeSentTwiceFromOneDraft`, `SameDraftRetryReturnsOriginalReceiptAndFreshDraftStillSends` |
+| 21 Host selection | V | renderer "21 Adopt explicit host selection" |
+| 22 Background tab becomes read-only | I | heartbeat for every controlling view |
+| 24 Closing queued tab | V | `ClosingQueuedTabIsDeliberate`, `QueuedOnlyTabCanStillBeClosedQuietlyWhenIdle` |
+| 26 Refusal locks account | V | `RefusalHasRecoveryPath` |
+| 27 Cost label | I | label says "Session cost (est.)", reading age says "read …" |
+| 29 Handover answer before save | I | usage answer sent only after a verified save |
+| 31 Checkpoint replaces notes | V | `CheckpointDoesNotReplaceManualSectionEditSilently` |
+| 32 Stale transfer preview | V | `NewerTransferPreviewReplacesOlderOne` |
+| 33 Reopened blocker | V | `ReopeningBlockerRestoresWait`, `CompletingReopenedBlockerReleasesWaitAgain` |
+| 35 Stop & Edit draft | I | opens the returned correction draft |
+| 36 Stale send | I | send refused when the save fails or text changed; discard undo bound to its draft |
+| 39 401 changes | V | renderer "39 Latest of 401" |
+| 41 Refresh changes consent | V | renderer "41" checks |
+| 42 Send hidden | V | renderer "42" checks at three sizes |
+| 43 Shortcut behind dialog | V | renderer "43" check |
+| 44 Note delivery | V / I | `DeliveringANoteTwiceCreatesOneReviewDraft`; Copy & go UI is I |
+| 45 Peers share private work | V | `PeersShowOnlyTheCurrentOwnersSessions` |
+| 48 Last account | V | `RemovingLastProfileReturnsToSetup`, `AccountCanBeAddedAgainAfterRemovingTheLastOne` |
+| 50 Search scope | I | current account by default, *All accounts* labelled |
+| 52 Downgrades | I | release MSI blocks downgrades |
+| 55 Test report | V | live tests report as skipped; junction fallback replaces the early return |
+| 03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56 | O | need a fake CLI/terminal harness, a second Windows user or VM, or a product decision; see `docs/CAPABILITIES.md` |
+
