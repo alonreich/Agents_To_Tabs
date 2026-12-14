@@ -330,11 +330,11 @@ function ensurePane(t: any): Pane {
     },
     canSend: () => {
       const cur = S.tabs.find((x: any) => x.viewId === t.viewId);
-      if (!cur) return { ok: false, label: "Send Ctrl+↵" };
+      if (!cur) return { ok: false, label: "Send" };
       if (cur.role === "Mirror") return { ok: false, label: "Mirror", reason: "This view is a live mirror. Take control to write." };
-      if (cur.status !== "Open") return { ok: false, label: "Send Ctrl+↵", reason: "Reopen the session to send." };
+      if (cur.status !== "Open") return { ok: false, label: "Send", reason: "Reopen the session to send." };
       const queueing = cur.runState !== "Ready" || cur.queue.length > 0 || cur.holds.length > 0;
-      return { ok: true, label: queueing ? "Queue Ctrl+↵" : "Send Ctrl+↵", reason: queueing ? cur.waitReason ?? "Will be queued" : undefined };
+      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason ?? "Will be queued" : undefined };
     },
     focusTerminal: () => term.focus(),
     toast,
@@ -352,17 +352,13 @@ function ensurePane(t: any): Pane {
   const peers = h("div", { class: "peers" });
   const changes = h("div", { class: "changes-list" });
   const side = h("aside", { class: "side" });
-  const splitter = h("div", { class: "splitter-h", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "horizontal", "aria-label": "Resize editor" });
   const vsplit = h("div", { class: "splitter-v", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize changes panel" });
-  const left = h("div", { class: "left" }, termHost, splitter, edHost);
+  const left = h("div", { class: "left" }, termHost, edHost);
   const root = h("section", { class: "pane", dataset: { view: t.viewId } }, title, holds, h("div", { class: "pane-body" }, left, vsplit, side));
   p = { viewId: t.viewId, missionId: t.missionId, root, title, holds, termHost, edHost, queue, cards, side, changes, peers, term, editor, changeScope: "session", editingTitle: false };
   const pane = p;
-  edHost.style.height = `${t.editorHeight || 220}px`;
   side.style.width = `${t.changesWidth || 340}px`;
   side.classList.toggle("hidden", t.changesOpen === false);
-  drag(splitter, (dy) => { const hgt = Math.max(90, Math.min(left.clientHeight - 80, edHost.clientHeight - dy)); edHost.style.height = `${hgt}px`; },
-    () => call("layout", { viewId: t.viewId, editorHeight: edHost.clientHeight }), "y");
   drag(vsplit, (dx) => { const w = Math.max(220, Math.min(900, side.clientWidth - dx)); side.style.width = `${w}px`; },
     () => call("layout", { viewId: t.viewId, changesWidth: side.clientWidth }), "x");
   side.append(

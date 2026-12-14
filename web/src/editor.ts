@@ -1,11 +1,11 @@
-import { EditorState, Compartment } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { EditorState, Compartment, Prec } from "@codemirror/state";
+import { EditorView, keymap, drawSelection, placeholder } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { call, on } from "./bridge";
-import { debounce, h, clear } from "./dom";
+import { debounce, h, clear, openMenu } from "./dom";
 
 export interface DraftView {
   id: string; missionId: string; text: string; revision: number; savedRevision: number; savedText: string;
@@ -28,9 +28,11 @@ export class PromptEditor {
   private view: EditorView;
   private draft: DraftView | null = null;
   private drafts: DraftView[] = [];
-  private status = h("span", { class: "ed-status" }, "");
-  private pos = h("span", { class: "ed-pos" }, "");
+  private status = h("span", { class: "ed-status", role: "status" }, "");
+  private statusText = "";
   private sendBtn: HTMLButtonElement;
+  private sendLabel = h("span", { class: "send-label" }, "Send");
+  private moreBtn: HTMLButtonElement;
   private draftTabs = h("div", { class: "ed-drafts" });
   private wrap = new Compartment();
   private font = new Compartment();
@@ -43,44 +45,50 @@ export class PromptEditor {
 
   constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
     this.applied = { ...opts };
-    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)", "aria-label": "Send (Ctrl+Enter)", "aria-keyshortcuts": "Control+Enter" }, "Send Ctrl+↵");
+    this.sendBtn = h("button", { class: "primary composer-send", onclick: () => this.send(false), title: "Send (Enter)", "aria-label": "Send (Enter)", "aria-keyshortcuts": "Enter" },
+      this.sendLabel) as HTMLButtonElement;
+    this.sendBtn.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+    this.moreBtn = h("button", { class: "icon composer-more", title: "Draft options", "aria-label": "Draft options", "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: () => openMenu(this.moreBtn, [
+        { heading: this.statusText || "Draft" },
+        { label: "Save draft  Ctrl+S", onClick: () => this.save(true) },
+        { label: "Open in Notepad++", onClick: () => this.openNpp() },
+        { label: "Draft history", onClick: () => this.showHistory() },
+        "sep",
+        { label: "Discard draft", danger: true, onClick: () => this.discard() },
+      ]) }, "⋯") as HTMLButtonElement;
     const save = debounce(() => this.save(false), () => this.checkpointMs);
     this.view = new EditorView({
       state: EditorState.create({
         doc: "",
         extensions: [
-          lineNumbers(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
+          history(), drawSelection(), highlightSelectionMatches(),
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          placeholder("Write the next instruction. Enter adds a line · Ctrl+Enter sends or queues · Ctrl+S saves"),
+          placeholder("Message Claude · Enter to send · Shift+Enter for a new line"),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
           EditorView.contentAttributes.of({ "aria-label": "Prompt" }),
-          keymap.of([
+          Prec.highest(keymap.of([
+            { key: "Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
+            { key: "Shift-Enter", run: insertNewlineAndIndent },
             { key: "Mod-s", run: () => { this.save(true); return true; }, preventDefault: true },
             { key: "F6", run: () => { this.host.focusTerminal(); return true; } },
-            ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap,
-          ]),
+          ])),
+          keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
           EditorView.updateListener.of((u) => {
-            if (u.selectionSet || u.docChanged) this.updatePos();
+            if (u.docChanged) this.updateSendState();
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
           }),
-          this.font.of(EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } })),
+          this.font.of(fontTheme(opts.fontSize)),
         ],
       }),
     });
-    this.el = h("div", { class: "editor" },
-      h("div", { class: "ed-head" },
-        this.status, this.draftTabs,
-        h("span", { class: "grow" }),
-        h("button", { onclick: () => this.openNpp(), title: "Open this draft in Notepad++ (synced)" }, "Notepad++"),
-        h("button", { onclick: () => this.showHistory(), title: "Saved revisions of this draft" }, "History"),
-        h("button", { onclick: () => this.discard(), title: "Clear this draft (Undo appears right after)" }, "Discard")),
-      h("div", { class: "ed-body" }, this.view.dom),
-      h("div", { class: "ed-foot" }, this.pos, h("span", { class: "grow" }), this.sendBtn));
-    this.view.dom.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.repeat) e.preventDefault();
-    }, true);
+    this.el = h("div", { class: "editor composer" },
+      this.draftTabs,
+      h("div", { class: "composer-box", onmousedown: (e: MouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); this.focus(); } } },
+        h("div", { class: "ed-body" }, this.view.dom),
+        h("div", { class: "composer-actions" }, this.status, this.moreBtn, this.sendBtn)));
     this.offDraft = on("draftChanged", (m) => { if (this.drafts.some((d) => d.id === m.draftId)) this.load(); });
     window.addEventListener("beforeunload", () => save.flush());
   }
@@ -122,15 +130,12 @@ export class PromptEditor {
     if (d.externalState === "conflict") this.resolveConflict();
   }
 
-  private updatePos() {
-    const s = this.view.state;
-    const head = s.selection.main.head;
-    const line = s.doc.lineAt(head);
-    const tokens = Math.ceil(s.doc.length / 4);
-    this.pos.textContent = `Ln ${line.number}  Col ${head - line.from + 1}  ~${tokens} tokens`;
+  private setStatus(s: string) {
+    this.statusText = s;
+    const quiet = /^(Saved|Autosaved|Unsaved|Ready)$/.test(s);
+    this.status.textContent = quiet ? "" : s;
+    this.moreBtn.title = `Draft options · ${s}`;
   }
-
-  private setStatus(s: string) { this.status.textContent = "• " + s; }
 
   private saveSeq = 0;
   private appliedSeq = 0;
@@ -174,11 +179,13 @@ export class PromptEditor {
 
   updateSendState() {
     const s = this.host.canSend();
-    this.sendBtn.disabled = !s.ok || this.sending;
-    this.sendBtn.textContent = s.label;
-    this.sendBtn.title = s.reason ?? "Send or queue (Ctrl+Enter)";
-    const verb = s.label.startsWith("Queue") ? "Queue" : s.label.startsWith("Mirror") ? "Send (unavailable in a mirror)" : "Send";
-    this.sendBtn.setAttribute("aria-label", `${verb} (Ctrl+Enter)${s.reason ? `. ${s.reason}` : ""}`);
+    const empty = !this.view.state.doc.toString().trim();
+    this.sendBtn.disabled = !s.ok || this.sending || empty;
+    this.sendLabel.textContent = s.label;
+    this.sendBtn.classList.toggle("queueing", s.label === "Queue");
+    this.sendBtn.title = s.reason ? `${s.reason} (Enter)` : `${s.label} (Enter)`;
+    const verb = s.label === "Mirror" ? "Send (unavailable in a mirror)" : s.label;
+    this.sendBtn.setAttribute("aria-label", `${verb} (Enter)${s.reason ? `. ${s.reason}` : ""}`);
   }
 
   private sending = false;
@@ -330,8 +337,9 @@ export class PromptEditor {
     this.mirror = on;
     this.view.dispatch({ effects: this.lock.reconfigure(on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
     this.el.classList.toggle("read-only", on);
-    for (const b of this.el.querySelectorAll<HTMLButtonElement>(".ed-head button")) b.disabled = on;
+    this.moreBtn.disabled = on;
     this.setStatus(on ? "Mirror · read-only. Take control to write." : "Ready");
+    this.updateSendState();
   }
 
   private checkpointMs = 1500;
@@ -342,12 +350,16 @@ export class PromptEditor {
     this.applied = { ...opts };
     this.view.dispatch({ effects: [
       this.wrap.reconfigure(opts.wrap ? EditorView.lineWrapping : []),
-      this.font.reconfigure(EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } })),
+      this.font.reconfigure(fontTheme(opts.fontSize)),
     ] });
   }
   focus() { this.view.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
+}
+
+function fontTheme(size: number) {
+  return EditorView.theme({ "&": { fontSize: `${size}px` }, ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.5" } });
 }
 
 const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";

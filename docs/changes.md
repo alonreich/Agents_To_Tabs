@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### Composer redesign
+- `PromptEditor` is a one-line auto-growing composer (`.composer`, `.composer-box`; cm-scroller max min(40vh, 360px)); `Prec.highest` keymap: Enter/Mod-Enter send, Shift-Enter newline; removed line numbers, active-line highlight, `indentWithTab`, the position footer and the editor splitter (`editorHeight` layout no longer set by the UI); draft tools moved to a ⋯ `openMenu`; status shown only for problems; Send disabled while empty; `canSend` labels are Send/Queue/Mirror. Renderer checks: R2-43 now checks the composer can grow to the needed lines; COMPOSER checks one-line start, growth and Enter send; UX7 uses the changes splitter.
+
 ### UI/UX audit fixes (UX1-UX26)
 - Bridge flushes drafts before `accounts.switch`/switching `finder.open`; handover notes and Settings › Data use `dirty`/confirm modals; `modal()` blurs the focused field before close; every ignored `ok:false` now toasts a failure; `showToast`/`autoDismiss` moved to `dom.ts` for the diff page; `tabMenuItems()` shared by More ▾ and tab right-click; `saveCheckpoint()` exported (Ctrl+Shift+S); queue ⤒/↑/↓ via `moveQueued`; `queueStateLabel()`; keyboard splitters; menu focus return by `data-fk`; account menu arrow keys; `--field-line`/`--tab-fg` tokens, 24 px icon targets; queue room via `:has()`; drawer placed under the header; wording: Handover…, Autosaved, Undo whole file, Undo the partial restore, plain mode names, shorter Settings labels. Renderer checks UX1-UX26 added.
 

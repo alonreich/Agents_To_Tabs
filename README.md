@@ -5,7 +5,7 @@
 Agents To Tabs is a personal, local Windows 11 desktop app. It hosts the genuine, unmodified Claude Code CLI in real terminals (ConPTY) and adds a workspace around it:
 
 - **Tabs per mission**: stable tab numbers, folder labels, editable titles, smart close, Ctrl+Shift+T reopen, session finder (Ctrl+T) including sessions started outside the app.
-- **Prompt editor + queue**: Enter = new line, **Ctrl+Enter** = send or queue, **Ctrl+S** = save; priorities (Critical / Normal / Low); Stop & Edit; explicit handling of uncertain delivery; optional two-way Notepad++ sync.
+- **Prompt editor + queue**: **Enter** = send or queue, **Shift+Enter** = new line, **Ctrl+S** = save; priorities (Critical / Normal / Low); Stop & Edit; explicit handling of uncertain delivery; optional two-way Notepad++ sync.
 - **Permission modes**: Restricted (Claude asks), **Project** (default; risky or out-of-project actions are denied quietly by a blocking hook; policy-enforced, *not* an OS sandbox), Turbo (no prompts, session-only).
 - **Usage awareness**: 5-hour and weekly windows from Claude Code's status line; pauses for a decision at 95 % (with ≥ 2 h left) and 98 % weekly; resumes after reset if you allow it.
 - **Change history**: every observed file version, attributed to the session that wrote it; diff windows with Earlier/Later; revert a block or undo a change with preview.
@@ -63,7 +63,7 @@ docs/                    topic documentation
 
 | Key | Action |
 |---|---|
-| Ctrl+Enter | Send or queue (editor only) |
+| Enter / Shift+Enter | Send or queue / new line (composer) |
 | Ctrl+S | Save draft (never sends) |
 | F6 | Editor ↔ terminal |
 | Ctrl+T / Ctrl+K | Open or start a session |

@@ -39,7 +39,7 @@ Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submi
 
 ## Shortcuts
 
-Ctrl+Enter send/queue (editor), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K finder, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first), Ctrl+Shift+S save a checkpoint, Alt+Z undo the last removal, right-click / ContextMenu / Shift+F10 on a tab opens the tab menu, middle-click closes a tab. Splitters are `role=separator` and resize with the arrow keys (Shift = bigger steps). Menus return focus to their opener by `data-fk` even after a re-render. Terminal: Ctrl+C copies when text is selected; app shortcuts are not passed to Claude.
+Enter send/queue (composer; Shift+Enter new line), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K finder, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first), Ctrl+Shift+S save a checkpoint, Alt+Z undo the last removal, right-click / ContextMenu / Shift+F10 on a tab opens the tab menu, middle-click closes a tab. The changes-panel splitter is `role=separator` and resize with the arrow keys (Shift = bigger steps). Menus return focus to their opener by `data-fk` even after a re-render. Terminal: Ctrl+C copies when text is selected; app shortcuts are not passed to Claude.
 
 ## Working on the UI
 

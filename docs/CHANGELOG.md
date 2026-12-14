@@ -5,6 +5,9 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+### Changed
+- New message box: it starts as one line, grows upward as you type, and sits as part of the window. Enter sends, Shift+Enter adds a line. Draft tools are in its ⋯ menu.
+
 ### Fixed
 - Easier, safer everyday use: typed handover notes and settings are no longer lost, switching accounts saves your drafts first, removing app data asks first, errors are always shown, the queue stays visible, tabs have a right-click menu, queued messages move up, down or to the top, Ctrl+Shift+S saves a checkpoint, and keyboard, contrast and screen reader support are better.
 - The prompt editor always keeps room for at least three lines (two in a very small window), even when a note or usage banner is open.

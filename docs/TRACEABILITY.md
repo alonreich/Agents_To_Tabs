@@ -23,7 +23,7 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | Q15B | V | Transfer test: received missions paused unless chosen; old copy never restarted. |
 | Q19 | V | Scheduler tests: priority, FIFO, anti-starvation, one start per project, stagger. |
 | Q20, Q22 | V / I | 3-way merge tests; Notepad++ exchange file with echo suppression and late-save recovery implemented. |
-| Q21, Q23, Q51 | I | Resizable editor, Ctrl+Enter / Ctrl+S / F6, focus outlines. |
+| Q21, Q23, Q51 | I | Auto-growing composer (one line, grows upward), Enter send / Shift+Enter new line / Ctrl+S / F6, focus outlines. |
 | Q24 | I | Stop & Edit: interrupt, correction draft, backlog held. |
 | Q25 | V / I | File, block and multi-file (per prompt / whole session) restore with preview, hash recheck and all-or-nothing preflight (`RestoreSetTests`). |
 | Q26, Q27 | I | Exclusions, secret files, 7-day expiry, adaptive 2 GB budget; retention untested. |
