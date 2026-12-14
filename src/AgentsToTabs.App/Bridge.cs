@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Coordinator;
 using AgentsToTabs.Core.Diff;
+using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
 using AgentsToTabs.Core.Storage;
 using Microsoft.Web.WebView2.Core;
@@ -166,7 +167,8 @@ public sealed class Bridge : IDisposable
             var args = r.TryGetProperty("args", out var a) ? a.Clone() : default;
             object? result;
             string? error = null;
-            try { result = await Handle(name, args); }
+            var accountAtRequest = _c.ActiveAccountId;
+            try { result = RequestSchema.Missing(name, args) is { } missing ? OpResult.Fail($"This request is missing {missing}. Nothing was changed.") : await Handle(name, args); }
             catch (Exception ex)
             {
                 result = null;
@@ -175,6 +177,11 @@ public sealed class Bridge : IDisposable
             }
             if (id != 0)
             {
+                if (_isMain && !RequestSchema.SwitchesAccount(name) && accountAtRequest != _c.ActiveAccountId)
+                {
+                    Post(new { t = "res", id, ok = false, error = "The account changed while this was loading. Nothing from the other account is shown.", stale = true });
+                    return;
+                }
                 if (result is OpResult op) Post(new { t = "res", id, ok = op.Ok, error = op.Message is not null && !op.Ok ? op.Message : null, message = op.Ok ? op.Message : null, data = op.Data, resultId = op.Id });
                 else Post(new { t = "res", id, ok = error is null, error, data = result });
             }
@@ -296,7 +303,7 @@ public sealed class Bridge : IDisposable
                 return dlg.ShowDialog(_owner) == true ? dlg.FolderName : null;
             case "newSession":
                 return _c.NewSession(Acc, S(a, "folder"), E(a, "priority", Priority.Normal), SN(a, "mode") is { } md && Enum.TryParse<PermissionMode>(md, true, out var pm) && Enum.IsDefined(pm) ? pm : null, SN(a, "title"));
-            case "openMission": return _c.OpenMission(S(a, "missionId"), B(a, "mirror"));
+            case "openMission": return _c.OpenMission(S(a, "missionId"), B(a, "mirror"), !(a.TryGetProperty("start", out var startProp) && startProp.ValueKind == JsonValueKind.False));
             case "resumeExternal": return _c.ResumeExternal(Acc, S(a, "sessionId"));
             case "queryClose": return _c.QueryClose(S(a, "viewId"));
             case "close": return await _c.CloseView(S(a, "viewId"), SN(a, "choice") ?? "auto");

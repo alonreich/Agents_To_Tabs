@@ -31,7 +31,8 @@ Legend: **Verified** = automated test or direct observation in this environment 
 - Undo sets cover one prompt or the whole session; renamed files must be restored one by one. Prompt grouping needs Claude Code's `prompt_id` (falls back to the queue item).
 - App data removal: selected categories immediately (Settings › Data); *everything* is deleted after Exit (native confirmation shows the exact folder). Uninstall alone preserves data.
 - Component installation: Claude Code (visible npm install) and Node.js LTS (visible `winget install OpenJS.NodeJS.LTS`, may ask for elevation).
-- Auto-navigation (Q52) switches to a resumed tab only after the quiet time in Settings (0 = suggest only), never while you type, select text or have a dialog open; **Go now** and **Stay here** are offered.
+- Auto-navigation switches to a resumed tab only when nothing else holds it, after the quiet time in Settings (0 = suggest only), and never while you type, select text, resize, have a dialog open, the app is minimized or another window is in front; **Go now** and **Dismiss** stay until used.
+- Turbo is temporary per process: it ends when the start fails, the process exits or is stopped. A Turbo default applies only to sessions created after it was set.
 - Project instructions: Session details shows CLAUDE.md, AGENTS.md and `.claude/rules` as detected, pending, confirmed loaded, excluded, not loaded or unknown. Confirmation needs Claude Code's `InstructionsLoaded` event (AGENTS.md: 2.1.346+). The app never adds or edits instructions.
 - Storage: the budget counts history, database, exchange files, session runtime files, sign-in profiles, handover backups, diagnostics and staging. When it is full, new file versions are not saved and appear as gaps.
 - Performance: only a 20k-line diff budget (< 2 s) is measured automatically; UI frame times are not measured.
@@ -40,4 +41,14 @@ Legend: **Verified** = automated test or direct observation in this environment 
 ## Implementation audit status (14 Dec 2026)
 
 Fixed and covered by tests: 01, 02, 12, 13, 14, 16, 17, 18, 21, 24, 26, 31, 32, 33, 39, 41, 42, 43, 45, 48, 55. Fixed in code, end-to-end check pending: 04 (restart in the middle of a multi-file undo), 05 and 06 (bridge filtering and guard), 07, 08 (wording only), 15, 22, 27, 29, 35, 36, 44, 50, 52. Second batch, fixed with regression tests: 03, 09, 10, 11, 19, 20, 23, 28, 30, 34, 38, 40, 46, 47, 54, 56. Fixed with tests, one part only checkable outside CI: 25 (transfer receive with a real Claude Code), 37 (live Notepad++), 49 (clean Windows profile), 51 (a second Windows user needs a VM), 53 (idle switch and live editor settings). None open. Details: `TRACEABILITY.md`.
+
+## R2 audit status (14 Dec 2026)
+
+50 items, tracked in `TRACEABILITY.md`. None is marked Verified: each needs a desktop, fake-CLI or VM run that does not exist yet (R2-50).
+
+- Implemented, awaiting verification: 04, 05, 10–34, 36–41, 43, 45, 48.
+- Partially implemented: 02, 03, 06, 07, 09, 35, 42, 44, 46, 47, 49, 50.
+- Blocked: 01 (needs an OS containment prototype), 08 (needs a second Windows user on a VM).
+
+What this means today: real-project use is supported with the limits above (Project Mode is a policy, not a sandbox). Unattended operation is not claimed: it waits for the fake-CLI and desktop layers of R2-50. Account transfer works in tests (staged, crash-reconciled, single-use plans), but has not been run against two real sign-ins.
 

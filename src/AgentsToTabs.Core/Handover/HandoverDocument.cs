@@ -454,7 +454,7 @@ public static class HandoverPublisher
             }
             if (CurrentHash(root) != expectedHash) { File.Delete(stage); return new(false, "The handover file changed during publication.", prev, null); }
             if (prev is null) File.Move(stage, target, overwrite: false);
-            else File.Replace(stage, target, null, ignoreMetadataErrors: true);
+            else AgentsToTabs.Core.History.HistoryStore.ReplaceWithRetry(stage, target);
             var now = CurrentHash(root);
             if (now != HandoverDocument.Sha(text)) return new(false, "Verification after publication failed.", prev, now);
             return new(true, null, prev, now);

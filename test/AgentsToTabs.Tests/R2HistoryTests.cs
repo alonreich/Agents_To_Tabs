@@ -223,7 +223,8 @@ public class R2HistoryTests
     {
         var (f, a, m, files) = ThreeFileSet();
         using var _f = f;
-        Assert.True(f.C.ApplyRestoreSet(m, null, Hashes(f.C, m)).Ok);
+        var applied = f.C.ApplyRestoreSet(m, null, Hashes(f.C, m));
+        Assert.True(applied.Ok, applied.Message);
         Assert.Single(f.C.RestoreJournals("done"));
         Assert.Equal(0L, Convert.ToInt64(f.C.Db.Scalar("SELECT COUNT(*) FROM blobs WHERE protected=1")));
     }

@@ -69,13 +69,13 @@ export function bytes(n?: number | null): string {
   return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
 }
 
-export function debounce<T extends (...a: any[]) => void>(fn: T, ms: number): T & { flush(): void; cancel(): void } {
+export function debounce<T extends (...a: any[]) => void>(fn: T, delay: number | (() => number)): T & { flush(): void; cancel(): void } {
   let timer: number | undefined;
   let lastArgs: any[] | null = null;
   const wrapped: any = (...a: any[]) => {
     lastArgs = a;
     clearTimeout(timer);
-    timer = window.setTimeout(() => { const args = lastArgs; lastArgs = null; if (args) fn(...args); }, ms);
+    timer = window.setTimeout(() => { const args = lastArgs; lastArgs = null; if (args) fn(...args); }, typeof delay === "function" ? delay() : delay);
   };
   wrapped.flush = () => { clearTimeout(timer); const args = lastArgs; lastArgs = null; if (args) fn(...args); };
   wrapped.cancel = () => { clearTimeout(timer); lastArgs = null; };

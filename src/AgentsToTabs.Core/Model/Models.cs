@@ -317,7 +317,6 @@ public sealed class AppSettings
     public bool ExternalDiscovery { get; set; } = true;
     public List<string> HiddenSessionIds { get; set; } = [];
     public string Theme { get; set; } = "system";
-    public string EditorTheme { get; set; } = "calm";
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }

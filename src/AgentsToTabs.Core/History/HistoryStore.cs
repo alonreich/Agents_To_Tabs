@@ -283,8 +283,7 @@ public sealed class HistoryStore
             using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(bytes); fs.Flush(true); }
             try
             {
-                if (File.Exists(full)) File.Replace(tmp, full, null, true);
-                else File.Move(tmp, full);
+                ReplaceWithRetry(tmp, full);
             }
             finally { if (File.Exists(tmp)) File.Delete(tmp); }
             return true;
@@ -307,10 +306,26 @@ public sealed class HistoryStore
         using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(bytes); fs.Flush(true); }
         try
         {
-            if (File.Exists(full)) File.Replace(tmp, full, null, true);
-            else File.Move(tmp, full);
+            ReplaceWithRetry(tmp, full);
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
+    public static void ReplaceWithRetry(string staged, string target, int attempts = 6)
+    {
+        for (var i = 1; ; i++)
+        {
+            try
+            {
+                if (File.Exists(target)) File.Replace(staged, target, null, true);
+                else File.Move(staged, target);
+                return;
+            }
+            catch (Exception e) when (i < attempts && e is IOException or UnauthorizedAccessException && File.Exists(staged))
+            {
+                Thread.Sleep(25 * i);
+            }
+        }
     }
 
     public (bool Ok, string Message, string? RecoveryHash) ApplyRestore(RestorePreview p, string projectRoot, ChangeRecord source, DateTimeOffset expires)

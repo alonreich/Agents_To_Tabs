@@ -29,7 +29,9 @@ The host pushes `{t:"state", data: Snapshot}` (throttled to 120 ms). `renderAll(
 
 ## Host events
 
-`state`, `out` (`runId, seq, data` base64), `exit`, `toast`, `navigate` (Go to tab toast), `change` (reload changes list), `draftChanged`, `command` (`finder`, `settings`, `activity`, `exiting` from the tray).
+`state`, `out` (`runId, seq, data` base64), `exit`, `toast`, `navigate` (resumed-tab toast with Go now / Dismiss; switches after the idle time only when `busyReason()` is null), `change` (reload changes list), `draftChanged`, `flushDrafts` (save every pane, answer `drafts.flushed`), `command` (`finder`, `settings`, `activity`, `exiting` from the tray).
+
+Replies carry `stale: true` and no data when the account changed while the request ran. Requests missing a required id are refused by the host (`RequestSchema`).
 
 ## Requests
 

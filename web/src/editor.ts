@@ -44,7 +44,7 @@ export class PromptEditor {
   constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
     this.applied = { ...opts };
     this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)", "aria-label": "Send (Ctrl+Enter)", "aria-keyshortcuts": "Control+Enter" }, "Send Ctrl+↵");
-    const save = debounce(() => this.save(false), 900);
+    const save = debounce(() => this.save(false), () => this.checkpointMs);
     this.view = new EditorView({
       state: EditorState.create({
         doc: "",
@@ -333,7 +333,10 @@ export class PromptEditor {
     this.setStatus(on ? "Mirror · read-only. Take control to write." : "Ready");
   }
 
-  applySettings(opts: { wrap: boolean; fontSize: number }) {
+  private checkpointMs = 1500;
+
+  applySettings(opts: { wrap: boolean; fontSize: number; checkpointSeconds?: number }) {
+    if (opts.checkpointSeconds && opts.checkpointSeconds > 0) this.checkpointMs = Math.min(60000, Math.max(300, opts.checkpointSeconds * 1000));
     if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize) return;
     this.applied = { ...opts };
     this.view.dispatch({ effects: [

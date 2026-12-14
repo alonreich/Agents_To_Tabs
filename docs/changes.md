@@ -4,6 +4,15 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, ninth increment (R2-06, R2-43 to R2-50)
+- R2-06: `Domain/RequestSchema` (required string ids per request, checked before `Handle`); bridge drops replies whose request began under another account (`stale: true`).
+- R2-43/44: `.editor` min-height 144 px (120 px under 500 px height), `.ed-host` min 170 px; renderer checks for readable lines (computed line height and padding) and horizontal overflow at three sizes.
+- R2-45: `NavigateSuggestion` only for missions with no holds after release; `busyReason` adds hidden, unfocused, menus and resizing; suggestion no longer auto-expires.
+- R2-46: removed unused `AppSettings.EditorTheme`; `DraftCheckpointSeconds` drives the editor debounce (`debounce` accepts a delay function); test fails on settings without a consumer.
+- R2-47: fallback toast for unknown actions and missing missions (`openMission` with `start:false`).
+- R2-48: failed start clears `TurboRunId` and reverts the mode.
+- `HistoryStore.ReplaceWithRetry` (up to 6 tries, 25 ms steps) for restores, rollbacks and handover publish: a scanner briefly holding the file no longer fails a multi-file restore.
+
 ### R2 audit, eighth increment (R2-40 to R2-42)
 - R2-40: `Draft.ProtectedExternalBase`; `WriteExchange` with exclusive staging, link refusal and last-moment hash check; merge base from the stored base; plaintext notice on open; `LaunchExternalEditor` test seam.
 - R2-41: `DraftConflictParts` (bridge `draftConflict`), `HasConflictMarkers` checked by `ResolveDraftConflict` and `Submit`; both originals written to `draft_revs`; editor conflict dialog per part with live result and stale detection.

@@ -706,7 +706,7 @@ function renderWork() {
     p.term.leaseGen = t.leaseGen;
     if (p.term.term.options.screenReaderMode !== !!S.settings.screenReader) p.term.term.options.screenReaderMode = !!S.settings.screenReader;
     p.editor.setMirror(t.role === "Mirror");
-    p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14 });
+    p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");
     p.root.classList.toggle("turbo", t.turbo);
@@ -764,7 +764,9 @@ function toggleDrawer() {
 async function goToMission(missionId: string) {
   const t = S.tabs.find((x: any) => x.missionId === missionId);
   if (t) { activate(t.viewId); return t; }
-  await call("openMission", { missionId });
+  if (!missionId) { toast("This notification no longer points to a session.", "info"); return null; }
+  const r = await call("openMission", { missionId, start: false });
+  if (!r.ok) toast(r.error ?? "That session no longer exists. Nothing was changed.", "info");
   return null;
 }
 
@@ -829,6 +831,8 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     case "accounts": openSettings(S, toast, "Accounts"); break;
     case "recovery": closeDrawer(); break;
     case "grants": if (S.tabs.some((t: any) => t.projectId === arg)) openGrants(() => S, arg, toast); else toast("Open a tab of that project first.", "info"); break;
+    case "": break;
+    default: toast("This notification's action is no longer available. Nothing was changed.", "info"); break;
   }
   if (!n.actionable) call("notices.resolve", { id: n.id });
 }
@@ -943,7 +947,10 @@ let lastInteraction = Date.now();
 for (const ev of ["keydown", "pointerdown", "wheel", "input"]) window.addEventListener(ev, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
 let pendingNav: { viewId: string; el: HTMLElement; timer: number } | null = null;
 export function busyReason(): string | null {
-  if (document.querySelector(".modal, .menu")) return "a dialog is open";
+  if (document.hidden) return "the app is minimized or hidden";
+  if (!document.hasFocus()) return "another window is in front";
+  if (document.querySelector(".modal, .menu, .ctx-menu")) return "a dialog is open";
+  if (document.querySelector(".dragging, body.resizing")) return "you are resizing";
   const sel = window.getSelection();
   if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return "you are selecting text";
   const a = document.activeElement as HTMLElement | null;
@@ -961,12 +968,12 @@ on("navigate", (m) => {
   const finish = () => { if (pendingNav) { clearInterval(pendingNav.timer); pendingNav.el.remove(); pendingNav = null; } };
   const el = h("div", { class: "toast info", role: "status" }, m.message, " ", status, " ",
     h("button", { class: "link", onclick: () => { finish(); activate(t.viewId); } }, idle > 0 ? "Go now" : `Go to tab ${t.number}`),
-    h("button", { class: "link", onclick: finish }, "Stay here"));
+    h("button", { class: "link", onclick: finish }, "Dismiss"));
   toasts.append(el);
   const started = Date.now();
   const timer = window.setInterval(() => {
     if (!S?.tabs.some((x: any) => x.viewId === t.viewId) || activeViewId === t.viewId) { finish(); return; }
-    if (idle === 0) { if (Date.now() - started > 15000) finish(); return; }
+    if (idle === 0) return;
     const quietFor = (Date.now() - Math.max(lastInteraction, started)) / 1000;
     const why = busyReason();
     if (why) { status.textContent = `· waiting because ${why}`; return; }

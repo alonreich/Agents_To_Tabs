@@ -76,6 +76,12 @@ public sealed partial class Coordinator
             {
                 run.State = RunState.Failed;
                 Runs.TryRemove(run.RunId, out _);
+                if (m.TurboRunId == run.RunId)
+                {
+                    m.TurboRunId = null;
+                    if (m.Mode == PermissionMode.Turbo) m.Mode = PermissionMode.Project;
+                    SaveMission(m);
+                }
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "launch-" + m.Id,

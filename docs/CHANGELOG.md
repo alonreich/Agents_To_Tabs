@@ -6,6 +6,10 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- The prompt editor always keeps room for at least three lines (two in a very small window), even when a note or usage banner is open.
+- The app no longer jumps to another tab while it is minimized, in the background or while you resize, and only for tabs that can really continue.
+- Restoring several files no longer fails when antivirus or Windows Search briefly holds one of them.
+- A failed start ends temporary Turbo; a notification whose target is gone now says so instead of doing nothing; the "draft checkpoint" setting now sets the autosave delay.
 - Notepad++ editing no longer loses text: edits made while the app was closed are merged on start, the app never overwrites a Notepad++ save it has not merged yet, and conflicts are shown part by part with a live result. Drafts are saved before the app exits, a failed save offers Retry, and words typed while a prompt is being sent are kept for the next one.
 - History now says "outside" for edits made while no session was running and never calls a change "confirmed" from timing alone; every saved change can be reached with "Show older changes"; links to a renamed file open the right file; an undo across several files that was cut off by a crash can be finished or rolled back on the next start; Settings › History shows which data is kept and which can be removed, and old logs are cleaned up.
 - Handover files keep your own notes exactly where you wrote them, merge lines you added inside a section, and ask you to choose when your edit and the new content clash; they also list blockers, unknowns and the starting commit, and hide anything that looks like a key. A handover or transfer approved on an old preview is refused with "Review the updated handover"; a transfer cut short by a crash is sorted out on the next start. Copy & Go reopens a closed tab and puts the note there for review without starting anything.

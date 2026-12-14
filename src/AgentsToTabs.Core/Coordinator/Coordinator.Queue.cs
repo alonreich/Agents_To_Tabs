@@ -393,13 +393,13 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = r.AccountId, MissionId = r.Id, Kind = "success", GroupKey = "released-" + r.Id,
-                    Headline = $"Tab {r.TabNumber} resumed · Tab {m.TabNumber} completed",
+                    Headline = r.Holds.Count == 0 ? $"Tab {r.TabNumber} resumed · Tab {m.TabNumber} completed" : $"Tab {r.TabNumber} stopped waiting for Tab {m.TabNumber}",
                     Sentence = r.Holds.Count == 0 ? "Its queued work can now run." : "Still held: " + HoldKinds.Describe(HoldKinds.DisplayOrder.First(r.Holds.Contains)),
                     ActionLabel = "Go Now", Action = "open:" + r.Id,
                 }, toast: false);
             }
         }
-        var first = released.OrderBy(r => r.Priority).FirstOrDefault();
+        var first = released.Where(r => r.Holds.Count == 0 && r.Status == MissionStatus.Open).OrderBy(r => r.Priority).ThenBy(r => r.TabNumber).FirstOrDefault();
         if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"Tab {first.TabNumber} resumed"); } catch { }
         Changed();
         return OpResult.Success(message: released.Count > 0 ? $"{released.Count} waiting tab(s) released" : null);
