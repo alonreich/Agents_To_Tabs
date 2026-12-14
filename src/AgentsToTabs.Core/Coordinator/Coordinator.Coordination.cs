@@ -191,19 +191,25 @@ public sealed partial class Coordinator
         return d[a.Length, b.Length];
     }
 
-    public OpResult ResumeExternal(string accountId, string sessionId)
+    public OpResult ResumeExternal(string accountId, string sessionId, bool asCopy = false)
     {
         ExternalSession? s;
         lock (_gate)
         {
-            var acc = Accounts[accountId];
+            if (!Accounts.TryGetValue(accountId, out var acc)) return OpResult.Fail("Unknown account.");
             var configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
             s = ExternalSessions.Discover(configDir, 500).FirstOrDefault(x => x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase));
             if (s?.Cwd is null) return OpResult.Fail("That conversation was not found in this profile.");
-            var uuid = ExternalSessions.ProfileAccountUuid(configDir);
-            if (uuid is not null && s.OwnerAccountUuid is not null && !s.OwnerAccountUuid.Equals(uuid, StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("This conversation was started by a different sign-in of this profile.");
-            if (DateTimeOffset.UtcNow - s.LastWrite < ExternalSessions.ActiveWindow)
-                return OpResult.Fail("Already active elsewhere or activity unverified. Close it in its terminal, then recheck.");
+            if (!asCopy)
+            {
+                if (Missions.Values.Any(m => m.ConversationId.Equals(sessionId, StringComparison.OrdinalIgnoreCase)))
+                    return OpResult.Fail("This conversation is already open in Agents To Tabs.");
+                var ownership = ExternalSessions.Ownership(ExternalSessions.ProfileAccountUuid(configDir), s.OwnerAccountUuid);
+                if (ownership != "verified")
+                    return OpResult.Fail(ownership == "different" ? "This conversation was started by a different sign-in. Open it as a copy instead." : "It is not known which sign-in started this conversation. Open it as a copy instead.");
+                if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow))
+                    return OpResult.Fail("It may still be open in another terminal. Close it there and wait a few minutes, or open it as a copy.");
+            }
         }
         var claim = ClaimProject(s.Cwd!, accountId);
         if (!claim.Ok) return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true } : null);
@@ -211,10 +217,13 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             var ws = Workspace(accountId);
+            if (!asCopy && Missions.Values.Any(x => x.ConversationId.Equals(s.SessionId, StringComparison.OrdinalIgnoreCase)))
+                return OpResult.Fail("This conversation is already open in Agents To Tabs.");
             var m = new Mission
             {
-                AccountId = accountId, ProjectId = claim.ProjectId!, ConversationId = s.SessionId, External = true, Started = true,
-                ExternalTranscript = s.TranscriptPath, Title = TitleDeriver.Derive(s.FirstPrompt), Mode = PermissionMode.Project,
+                AccountId = accountId, ProjectId = claim.ProjectId!, ConversationId = asCopy ? Guid.NewGuid().ToString() : s.SessionId, External = !asCopy, Started = !asCopy,
+                ExternalTranscript = asCopy ? null : s.TranscriptPath, ForkFromConversationId = asCopy ? s.SessionId : null,
+                Title = (asCopy ? "Copy of " : "") + TitleDeriver.Derive(s.FirstPrompt), Mode = PermissionMode.Project,
                 TabNumber = ws.NextTabNumber++,
             };
             SaveMission(m);
@@ -222,15 +231,16 @@ public sealed partial class Coordinator
             SaveWorkspace(ws);
             id = m.Id;
         }
-        var r = StartRun(id, resume: true);
+        var r = StartRun(id, resume: !asCopy);
         Changed();
-        return r.Ok ? OpResult.Success(id, "Resumed in its original history") : r;
+        return r.Ok ? OpResult.Success(id, asCopy ? "Opened as a separate copy. The original conversation is not changed." : "Continues the original conversation: new messages are added to its history.") : r;
     }
 
     internal bool ExternalPossiblyActive(Mission m) =>
         m.ExternalTranscript is not null && File.Exists(m.ExternalTranscript) && RunFor(m.Id) is null
-        && DateTimeOffset.UtcNow - File.GetLastWriteTimeUtc(m.ExternalTranscript) < TimeSpan.FromSeconds(60)
-        && !Runs.Values.Any(r => r.MissionId == m.Id);
+        && !ExternalSessions.Quiet(File.GetLastWriteTimeUtc(m.ExternalTranscript), DateTimeOffset.UtcNow)
+        && !Runs.Values.Any(r => r.MissionId == m.Id && r.Live)
+        && !(m.LastRunEndedAt is { } ended && File.GetLastWriteTimeUtc(m.ExternalTranscript) <= ended.UtcDateTime.AddSeconds(2));
 
     public OpResult AddGrant(string projectId, Grant g)
     {
@@ -243,6 +253,14 @@ public sealed partial class Coordinator
                 g.Target = PathPolicy.ResolveFinal(PathPolicy.Normalize(g.Target)) ?? PathPolicy.Normalize(g.Target);
                 if (g.Target.StartsWith(Paths.Root, StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("Workspace storage cannot be granted.");
             }
+            if (g.Kind is not ("folder" or "network" or "command")) return OpResult.Fail("Unknown kind of access.");
+            if (g.Kind == "network")
+            {
+                if (g.Direction is not ("download" or "send")) return OpResult.Fail("Choose Download only or May send / upload.");
+                g.Target = g.Target.Trim().TrimEnd('/').ToLowerInvariant();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(g.Target, @"^[a-z0-9.-]+\.[a-z]{2,}(/[a-z0-9._~-]+)*$")) return OpResult.Fail("Enter a host such as example.com or a repository such as github.com/owner/repo.");
+            }
+            if (g.Scope is not ("persistent" or "session" or "once")) return OpResult.Fail("Unknown duration.");
             if (g.Scope == "session") g.Expires = Now.AddHours(12);
             if (g.Scope == "once") g.Expires = Now.AddMinutes(10);
             p.Grants.Add(g);

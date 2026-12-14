@@ -4,7 +4,6 @@ using AgentsToTabs.Core.Model;
 
 namespace AgentsToTabs.Core.Coordinator;
 
-/// <summary>One row of the session finder. Covers managed missions and sessions started outside, across all accounts.</summary>
 public sealed record FinderResult(
     string Kind, string Id, string Title, string Folder, string FullPath, string State, DateTimeOffset LastActive, bool Pinned,
     int Queued, string? Preview, double Score, int? TabNumber, string? OpenViewId,
@@ -23,10 +22,6 @@ public sealed partial class Coordinator
         return list;
     }
 
-    /// <summary>
-    /// Sessions from every account, newest first (by score when searching). Sessions of other accounts are listed with
-    /// their account so the owner can resume them; opening one switches to that account.
-    /// </summary>
     public List<FinderResult> Search(string? activeAccountId, string query, string filter, out int unverifiedExternal)
     {
         unverifiedExternal = 0;
@@ -36,7 +31,6 @@ public sealed partial class Coordinator
         {
             var hidden = Settings.HiddenSessionIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var labels = TabLabels.Compute(Projects.Values.Select(p => p.Path).Distinct().ToList());
-            // The "archived" filter lists only sessions removed from the list, so they can be found and restored.
             var archivedOnly = filter == "archived";
             foreach (var m in Missions.Values.Where(m => archivedOnly
                          ? m.Status == MissionStatus.Archived
@@ -59,7 +53,6 @@ public sealed partial class Coordinator
             if (Settings.ExternalDiscovery && filter is "all" or "external" or "recent")
             {
                 var known = Missions.Values.Select(m => m.ConversationId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                // Each profile folder is scanned once; the regular login and API keys share the default folder.
                 foreach (var acc in Accounts.Values.OrderBy(a => a.Id == activeAccountId ? 0 : 1)
                              .GroupBy(a => a.Kind == AccountKind.ExistingLogin ? "" : a.ConfigDir ?? "").Select(g => g.First()))
                 {
@@ -68,18 +61,19 @@ public sealed partial class Coordinator
                     foreach (var s in DiscoverCached(configDir))
                     {
                         if (s.Cwd is null || known.Contains(s.SessionId) || hidden.Contains(s.SessionId)) continue;
-                        // Ownership: verified when the transcript names this profile's account; older transcripts
-                        // without an owner can still be resumed by the profile they live in.
-                        var mismatch = profileUuid is not null && s.OwnerAccountUuid is not null &&
-                                       !s.OwnerAccountUuid.Equals(profileUuid, StringComparison.OrdinalIgnoreCase);
+                        var ownership = ExternalSessions.Ownership(profileUuid, s.OwnerAccountUuid);
+                        var mismatch = ownership != "verified";
+                        var quiet = ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow);
                         if (mismatch) unverifiedExternal++;
                         var title = TitleDeriver.Derive(s.FirstPrompt);
                         var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
                         if (q.Length > 0 && score <= 0) continue;
-                        var note = mismatch ? "Started by a different sign-in" : s.PossiblyActive ? "May be open in another terminal" : null;
+                        var note = ownership == "different" ? "Started by a different sign-in · can only be opened as a copy"
+                            : ownership == "unknown" ? "Owner unknown · can only be opened as a copy"
+                            : !quiet ? "May be open in another terminal · can only be opened as a copy" : null;
                         results.Add(new("external", s.SessionId, title, TabLabels.Compute([s.Cwd]).Values.First(), s.Cwd,
                             "Started outside", s.LastWrite, false, 0, s.FirstPrompt is null ? null : Bound(s.FirstPrompt, 160), score, null, null,
-                            acc.Id, acc.Alias, acc.Color, acc.Email, !mismatch && !s.PossiblyActive, note));
+                            acc.Id, acc.Alias, acc.Color, acc.Email, !mismatch && quiet, note));
                     }
                 }
             }
@@ -90,10 +84,6 @@ public sealed partial class Coordinator
             .Take(1000).ToList();
     }
 
-    /// <summary>
-    /// Removes a session from the list. A managed session is archived and its tabs closed; Claude Code keeps its own
-    /// transcript, so the conversation id is also hidden from the "started outside" list. Nothing is deleted from disk.
-    /// </summary>
     public OpResult RemoveFromList(string kind, string id)
     {
         string conversationId;

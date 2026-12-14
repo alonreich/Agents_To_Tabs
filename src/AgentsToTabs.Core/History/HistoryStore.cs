@@ -49,6 +49,12 @@ public sealed class HistoryStore
 
     private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+    public int ConfirmRecent(string projectId, string relPath, string newHash, string missionId, string runId, string? promptId, DateTimeOffset since) =>
+        _db.Exec("""
+            UPDATE changes SET attribution='confirmed', mission_id=$m, run_id=$r, prompt_id=$pr, evidence=COALESCE(evidence,'') || ' · confirmed: content matches the session''s write'
+            WHERE id = (SELECT id FROM changes WHERE project_id=$p AND path=$path COLLATE NOCASE AND new_hash=$h AND attribution<>'confirmed' AND kind<>'gap' AND at>=$since ORDER BY id DESC LIMIT 1)
+            """, ("$m", missionId), ("$r", runId), ("$pr", promptId), ("$p", projectId), ("$path", relPath), ("$h", newHash), ("$since", since.ToUnixTimeMilliseconds()));
+
     public ChangeRecord? Get(long id) =>
         _db.Query($"SELECT {Cols} FROM changes WHERE id=$i AND expires>$now", Map, ("$i", id), ("$now", Now)).FirstOrDefault();
 
@@ -109,7 +115,7 @@ public sealed class HistoryStore
         catch (DecoderFallbackException) { return null; }
     }
 
-    private (string? Text, bool Exists, string? Hash, string? Problem) ReadCurrent(string projectRoot, string relative)
+    internal (string? Text, bool Exists, string? Hash, string? Problem) ReadCurrent(string projectRoot, string relative)
     {
         var full = SafeTarget(projectRoot, relative);
         if (full is null) return (null, false, null, "The file path leaves the project folder or goes through a link. Restore is disabled.");
@@ -121,7 +127,7 @@ public sealed class HistoryStore
         return (text, true, BlobStore.Hash(bytes), null);
     }
 
-    public RestorePreview PreviewRestore(ChangeRecord c, string projectRoot, int? hunkIndex = null)
+    public RestorePreview PreviewRestore(ChangeRecord c, string projectRoot, int? hunkIndex = null, IReadOnlyCollection<int>? lineIndexes = null, bool wholeFile = false)
     {
         if (c.Kind == "gap") return new(c.Id, c.Path, "", "", null, false, 0, "gap", false, "A capture gap cannot be restored.");
         if (c.Kind == "rename") return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "Renames are not undone automatically. Rename the file back yourself, then undo its content changes.");
@@ -135,6 +141,32 @@ public sealed class HistoryStore
         if (problem is not null) return new(c.Id, c.Path, "", "", null, false, 0, "file", false, problem);
         var current = currentText!;
 
+        if (wholeFile)
+        {
+            if (c.Kind == "create") return new(c.Id, c.Path, current, "", curHash, true, 0, "delete-file", exists, exists ? null : "The file no longer exists.");
+            var lost = curHash != c.NewHash;
+            return new(c.Id, c.Path, current, before, curHash, true, 0, "whole-file", true,
+                lost ? "The whole file goes back to the earlier version. Edits made after this change are also removed (a recovery copy is kept)." : null);
+        }
+        if (lineIndexes is { Count: > 0 })
+        {
+            var diff = LineDiff.Compute(before, after);
+            if (diff.Truncated) return new(c.Id, c.Path, current, current, curHash, false, 0, "lines", false, "This file is too large to pick single lines. Undo the whole change or a block.");
+            if (lineIndexes.Any(i => i < 0 || i >= diff.Lines.Count || diff.Lines[i].Op == LineOp.Equal))
+                return new(c.Id, c.Path, current, current, curHash, false, 0, "lines", false, "Select only added or removed lines.");
+            var kept = new List<string>();
+            for (var i = 0; i < diff.Lines.Count; i++)
+            {
+                var l = diff.Lines[i];
+                if (l.Op == LineOp.Equal || l.Op == LineOp.Insert && !lineIndexes.Contains(i) || l.Op == LineOp.Delete && lineIndexes.Contains(i)) kept.Add(l.Text);
+            }
+            var nl = after.Contains("\r\n") ? "\r\n" : "\n";
+            var partial = string.Join(nl, kept);
+            if (kept.Count > 0 && (after.EndsWith('\n') || after.Length == 0 && before.EndsWith('\n'))) partial += nl;
+            var lm = Merge3.Revert(partial, after, current);
+            return new(c.Id, c.Path, current, lm.Text, curHash, lm.Clean, lm.Conflicts.Count, "lines", lm.Clean,
+                lm.Clean ? null : "Later edits overlap the selected lines. Resolve manually.");
+        }
         if (c.Kind == "create" && hunkIndex is null)
         {
             var unchanged = curHash == c.NewHash;

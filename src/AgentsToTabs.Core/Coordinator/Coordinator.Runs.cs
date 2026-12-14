@@ -30,7 +30,9 @@ public sealed partial class Coordinator
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
             if (Claude is null) return OpResult.Fail("Claude Code was not found. Open Settings › Components to choose the installation.");
             if (m.External && ExternalPossiblyActive(m)) return OpResult.Fail("This conversation may be active in another terminal. Close it there, then recheck.");
-            if (resume && m.Mode == PermissionMode.Turbo && m.TurboRunId is null) { m.Mode = PermissionMode.Project; SaveMission(m); }
+            if (m.Mode == PermissionMode.Turbo && !m.TurboLaunchApproved) { m.Mode = PermissionMode.Project; SaveMission(m); }
+            if (ProtectionProblem(m.Mode) is { } unsupported) return OpResult.Fail(unsupported);
+            m.TurboLaunchApproved = false;
             var runId = Ids.New("run");
             var lease = new ControlLease(runId, m.AccountId);
             run = new Run
@@ -56,7 +58,7 @@ public sealed partial class Coordinator
                 run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir));
             run.SettingsPath = spec.SettingsPath;
             run.Nonce = spec.Nonce;
-            var worker = TerminalWorker.Start(run.RunId, spec.Exe, spec.Args, spec.Cwd, spec.Env);
+            var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? TerminalWorker.Start(run.RunId, spec.Exe, spec.Args, spec.Cwd, spec.Env);
             run.Worker = worker;
             worker.Output += chunk => { try { TerminalOutput?.Invoke(run.RunId, chunk); } catch { } };
             worker.ExitedEvent += code => OnRunExited(run, code);
@@ -108,10 +110,15 @@ public sealed partial class Coordinator
                     });
                 }
                 m.LastRunState = "Stopped";
+                m.LastRunEndedAt = Now;
                 SaveMission(m);
                 BumpPeers(m.ProjectId);
             }
-            foreach (var key in Reservations.Where(kv => kv.Value.RunId == run.RunId).Select(kv => kv.Key).ToList()) Reservations.Remove(key);
+            foreach (var (key, res) in Reservations.Where(kv => kv.Value.RunId == run.RunId).ToList())
+            {
+                if (wasStopping) Reservations.Remove(key);
+                else Reservations[key] = res with { Uncertain = true, Expires = Now.AddMinutes(1) };
+            }
             Runs.TryRemove(run.RunId, out _);
             foreach (var v in Workspaces.Values.SelectMany(w => w.Tabs).Where(t => t.MissionId == run.MissionId)) v.Role = ViewRole.Controller;
             try { if (run.SettingsPath is not null) File.Delete(run.SettingsPath); } catch { }
@@ -159,8 +166,11 @@ public sealed partial class Coordinator
                 Projects[run.ProjectId].OwnerGeneration);
             if (err is not null) return OpResult.Fail(err);
         }
-        try { run.Worker.WriteUserInput(data); }
-        catch (Exception e) { return OpResult.Fail(e.Message); }
+        lock (run.InputLock)
+        {
+            try { run.Worker.WriteUserInput(data); }
+            catch (Exception e) { return OpResult.Fail(e.Message); }
+        }
         return OpResult.Success();
     }
 
@@ -180,6 +190,18 @@ public sealed partial class Coordinator
 
     public (byte[] Data, long Seq, bool Truncated)? TerminalSnapshot(string runId) =>
         Runs.TryGetValue(runId, out var r) && r.Worker is { } w ? w.Snapshot() : null;
+
+    public (List<OutputChunk> Chunks, bool Evicted) TerminalSince(string runId, long seq)
+    {
+        if (!Runs.TryGetValue(runId, out var r) || r.Worker is not { } w) return ([], false);
+        return w.Since(seq) is { } list ? (list, false) : (AllRetained(w), true);
+    }
+
+    private static List<OutputChunk> AllRetained(ITerminal w)
+    {
+        var (data, last, _) = w.Snapshot();
+        return data.Length == 0 ? [] : [new OutputChunk(last, data)];
+    }
 
     public void Heartbeat(string viewId)
     {
@@ -217,21 +239,74 @@ public sealed partial class Coordinator
             var run = RunFor(missionId);
             if (run is not null && (run.Busy || run.State == RunState.AwaitingInput))
                 return OpResult.Fail("Finish or stop the current turn before changing mode.");
+            if (ProtectionProblem(mode) is { } unsupported) return OpResult.Fail(unsupported);
             m.Mode = mode;
             m.TurboRunId = null;
+            m.TurboLaunchApproved = mode == PermissionMode.Turbo;
             SaveMission(m);
             restart = run;
         }
-        if (restart is not null)
+        if (restart is null)
         {
-            await StopRunAsync(restart, "Mode change");
-            for (var i = 0; i < 50 && RunFor(missionId) is not null; i++) await Task.Delay(100);
-            StartRun(missionId, resume: Missions[missionId].Started);
+            Changed();
+            return OpResult.Success(message: mode == PermissionMode.Turbo ? "Turbo applies to the next start of this session only." : $"{ModeName(mode)} applies from the next start.");
+        }
+        await StopRunAsync(restart, "Mode change");
+        for (var i = 0; i < 50 && RunFor(missionId) is not null; i++) await Task.Delay(100);
+        var started = RunFor(missionId) is null ? StartRun(missionId, resume: Missions[missionId].Started) : OpResult.Fail("The previous process did not stop.");
+        PermissionMode effective;
+        lock (_gate)
+        {
+            var m = Missions[missionId];
+            if (!started.Ok)
+            {
+                if (m.Mode == PermissionMode.Turbo) m.Mode = PermissionMode.Project;
+                m.TurboLaunchApproved = false;
+                SaveMission(m);
+            }
+            effective = RunFor(missionId)?.Mode ?? m.Mode;
         }
         Changed();
-        return OpResult.Success(message: mode == PermissionMode.Turbo
+        if (!started.Ok) return OpResult.Fail($"The session could not restart in {ModeName(mode)}: {started.Message} Mode is now {ModeName(effective)}.");
+        return OpResult.Success(message: effective == PermissionMode.Turbo
             ? "Turbo: maximum native autonomy under your Windows account. It can reach other profiles and send data outside approved destinations. Expires when this process ends."
-            : null);
+            : $"Running in {ModeName(effective)}.");
+    }
+
+    internal static string? ProtectionState(Run? run) => run switch
+    {
+        null => null,
+        { Mode: PermissionMode.Turbo } => "Turbo · no workspace protection",
+        { ProtectionVerified: true } => "Protection verified · a workspace check answered",
+        { HooksObserved: true } => "Protection connected · not yet exercised by a tool",
+        _ => "Protection not confirmed yet · nothing is sent automatically",
+    };
+
+    private static string ModeName(PermissionMode m) => m switch { PermissionMode.Turbo => "Turbo", PermissionMode.Restricted => "Restricted Mode", _ => "Project Mode" };
+
+    internal string? ProtectionProblem(PermissionMode mode)
+    {
+        if (mode == PermissionMode.Turbo) return null;
+        if (_opt.TerminalFactory is null && !File.Exists(_opt.HookExePath))
+            return "The protection helper is missing, so this mode cannot be enforced. Reinstall Agents To Tabs, or choose Turbo knowingly.";
+        bool Has(string prefix) => Capabilities.Any(c => c.Name.StartsWith(prefix, StringComparison.Ordinal) && c.Available);
+        if (!Has("Hooks: PreToolUse"))
+            return "This Claude Code version cannot run the workspace checks. Update Claude Code (Settings › Components).";
+        if (mode == PermissionMode.Project && !Has("Hooks: fail-closed"))
+            return "This Claude Code version cannot block a tool when the workspace check fails, so Project Mode is unavailable. Update Claude Code, or use Restricted Mode.";
+        return null;
+    }
+
+    internal Task<HookResponse> HookForTests(string runId, object payload)
+    {
+        var run = Runs[runId];
+        return HandleHookAsync(new HookRequest(runId, run.Nonce, "hook", JsonSerializer.SerializeToElement(payload)));
+    }
+
+    internal Task<HookResponse> StatusForTests(string runId, object payload)
+    {
+        var run = Runs[runId];
+        return HandleHookAsync(new HookRequest(runId, run.Nonce, "statusline", JsonSerializer.SerializeToElement(payload)));
     }
 
     private async Task<HookResponse> HandleHookAsync(HookRequest req)
@@ -244,7 +319,8 @@ public sealed partial class Coordinator
                 : HookResponse.Empty;
         }
         if (req.Kind == "statusline") return HandleStatusLine(run, req.Payload);
-        var name = req.Payload.TryGetProperty("hook_event_name", out var n) ? n.GetString() ?? "" : "";
+        var name = req.Payload.ValueKind == JsonValueKind.Object && req.Payload.TryGetProperty("hook_event_name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "";
+        if (name.Length == 0) return HookResponse.Empty;
         run.HooksObserved = true;
         run.LastEventAt = Now;
         HookResponse resp;
@@ -285,10 +361,21 @@ public sealed partial class Coordinator
         run.ObservedSessionId = sid;
         run.ObservedCwd = Str(p, "cwd");
         var m = Missions[run.MissionId];
-        if (sid is not null && !sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase) && Str(p, "source") is "startup" or "resume")
+        if (sid is null)
         {
+            run.IdentityVerified = false;
+            run.IdentityProblem = "Claude did not report which conversation it opened. Assisted sends are held.";
+        }
+        else if (!sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase) && Str(p, "source") is "startup" or "resume")
+        {
+            run.IdentityVerified = false;
             run.IdentityProblem = "Session identity differs from the recorded conversation. Assisted sends are held.";
             Hold(m.Id, HoldKinds.Review);
+        }
+        else if (sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase))
+        {
+            run.IdentityVerified = true;
+            if (m.ForkFromConversationId is not null && !m.Started) { m.Started = true; SaveMission(m); }
         }
         else if (Str(p, "source") is "clear" or "fork" or "compact")
         {
@@ -360,7 +447,7 @@ public sealed partial class Coordinator
         return new PolicyContext
         {
             Mode = run.Mode, ProjectRoot = project.Path, Grants = project.Grants.Where(g => g.Expires is null || g.Expires > Now).ToList(),
-            Cwd = cwd ?? project.Path, RuntimeReadRoots = runtimeRead, RuntimeWriteRoots = runtimeWrite,
+            Cwd = cwd ?? project.Path, RuntimeReadRoots = runtimeRead, RuntimeWriteRoots = runtimeWrite, GitRemotes = GitRemotes.Read(project.Path),
         };
     }
 
@@ -375,6 +462,8 @@ public sealed partial class Coordinator
         if (run.StopRequested) return Deny("The owner stopped this session.");
 
         run.LastTool = tool;
+        if (run.Mode != PermissionMode.Turbo) run.ProtectionVerified = true;
+        var toolUseId = Str(p, "tool_use_id");
         var result = HookPolicy.Decide(tool, input, PolicyFor(run, Str(p, "cwd")));
         LogEvent("pretool", run.AccountId, run.MissionId, run.RunId, new { tool, verdict = result.Verdict.ToString(), git = result.IsGit, reason = result.Reason });
 
@@ -388,7 +477,7 @@ public sealed partial class Coordinator
                     Headline = $"Tab {m.TabNumber} · {Trim(result.Reason ?? "Blocked", 60)}",
                     Sentence = result.Alternative is null ? "Denied quietly in Project Mode. Claude was told why." : $"Try: {result.Alternative}.",
                     ActionLabel = result.MissingAccess?.Contains("folder") == true ? "Review folder access" : "Details",
-                    Action = "grants:" + run.ProjectId, Detail = $"{tool}: {Trim(input.ValueKind == JsonValueKind.Undefined ? "" : input.ToString(), 400)}",
+                    Action = "grants:" + run.ProjectId, Detail = $"{tool}: {Trim(Redact(input.ValueKind == JsonValueKind.Undefined ? "" : input.ToString()), 400)}",
                 }, toast: false);
             }
             return Deny(result.AgentMessage(Trim(result.Reason ?? tool, 120)));
@@ -398,14 +487,17 @@ public sealed partial class Coordinator
         {
             foreach (var w in writes)
             {
-                if (Reservations.TryGetValue(w, out var res) && res.MissionId != m.Id && res.Expires > Now && RunFor(res.MissionId) is { Busy: true } other)
+                if (Reservations.TryGetValue(w, out var res) && res.RunId != run.RunId && res.MissionId != m.Id && res.Expires > Now
+                    && (res.Uncertain || Runs.TryGetValue(res.RunId, out var holder) && holder.Live))
                 {
                     var om = Missions[res.MissionId];
                     AddNotice(new Notice
                     {
                         AccountId = m.AccountId, MissionId = m.Id, Kind = "coordination", Actionable = true, GroupKey = $"conflict-{m.Id}-{w}",
                         Headline = $"Tab {m.TabNumber} waiting · {Path.GetFileName(w)}",
-                        Sentence = $"Tab {om.TabNumber} ({om.Title}) is editing this file. Its work is protected.",
+                        Sentence = res.Uncertain
+                            ? $"Tab {om.TabNumber} ({om.Title}) stopped while editing this file. Review its change before another tab writes it."
+                            : $"Tab {om.TabNumber} ({om.Title}) is editing this file. Its work is protected.",
                         ActionLabel = "Coordinate", Action = $"coordinate:{m.Id}:{om.Id}",
                     });
                     if (run.Mode == PermissionMode.Restricted)
@@ -414,8 +506,7 @@ public sealed partial class Coordinator
                 }
             }
             foreach (var w in writes)
-                Reservations[w] = new FileReservation(run.ProjectId, w, m.Id, run.RunId, Now.AddMinutes(2));
-            RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, writes[0], Now, tool, false));
+                Reservations[w] = new FileReservation(run.ProjectId, w, m.Id, run.RunId, Now.AddMinutes(2), toolUseId);
             TrimEvidence();
             run.LastFile = writes[0];
         }
@@ -441,7 +532,19 @@ public sealed partial class Coordinator
     {
         var cutoff = Now.AddMinutes(-10);
         RecentWrites.RemoveAll(w => w.At < cutoff);
-        foreach (var k in Reservations.Where(kv => kv.Value.Expires < Now).Select(kv => kv.Key).ToList()) Reservations.Remove(k);
+        foreach (var (k, res) in Reservations.ToList())
+        {
+            var holder = Runs.GetValueOrDefault(res.RunId);
+            if (!res.Uncertain && holder is { Live: true, Busy: true } && res.Expires - Now < TimeSpan.FromMinutes(1))
+                Reservations[k] = res with { Expires = Now.AddMinutes(2) };
+            else if (res.Expires < Now || !res.Uncertain && holder is not { Live: true }) Reservations.Remove(k);
+        }
+    }
+
+    private void ReleaseReservation(Run run, string full, string? toolUseId)
+    {
+        if (Reservations.TryGetValue(full, out var res) && res.RunId == run.RunId && (res.ToolUseId is null || toolUseId is null || res.ToolUseId == toolUseId))
+            Reservations.Remove(full);
     }
 
     private HookResponse OnPostToolUse(Run run, JsonElement p, bool failed)
@@ -450,18 +553,23 @@ public sealed partial class Coordinator
         var input = p.TryGetProperty("tool_input", out var ti) ? ti : default;
         var path = input.ValueKind == JsonValueKind.Object ? Str(input, "file_path") ?? Str(input, "notebook_path") : null;
         var m = Missions[run.MissionId];
+        var toolUseId = Str(p, "tool_use_id");
+        string? changedRel = null;
         if (path is not null)
         {
             var full = PathPolicy.Normalize(Path.IsPathRooted(path) ? path : Path.Combine(Projects[run.ProjectId].Path, path));
-            RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, full, Now, tool, true));
             if (!failed && tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit")
             {
+                var afterHash = File.Exists(full) && ChangeCapture.StableRead(full) is { } bytes ? Storage.BlobStore.Hash(bytes) : null;
+                RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, full, Now, tool, true, afterHash));
                 var rel = Path.GetRelativePath(Projects[run.ProjectId].Path, full);
+                changedRel = rel;
+                if (afterHash is not null) History.ConfirmRecent(run.ProjectId, rel, afterHash, m.Id, run.RunId, run.ActivePromptId, Now.AddMinutes(-2));
                 if (!m.KnownFiles.Contains(rel, StringComparer.OrdinalIgnoreCase)) { m.KnownFiles.Add(rel); if (m.KnownFiles.Count > 200) m.KnownFiles.RemoveAt(0); SaveMission(m); BumpPeers(run.ProjectId); }
                 if (!run.TouchedFiles.Contains(rel)) run.TouchedFiles.Add(rel);
                 if (Captures.TryGetValue(run.ProjectId, out var cap)) _ = Task.Run(() => { try { cap.Observe(full); } catch { } });
             }
-            Reservations.Remove(full);
+            ReleaseReservation(run, full, toolUseId);
         }
         if (run.Mode == PermissionMode.Turbo && tool is not ("Read" or "Glob" or "Grep" or "LS"))
         {
@@ -469,16 +577,20 @@ public sealed partial class Coordinator
             var isGit = cmd?.TrimStart().StartsWith("git", StringComparison.OrdinalIgnoreCase) == true;
             if (!isGit)
             {
+                run.ActionCounter++;
                 AddNotice(new Notice
                 {
-                    AccountId = m.AccountId, MissionId = m.Id, Kind = failed ? "failure" : "success", GroupKey = "turbo-" + run.RunId,
-                    Headline = $"Turbo activity · Tab {m.TabNumber}",
-                    Sentence = $"{tool}{(path is null ? "" : " " + Path.GetFileName(path))}{(cmd is null ? "" : ": " + Trim(Redact(cmd), 80))} · {(failed ? "failed" : "completed")}",
-                    Action = "changes:" + m.Id, ActionLabel = "View before / after",
+                    AccountId = m.AccountId, MissionId = m.Id, Kind = failed ? "failure" : "success", GroupKey = $"turbo-{run.RunId}-{toolUseId ?? run.ActionCounter.ToString()}",
+                    Headline = $"Turbo · Tab {m.TabNumber} · {tool} {(failed ? "failed" : "completed")}",
+                    Sentence = $"{Now.ToLocalTime():HH:mm:ss} · {tool}{(path is null ? "" : " " + Path.GetFileName(path))}{(cmd is null ? "" : ": " + Trim(Redact(cmd), 80))}",
+                    Detail = changedRel is null ? (path is null ? "No file diff: this action did not name a file." : "No file diff: the change was not captured.") : Redact(changedRel),
+                    Action = changedRel is null ? null : $"file:{m.Id}:{changedRel}", ActionLabel = changedRel is null ? null : "View before / after",
                 }, toast: false);
             }
         }
-        LogEvent(failed ? "posttool-failed" : "posttool", run.AccountId, run.MissionId, run.RunId, new { tool, path, error = failed ? Str(p, "error") : null });
+        var shell = input.ValueKind == JsonValueKind.Object ? Str(input, "command") : null;
+        LogEvent(failed ? "posttool-failed" : "posttool", run.AccountId, run.MissionId, run.RunId,
+            new { tool, path, command = shell is null ? null : Trim(Redact(shell), 200), error = failed ? Trim(Redact(Str(p, "error") ?? ""), 200) : null });
         return HookResponse.Empty;
     }
 
@@ -491,16 +603,25 @@ public sealed partial class Coordinator
         var m = Missions[run.MissionId];
         run.ActivePromptId = Str(p, "prompt_id");
         QueueItem? matched = null;
-        if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted)
+        var sid = Str(p, "session_id");
+        var sameConversation = sid is null || sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase);
+        if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId && sameConversation)
         {
             var sent = Normalize(Protector.UnprotectString("draft-" + m.AccountId, q.ProtectedText));
-            if (Normalize(prompt) == sent || Normalize(prompt).Contains(sent[..Math.Min(sent.Length, 60)]))
+            if (Normalize(prompt) == sent)
             {
                 QueueMachine.Transition(q, QueueState.Submitted, Actor.Evidence);
                 QueueMachine.Transition(q, QueueState.Processing, Actor.Evidence);
                 SaveQueue(q);
                 matched = q;
             }
+        }
+        if (matched is null && run.OutstandingOpId is { } pendingOp && Queue.TryGetValue(pendingOp, out var pendingQ) && pendingQ.State == QueueState.DispatchAttempted)
+        {
+            QueueMachine.Transition(pendingQ, QueueState.DeliveryUncertain, Actor.Recovery, "Claude received a different message while this one was being sent");
+            SaveQueue(pendingQ);
+            Hold(m.Id, HoldKinds.DeliveryUncertain);
+            run.OutstandingOpId = null;
         }
         if (matched is null && !prompt.StartsWith('/'))
         {
@@ -544,11 +665,19 @@ public sealed partial class Coordinator
         var m = Missions[run.MissionId];
         if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
         {
-            var target = outcome switch { "Failed" => QueueState.Failed, "Interrupted" => QueueState.Interrupted, _ => QueueState.Finished };
-            if (q.State == QueueState.DispatchAttempted) { q.State = QueueState.Submitted; }
-            if (QueueMachine.CanTransition(q.State, target, Actor.Evidence)) QueueMachine.Transition(q, target, Actor.Evidence, outcome);
+            if (q.State == QueueState.DispatchAttempted)
+            {
+                QueueMachine.Transition(q, QueueState.DeliveryUncertain, Actor.Recovery, "A turn ended before Claude confirmed this message");
+                Hold(m.Id, HoldKinds.DeliveryUncertain);
+            }
+            else
+            {
+                var target = outcome switch { "Failed" => QueueState.Failed, "Interrupted" => QueueState.Interrupted, _ => QueueState.Finished };
+                if (QueueMachine.CanTransition(q.State, target, Actor.Evidence)) QueueMachine.Transition(q, target, Actor.Evidence, outcome);
+            }
             SaveQueue(q);
         }
+        run.StopUnconfirmed = false;
         run.OutstandingOpId = null;
         run.ActivePromptId = null;
         run.PendingQuestion = null;
@@ -563,7 +692,7 @@ public sealed partial class Coordinator
         }
         if (run.StopRequested && outcome == "Interrupted") { }
         SetRunState(run, RunState.Ready);
-        foreach (var k in Reservations.Where(kv => kv.Value.RunId == run.RunId).Select(kv => kv.Key).ToList()) Reservations.Remove(k);
+        foreach (var (k, res) in Reservations.Where(kv => kv.Value.RunId == run.RunId).ToList()) Reservations[k] = res with { Expires = Now.AddSeconds(5) };
         return HookResponse.Empty;
     }
 
@@ -625,7 +754,7 @@ public sealed partial class Coordinator
         if (p.TryGetProperty("cost", out var c) && c.ValueKind == JsonValueKind.Object) obs.CostUsd = Num(c, "total_cost_usd");
         lock (_gate)
         {
-            run.HooksObserved = true;
+            run.StatusObserved = true;
             if (obs.ContextPct is not null && Missions.TryGetValue(run.MissionId, out var m)) RunContext[run.MissionId] = (obs.ContextPct, obs.CostUsd);
             RecordUsage(obs);
         }
@@ -645,22 +774,31 @@ public sealed partial class Coordinator
     private static DateTimeOffset? Epoch(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds((long)v.GetDouble()) : null;
 
-    internal Attribution Attribute(string projectId, string relPath, DateTimeOffset at)
+    internal Attribution Attribute(string projectId, string relPath, DateTimeOffset at, string? newHash = null)
     {
         lock (_gate)
         {
             if (!Projects.TryGetValue(projectId, out var p)) return new("unknown", null, null, null, null);
             var full = PathPolicy.Normalize(Path.Combine(p.Path, relPath));
             var window = TimeSpan.FromSeconds(8);
-            var confirmed = RecentWrites.Where(w => w.ProjectId == projectId && w.FullPath.Equals(full, StringComparison.OrdinalIgnoreCase) && (at - w.At).Duration() <= window)
+            var completed = RecentWrites.Where(w => w.Completed && w.ProjectId == projectId && w.FullPath.Equals(full, StringComparison.OrdinalIgnoreCase) && (at - w.At).Duration() <= TimeSpan.FromMinutes(2))
                 .OrderByDescending(w => w.At).ToList();
-            var byMission = confirmed.Select(w => w.MissionId).Distinct().ToList();
-            if (byMission.Count == 1)
+            var exact = newHash is null ? [] : completed.Where(w => w.AfterHash == newHash).ToList();
+            if (exact.Select(w => w.MissionId).Distinct().Count() == 1)
             {
-                var w = confirmed[0];
-                return new("confirmed", w.MissionId, w.RunId, w.PromptId, $"{w.Tool} by Tab {Missions.GetValueOrDefault(w.MissionId)?.TabNumber}");
+                var w = exact[0];
+                return new("confirmed", w.MissionId, w.RunId, w.PromptId, $"{w.Tool} by Tab {Missions.GetValueOrDefault(w.MissionId)?.TabNumber} · content matches");
             }
-            if (byMission.Count > 1) return new("possible", null, null, null, "Several sessions wrote this file at the same time");
+            if (exact.Count > 0) return new("possible", null, null, null, "Several sessions wrote the same content");
+            var near = completed.Where(w => (at - w.At).Duration() <= window).Select(w => w.MissionId).Distinct().ToList();
+            if (near.Count == 1)
+            {
+                var w = completed.First(x => x.MissionId == near[0]);
+                return new("possible", w.MissionId, w.RunId, w.PromptId, "Timing only · the saved content differs from what the session wrote");
+            }
+            if (near.Count > 1) return new("possible", null, null, null, "Several sessions wrote this file at the same time");
+            if (Reservations.TryGetValue(full, out var res) && res.ProjectId == projectId)
+                return new("possible", res.MissionId, res.RunId, null, "Timing only · the session was about to write this file");
             var busy = Runs.Values.Where(r => r.ProjectId == projectId && r.Busy).ToList();
             if (busy.Count == 1)
                 return new("possible", busy[0].MissionId, busy[0].RunId, busy[0].ActivePromptId, "Timing only · one session was working");
@@ -672,8 +810,9 @@ public sealed partial class Coordinator
     {
         if (Captures.ContainsKey(projectId) || !Projects.TryGetValue(projectId, out var p) || !p.MonitoringEnabled) return;
         if (p.OwnerAccountId is null || !Directory.Exists(p.Path)) return;
-        var cap = new ChangeCapture(Db, Blobs, Settings, p, p.OwnerAccountId, p.OwnerGeneration, (rel, at) => Attribute(projectId, rel, at));
+        var cap = new ChangeCapture(Db, Blobs, Settings, p, p.OwnerAccountId, p.OwnerGeneration, (rel, at, hash) => Attribute(projectId, rel, at, hash));
         cap.Recorded += c => OnChangeRecorded(c);
+        cap.Reserve = n => Retention.TryReserve(n, Settings, Now);
         Captures[projectId] = cap;
         _ = Task.Run(() =>
         {

@@ -16,6 +16,15 @@ public sealed partial class Coordinator
 
     private static readonly string[] Palette = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#ef4444"];
 
+    public static string? ApiKeyProblem(string? key)
+    {
+        var k = key?.Trim() ?? "";
+        if (k.Length == 0) return "Enter the API key.";
+        if (!k.StartsWith("sk-ant-", StringComparison.Ordinal)) return "This does not look like a Claude API key (they start with sk-ant-). Copy it again from the Claude Console.";
+        if (k.Length < 40 || k.Any(char.IsWhiteSpace)) return "The key looks incomplete. Copy the whole key again from the Claude Console.";
+        return null;
+    }
+
     public OpResult AddAccount(AccountKind kind, string alias, string? apiKey = null)
     {
         lock (_gate)
@@ -68,11 +77,13 @@ public sealed partial class Coordinator
             if (a.VerifiedPrincipal is not null && a.VerifiedPrincipal != principal)
             {
                 foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Hold(m.Id, HoldKinds.Billing);
+                LatestUsage.Remove(a.Id);
+                a.IdentityChangedAt = Now;
                 AddNotice(new Notice
                 {
                     AccountId = a.Id, Kind = "safety", Actionable = true, GroupKey = "billing-" + a.Id,
                     Headline = "Signed-in identity changed",
-                    Sentence = $"{a.Alias} now resolves to a different account. Work is paused until you confirm.",
+                    Sentence = $"{a.Alias} now resolves to a different account{(ExternalSessions.ProfileEmail(a.ConfigDir) is { } em ? " (" + em + ")" : "")}. Usage figures from the old sign-in were dropped. Work is paused until you confirm in Settings › Accounts.",
                     ActionLabel = "Review", Action = "accounts",
                 });
             }
@@ -101,16 +112,32 @@ public sealed partial class Coordinator
         _lastEmailRefresh = Now;
         var changed = false;
         foreach (var a in Accounts.Values)
+        {
+            if (a.Kind != AccountKind.ApiKey && ExternalSessions.ProfileAccountUuid(a.ConfigDir) is { } now && now != a.VerifiedPrincipal)
+            {
+                VerifyAccountLocked(a);
+                changed = true;
+            }
             if (RefreshEmailLocked(a)) { SaveAccount(a); changed = true; }
+        }
         return changed;
     }
 
     public void ConfirmBilling(string accountId)
     {
         lock (_gate)
+        {
             foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) Release(m.Id, HoldKinds.Billing);
+            if (Accounts.TryGetValue(accountId, out var a)) { a.IdentityChangedAt = null; SaveAccount(a); }
+            foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.GroupKey == "billing-" + accountId && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+        }
         Changed();
     }
+
+    internal IEnumerable<string> SameIdentity(string accountId) =>
+        Accounts.TryGetValue(accountId, out var a) && a.VerifiedPrincipal is { } p
+            ? Accounts.Values.Where(o => o.Id != accountId && o.VerifiedPrincipal == p).Select(o => o.Id).ToList()
+            : [];
 
     public OpResult SwitchAccount(string accountId)
     {
@@ -247,7 +274,7 @@ public sealed partial class Coordinator
             var m = new Mission
             {
                 AccountId = accountId, ProjectId = claim.ProjectId!, Priority = priority,
-                Mode = mode ?? acc.DefaultMode, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
+                Mode = mode ?? Settings.DefaultMode, TurboLaunchApproved = (mode ?? Settings.DefaultMode) == PermissionMode.Turbo, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
                 TitleManual = !string.IsNullOrWhiteSpace(title),
             };
             var ws = Workspace(accountId);
@@ -258,9 +285,9 @@ public sealed partial class Coordinator
             SaveWorkspace(ws);
             BumpPeers(m.ProjectId);
         }
-        if (start) StartRun(missionId, resume: false);
+        var started = start ? StartRun(missionId, resume: false) : null;
         Changed();
-        return OpResult.Success(missionId, claim.Message);
+        return OpResult.Success(missionId, started is { Ok: false } ? $"The tab is open, but Claude Code did not start: {started.Message}" : claim.Message);
     }
 
     public OpResult OpenMission(string missionId, bool mirror = false, bool startIfStopped = true)
@@ -289,17 +316,17 @@ public sealed partial class Coordinator
             SaveWorkspace(ws);
             needsStart = run is null && startIfStopped && m.Status == MissionStatus.Open && !m.Holds.Contains(HoldKinds.Ownership);
         }
-        if (needsStart) StartRun(missionId, resume: Missions[missionId].Started);
+        var started = needsStart ? StartRun(missionId, resume: Missions[missionId].Started) : null;
         Changed();
-        return OpResult.Success(viewId);
+        return OpResult.Success(viewId, started is { Ok: false } ? $"Claude Code did not start: {started.Message}" : null);
     }
 
-    private WorkspaceView OpenViewLocked(Mission m, ViewRole role)
+    private WorkspaceView OpenViewLocked(Mission m, ViewRole role, bool activate = true)
     {
         var ws = Workspace(m.AccountId);
         var v = new WorkspaceView { MissionId = m.Id, Role = role };
         ws.Tabs.Add(v);
-        ws.ActiveViewId = v.ViewId;
+        if (activate || ws.ActiveViewId is null) ws.ActiveViewId = v.ViewId;
         if (RunFor(m.Id) is { } run)
         {
             var isController = run.Lease.Attach(v.ViewId);

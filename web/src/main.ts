@@ -2,7 +2,7 @@ import { call, on, send } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry } from "./dom";
 import { TerminalView, setTerminalTheme } from "./terminal";
 import { PromptEditor, modal } from "./editor";
-import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet } from "./dialogs";
+import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -298,11 +298,7 @@ function ensurePane(t: any): Pane {
     toastAction,
     viewId: () => t.viewId,
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
-  term.onFileLink = async (text) => {
-    const r = await call<any>("resolveFileLink", { missionId: t.missionId, text });
-    if (r.data?.ambiguous) toast(`Several files match: ${r.data.ambiguous.join(", ")}`);
-    else if (r.data?.none) toast(r.data.message);
-  };
+  term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
   const title = h("div", { class: "titlerow" });
   const holds = h("div", { class: "holds" });
   const termHost = h("div", { class: "term-host" });
@@ -330,7 +326,7 @@ function ensurePane(t: any): Pane {
       h("select", { "aria-label": "Show changes for", onchange: (e: any) => { pane.changeScope = e.target.value; loadChanges(pane); } },
         h("option", { value: "session" }, "This session"), h("option", { value: "project" }, "Whole project")),
       h("span", { class: "grow" }),
-      h("button", { title: "Undo everything one prompt (or this whole session) changed, across all files", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane)) }, "Undo prompt…"),
+      h("button", { title: "Undo everything one prompt (or this whole session) changed, across all files", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane), t.viewId) }, "Undo or checkpoint…"),
       h("button", { class: "icon", title: "Rescan the project for changes", "aria-label": "Rescan changes", onclick: () => { const cur = S.tabs.find((x: any) => x.viewId === t.viewId); if (cur) call("rescan", { projectId: cur.projectId }).then(() => loadChanges(pane)); } }, "↻"),
       h("button", { class: "icon", title: "Hide changes", "aria-label": "Hide changes", onclick: () => { side.classList.add("hidden"); call("layout", { viewId: t.viewId, changesOpen: false }); renderTitle(pane, S.tabs.find((x: any) => x.viewId === t.viewId)); } }, "×")),
     peers, changes);
@@ -403,8 +399,8 @@ function renderTitle(p: Pane, t: any) {
   const mirror = t.role === "Mirror";
   const mode = h("button", {
     class: `compact mode ${t.mode.toLowerCase()}`, "aria-haspopup": "menu", "aria-expanded": "false", dataset: { fk: "mode-" + t.viewId },
-    "aria-label": `Permission mode: ${t.mode}. Change mode`, disabled: mirror,
-    title: mirror ? "Take control to change the mode" : Object.values(modeTips).join(" · "),
+    "aria-label": `Permission mode: ${t.mode}.${t.protection ? " " + t.protection + "." : ""} Change mode`, disabled: mirror,
+    title: mirror ? "Take control to change the mode" : [t.protection, ...Object.values(modeTips)].filter(Boolean).join(" · "),
     onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, ["Restricted", "Project", "Turbo"].map((x) => ({
       label: modeTips[x], checked: x === t.mode,
       onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); },
@@ -419,7 +415,7 @@ function renderTitle(p: Pane, t: any) {
     { label: "Show changes", onClick: () => { p.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
     "sep",
     { heading: "Priority" },
-    ...["Critical", "Normal", "Low"].map((x) => ({ label: x, checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
+    ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
     waitTargets.length > 0 && { heading: "Wait for another tab to finish" },
     ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
     "sep",
@@ -467,12 +463,13 @@ function renderTitle(p: Pane, t: any) {
   }
   for (const w of t.waitFor) p.holds.append(h("span", { class: `hold dependency ${w.satisfied ? "ok" : ""}` },
     `Waits for tab ${w.tab ?? "?"}${w.satisfied ? " · done" : ""}`, h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
-  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal")));
+  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal"),
+    t.stopUnconfirmed && h("button", { class: "link", title: "Use this only if the terminal shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId }) }, " Claude has stopped")));
   if (t.identityProblem) p.holds.append(h("span", { class: "hold billing" }, t.identityProblem));
   if (t.interrupted) p.holds.append(h("span", { class: "hold restart" }, t.interruptedNote ?? "Interrupted by restart"));
   if (t.suggestions?.length && !t.waitFor.length) for (const s of t.suggestions)
     p.holds.append(h("span", { class: "hold suggestion" }, `Related to tab ${s.tab}: ${s.reason}`, h("button", { class: "link", onclick: () => act("waitFor", { missionId: t.missionId, onMissionId: s.missionId, viewId: t.viewId }) }, " Wait for it")));
-  if (others.length === 0 && !t.hooks && t.runId) p.holds.append(h("span", { class: "hold muted" }, "Waiting for Claude Code to report in…"));
+  if (t.runId && !t.identityVerified && !t.identityProblem) p.holds.append(h("span", { class: "hold muted" }, t.hooks ? "Waiting for Claude Code to confirm the conversation… nothing is sent until it does" : "Waiting for Claude Code to report in…"));
 }
 
 function editTitle(p: Pane, t: any) {
@@ -500,6 +497,18 @@ async function removeFromList(t: any) {
   });
 }
 
+function instructionsBlock(r: any): Node {
+  const d = r.data ?? { files: [], limits: [] };
+  const badge: Record<string, string> = { "confirmed loaded": "ok", excluded: "", "not loaded": "bad", pending: "", detected: "", unknown: "warn" };
+  return h("div", { class: "instructions" },
+    h("h3", null, "Project instructions (CLAUDE.md, AGENTS.md)"),
+    d.files.length === 0 ? h("p", { class: "muted small" }, "No instruction files found for this project.") :
+      h("table", { class: "kv" }, ...d.files.map((f: any) => h("tr", null,
+        h("td", null, h("span", { class: `badge ${badge[f.status] ?? ""}` }, f.status)),
+        h("td", null, h("div", { class: "small mono" }, f.path), h("div", { class: "muted small" }, `${f.scope} · ${f.explanation}`))))),
+    ...d.limits.map((l: string) => h("p", { class: "muted small" }, l)));
+}
+
 async function showDetails(t: any) {
   const r = await call<any>("missionDetails", { missionId: t.missionId });
   const d = r.data;
@@ -508,7 +517,7 @@ async function showDetails(t: any) {
     h("table", { class: "kv" },
       ...[["Title", d.title], ["Project", d.project], ["Account", d.account], ["Conversation", d.conversationId ?? "not started"], ["Created", new Date(d.created).toLocaleString()], ["Last active", new Date(d.lastActive).toLocaleString()]]
         .map(([k, v]) => h("tr", null, h("th", null, k), h("td", null, v)))),
-    t.instructions?.length > 0 && h("div", null, h("h3", null, "Instructions Claude loaded"), ...t.instructions.map((i: any) => h("div", { class: "small" }, `${i.scope}: ${i.path}`, h("span", { class: "muted" }, ` (${i.reason})`)))),
+    instructionsBlock(await call<any>("instructions", { missionId: t.missionId })),
     h("h3", null, "Messages"),
     h("div", { class: "list" }, ...d.queue.map((q: any) => h("div", { class: "row" }, h("span", { class: "badge" }, q.state), h("span", { class: "grow pre" }, q.text))))), { wide: true });
 }
@@ -523,7 +532,7 @@ function renderQueue(p: Pane, t: any) {
       h("span", { class: "grow ellipsis", title: q.preview }, q.preview));
     const mirror = t.role === "Mirror";
     if (q.state === "DeliveryUncertain") put(row,
-      h("button", { disabled: mirror, dataset: { fk: "q-sent-" + q.id }, onclick: () => act("resolveDelivery", { queueId: q.id, choice: "sent", viewId: t.viewId }) }, "It was sent"),
+      h("button", { disabled: mirror, dataset: { fk: "q-sent-" + q.id }, title: "Records that you saw it arrive. Its result stays unknown; nothing is sent again.", onclick: () => act("resolveDelivery", { queueId: q.id, choice: "sent", viewId: t.viewId }) }, "It was sent"),
       h("button", { disabled: mirror, dataset: { fk: "q-resend-" + q.id }, onclick: () => act("resolveDelivery", { queueId: q.id, choice: "resend", viewId: t.viewId }) }, "Send again"),
       h("button", { disabled: mirror, dataset: { fk: "q-discard-" + q.id }, onclick: () => act("resolveDelivery", { queueId: q.id, choice: "discard", viewId: t.viewId }) }, "Discard"));
     else if (["Approved", "Draft", "Blocked"].includes(q.state)) put(row,
@@ -626,6 +635,7 @@ function renderWork() {
     p.root.classList.toggle("hidden", t.viewId !== activeViewId);
     p.term.leaseGen = t.leaseGen;
     if (p.term.term.options.screenReaderMode !== !!S.settings.screenReader) p.term.term.options.screenReaderMode = !!S.settings.screenReader;
+    p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14 });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");
     p.root.classList.toggle("turbo", t.turbo);
@@ -676,14 +686,54 @@ function toggleDrawer() {
   if (drawer.classList.contains("hidden")) openDrawer(); else closeDrawer();
 }
 
-function noticeAction(n: any) {
-  const [kind, arg] = (n.action ?? "").split(":");
-  const tabFor = (mid: string) => S.tabs.find((t: any) => t.missionId === mid);
+async function goToMission(missionId: string) {
+  const t = S.tabs.find((x: any) => x.missionId === missionId);
+  if (t) { activate(t.viewId); return t; }
+  await call("openMission", { missionId });
+  return null;
+}
+
+async function openFileLink(missionId: string, text: string, anchor?: HTMLElement) {
+  const r = await call<any>("resolveFileLink", { missionId, text });
+  const d = r.data;
+  if (!d) { if (!r.ok) toast(r.error ?? "Could not open this file.", "failure"); return; }
+  if (d.none) { toast(d.message); return; }
+  if (d.ambiguous) {
+    openMenu(anchor ?? document.body, [{ heading: "Several files have this name. Choose one:" },
+      ...d.ambiguous.map((p: string) => ({ label: p, onClick: () => openFileLink(missionId, p, anchor) }))]);
+    return;
+  }
+  if (d.choose) {
+    openMenu(anchor ?? document.body, [{ heading: `${d.path}: which change?` },
+      ...d.choose.map((c: any) => ({
+        label: `${new Date(c.at).toLocaleTimeString()} · +${c.added} −${c.removed}${c.latest ? " · latest" : ""}${c.attribution === "confirmed" ? "" : " · possibly this session"}`,
+        onClick: () => call("openChange", { changeId: c.id, missionId }),
+      }))]);
+  }
+}
+
+function noticeAction(n: any, anchor?: HTMLElement) {
+  const action: string = n.action ?? "";
+  const [kind, arg] = action.split(":");
+  const rest = action.slice(kind.length + 1 + (arg?.length ?? 0) + 1);
   switch (kind) {
-    case "open": case "draft": case "delivery": case "changes": {
-      const t = tabFor(arg);
-      if (t) activate(t.viewId); else call("openMission", { missionId: arg });
+    case "open": case "draft": goToMission(arg); break;
+    case "delivery": {
+      const t = S.tabs.find((x: any) => (x.queue ?? []).some((q: any) => q.id === arg));
+      goToMission(t?.missionId ?? n.missionId).then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-fk="q-sent-${arg}"]`)?.focus()));
       break;
+    }
+    case "changes": goToMission(arg).then((t) => { if (t) call("layout", { viewId: t.viewId, changesOpen: true }); }); break;
+    case "file": if (rest) openFileLink(arg, rest, anchor); break;
+    case "coordinate": {
+      const other = S.tabs.find((x: any) => x.missionId === rest);
+      openMenu(anchor ?? document.body, [
+        { label: `Go to Tab ${other?.tabNumber ?? "?"} (the first writer)`, onClick: () => goToMission(rest) },
+        { label: `Review Tab ${other?.tabNumber ?? "?"}'s changes`, onClick: () => goToMission(rest).then((t) => { if (t) call("layout", { viewId: t.viewId, changesOpen: true }); }) },
+        { label: `Make this tab wait for Tab ${other?.tabNumber ?? "?"}`, onClick: () => act("waitFor", { missionId: arg, onMissionId: rest }) },
+        { label: "Go to the waiting tab", onClick: () => goToMission(arg) },
+      ]);
+      return;
     }
     case "handover-open": call("handover.open", { projectId: arg }); break;
     case "reclaim": act("reclaim", { projectId: arg }); break;
@@ -712,7 +762,7 @@ function renderDrawer() {
       h("div", null, n.sentence),
       n.detail && h("details", null, h("summary", null, "Details"), h("pre", { class: "small" }, n.detail)),
       h("div", { class: "actions" },
-        n.actionLabel && !n.resolved && h("button", { class: "primary", dataset: { fk: "n-go-" + n.id }, onclick: () => noticeAction(n) }, n.actionLabel),
+        n.actionLabel && !n.resolved && h("button", { class: "primary", dataset: { fk: "n-go-" + n.id }, onclick: (e: MouseEvent) => noticeAction(n, e.currentTarget as HTMLElement) }, n.actionLabel),
         !n.resolved && h("button", { dataset: { fk: "n-x-" + n.id }, onclick: () => call("notices.resolve", { id: n.id }) }, "Dismiss"))));
   }
   drawer.append(list);
@@ -798,17 +848,48 @@ on("state", (m) => {
   }
   renderAll();
 });
-on("out", (m) => { for (const p of panes.values()) p.term.output(m.runId, m.seq, m.data); });
+on("out", (m) => { for (const p of panes.values()) p.term.output(m.runId, m.first ?? m.seq, m.seq, m.lens, m.data); });
 on("exit", (m) => { for (const p of panes.values()) p.term.exited(m.runId, m.code); });
 on("toast", (m) => toast(`${m.notice.headline}: ${m.notice.sentence}`, m.notice.kind));
 on("change", () => { const p = activeViewId ? panes.get(activeViewId) : null; if (p) loadChanges(p); });
 on("draftChanged", () => {  });
+let lastInteraction = Date.now();
+for (const ev of ["keydown", "pointerdown", "wheel", "input"]) window.addEventListener(ev, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
+let pendingNav: { viewId: string; el: HTMLElement; timer: number } | null = null;
+export function busyReason(): string | null {
+  if (document.querySelector(".modal, .menu")) return "a dialog is open";
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return "you are selecting text";
+  const a = document.activeElement as HTMLElement | null;
+  if (a && (a.isContentEditable || a.tagName === "TEXTAREA" || a.tagName === "INPUT" || a.closest?.(".cm-editor, .xterm"))) {
+    if (Date.now() - lastInteraction < 1500) return "you are typing";
+  }
+  return null;
+}
 on("navigate", (m) => {
   const t = S?.tabs.find((x: any) => x.missionId === m.missionId);
   if (!t || t.viewId === activeViewId) return;
-  const el = h("div", { class: "toast info" }, m.message, " ", h("button", { class: "link", onclick: () => { activate(t.viewId); el.remove(); } }, `Go to tab ${t.number}`));
+  if (pendingNav) { clearInterval(pendingNav.timer); pendingNav.el.remove(); pendingNav = null; }
+  const idle = Math.max(0, Number(S.settings.idleNavigateSeconds) || 0);
+  const status = h("span", { class: "muted small" });
+  const finish = () => { if (pendingNav) { clearInterval(pendingNav.timer); pendingNav.el.remove(); pendingNav = null; } };
+  const el = h("div", { class: "toast info", role: "status" }, m.message, " ", status, " ",
+    h("button", { class: "link", onclick: () => { finish(); activate(t.viewId); } }, idle > 0 ? "Go now" : `Go to tab ${t.number}`),
+    h("button", { class: "link", onclick: finish }, "Stay here"));
   toasts.append(el);
-  setTimeout(() => el.remove(), 12000);
+  const started = Date.now();
+  const timer = window.setInterval(() => {
+    if (!S?.tabs.some((x: any) => x.viewId === t.viewId) || activeViewId === t.viewId) { finish(); return; }
+    if (idle === 0) { if (Date.now() - started > 15000) finish(); return; }
+    const quietFor = (Date.now() - Math.max(lastInteraction, started)) / 1000;
+    const why = busyReason();
+    if (why) { status.textContent = `· waiting because ${why}`; return; }
+    const left = Math.ceil(idle - quietFor);
+    if (left > 0) { status.textContent = `· switching to tab ${t.number} in ${left}s`; return; }
+    finish();
+    activate(t.viewId);
+  }, 500);
+  pendingNav = { viewId: t.viewId, el, timer };
 });
 on("command", (m) => {
   if (m.name === "finder") openFinder(S, toast, focusActive);

@@ -3,10 +3,6 @@ using System.Security.Principal;
 
 namespace AgentsToTabs.Core.Storage;
 
-/// <summary>
-/// Application-owned storage under the Windows user's local application data folder.
-/// Separate areas for runtime, profiles, renderer data, draft exchange, blobs and diagnostics.
-/// </summary>
 public sealed class AppPaths
 {
     public string Root { get; }
@@ -32,17 +28,31 @@ public sealed class AppPaths
     public string ProfileRuntimeDir(string accountId) => Path.Combine(Profiles, accountId, "runtime");
     public string AccountBlobs(string accountId) => Path.Combine(Blobs, accountId);
 
-    public void EnsureCreated(bool harden = true)
+    public string? EnsureCreated(bool harden = true)
     {
-        foreach (var d in new[] { Root, Data, Profiles, Renderer, Exchange, Blobs, Diagnostics, Runtime, Keys, Staging })
+        Directory.CreateDirectory(Root);
+        if (harden && !(TryHarden(Root) && SafeIsPrivate(Root)))
+            return $"The data folder {Root} could not be limited to your Windows account, so other users of this PC might read your drafts and history.";
+        foreach (var d in new[] { Data, Profiles, Renderer, Exchange, Blobs, Diagnostics, Runtime, Keys, Staging })
             Directory.CreateDirectory(d);
-        if (harden) TryHarden(Root);
+        if (harden && !SafeIsPrivate(Root))
+            return $"The data folder {Root} lost its private permissions while it was being prepared.";
+        return null;
     }
 
-    /// <summary>
-    /// Restricts the app folder to the current user and SYSTEM (inheritance removed).
-    /// Administrators and same-user processes are not excluded; this denies other ordinary Windows users.
-    /// </summary>
+    public static bool SafeIsPrivate(string dir)
+    {
+        try { return IsPrivate(dir); }
+        catch { return false; }
+    }
+
+    public FileStream? TryLockInstance()
+    {
+        try { return new FileStream(Path.Combine(Root, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     public static bool TryHarden(string dir)
     {
         try
@@ -65,7 +75,6 @@ public sealed class AppPaths
         }
     }
 
-    /// <summary>Returns true when no principal other than the current user, SYSTEM or Administrators has access.</summary>
     public static bool IsPrivate(string dir)
     {
         var sec = new DirectoryInfo(dir).GetAccessControl();

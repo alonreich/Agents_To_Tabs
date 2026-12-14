@@ -6,6 +6,19 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- History blames a session only for edits it really finished; a terminal link to a file with several versions lets you pick one.
+- Website and Git access now match their labels: sending and uploading need a "send" grant, and Git push only goes to the project's own remote.
+- Protection is shown as active only after Claude Code proves it; queued work starts by itself and says why when it cannot.
+- A second tab can no longer overwrite a file the first tab is still editing.
+- A message is marked as delivered only when Claude received exactly that text; Stop keeps the queue closed until Claude confirms.
+- Reopening a tab no longer loses or repeats terminal output.
+- Two profiles signed in to the same account now share one usage meter; a changed sign-in pauses work until you confirm.
+- Older conversations from outside the app open as a copy unless they are clearly yours and idle.
+- Notepad++ sync keeps every save, shows both versions on conflict and tells you when the file was removed.
+- The storage budget now counts everything the app keeps and is never exceeded.
+- The mode you pick is the mode that runs; Turbo shows each action in the bell, with secrets hidden.
+- Settings take effect: reopen tabs, switch after quiet time with "Go now", live editor font and wrap, priority explanations.
+- The app refuses to start if its data folder cannot be kept private, and only runs once per data folder.
 - Undo of a whole prompt now keeps your own edits made between two AI edits, and refuses when an earlier version was never recorded.
 - Undo stops and puts files back if one file fails; it never writes outside the project folder.
 - One account no longer sees another account's session titles or terminal output.
@@ -20,6 +33,10 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 - Removing the last account goes back to setup instead of failing.
 
 ### Added
+- Undo selected lines, restore a whole file, and save named checkpoints.
+- Handover file with full goals, queued text, checks that ran, and fields to fill what is missing; continuation text for the selected sessions.
+- Setup shows whether Claude Code is ready, who pays for each account, and how to sign in.
+- Session details shows whether CLAUDE.md and AGENTS.md were really loaded.
 - Undo for removing a queued message (button or Alt+Z), "Dismiss all" for notifications, "Select all" in transfers.
 - "Copy & go" delivers a note to the other tab and puts it on the clipboard.
 - Mode menu, Start with Windows checkbox, clearer tray menu (Open, Pause all, Resume all, Exit).

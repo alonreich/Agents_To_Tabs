@@ -23,8 +23,57 @@ public partial class App : Application
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
-    private static readonly string? DataRootOverride =
-        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AGENTSTOTABS_DATA")) ? null : Environment.GetEnvironmentVariable("AGENTSTOTABS_DATA");
+    private static readonly string LocationPointer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentsToTabs.location");
+
+    private static string? _dataRootOverride = ReadDataRootOverride();
+    private static string? DataRootOverride => _dataRootOverride;
+
+    private static string? ReadDataRootOverride()
+    {
+        var env = Environment.GetEnvironmentVariable("AGENTSTOTABS_DATA");
+        if (!string.IsNullOrWhiteSpace(env)) return env;
+        try { return File.Exists(LocationPointer) && File.ReadAllText(LocationPointer).Trim() is { Length: > 0 } p && Directory.Exists(p) ? p : null; }
+        catch { return null; }
+    }
+
+    private Coordinator? CreateCoordinator(bool quiet)
+    {
+        while (true)
+        {
+            try
+            {
+                return new Coordinator(new CoordinatorOptions
+                {
+                    Paths = new AgentsToTabs.Core.Storage.AppPaths(DataRootOverride),
+                    HookExePath = Path.Combine(AppContext.BaseDirectory, "agentstotabs-hook.exe"),
+                });
+            }
+            catch (InstanceLockedException) when (quiet)
+            {
+                return null;
+            }
+            catch (StorageNotPrivateException) when (quiet)
+            {
+                return null;
+            }
+            catch (InstanceLockedException ex)
+            {
+                MessageBox.Show(ex.Message, "Agents To Tabs", MessageBoxButton.OK, MessageBoxImage.Information);
+                return null;
+            }
+            catch (StorageNotPrivateException ex)
+            {
+                var choice = MessageBox.Show(ex.Message + "\n\nNothing private was saved there.\n\nYes: choose another folder that only you can use.\nNo: exit.",
+                    "Agents To Tabs · private storage", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                if (choice != MessageBoxResult.Yes) return null;
+                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a private folder for Agents To Tabs data" };
+                if (dlg.ShowDialog() != true) return null;
+                var chosen = Path.Combine(dlg.FolderName, "AgentsToTabs");
+                try { File.WriteAllText(LocationPointer, chosen); } catch { }
+                _dataRootOverride = chosen;
+            }
+        }
+    }
 
     private static string UserScope => (WindowsIdentity.GetCurrent().User?.Value ?? "user") + (DataRootOverride is null ? "" :
         "-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(DataRootOverride).ToUpperInvariant())))[..12]);
@@ -39,7 +88,6 @@ public partial class App : Application
         _single = new Mutex(true, $"Local\\AgentsToTabs-{UserScope}", out var first);
         if (!first)
         {
-            // Duplicate launch: restore the existing window and account; never create another runtime.
             SignalPrimary(startup ? "startup" : "activate");
             Shutdown();
             return;
@@ -52,13 +100,13 @@ public partial class App : Application
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Log("domain", args.ExceptionObject as Exception);
 
-        // AGENTSTOTABS_DATA: optional alternate data root (isolated test runs). Default: %LOCALAPPDATA%\AgentsToTabs.
-        Coordinator = new Coordinator(new CoordinatorOptions
+        var created = CreateCoordinator(quiet: startup);
+        if (created is null)
         {
-            Paths = new AgentsToTabs.Core.Storage.AppPaths(DataRootOverride),
-            HookExePath = Path.Combine(AppContext.BaseDirectory, "agentstotabs-hook.exe"),
-        });
-        // Honor the Never veto even if Windows or an old registration launched us at sign-in.
+            Shutdown();
+            return;
+        }
+        Coordinator = created;
         if (startup)
         {
             var settings = LoadSettingsQuick();
@@ -99,7 +147,6 @@ public partial class App : Application
         MainWin.RestoreChildWindows();
     }
 
-    /// <summary>Explicit complete exit: stop admissions, pause queues, checkpoint, graceful shutdown, then release everything.</summary>
     public async Task ExitCompletely()
     {
         if (ExitRequested) return;
@@ -114,10 +161,6 @@ public partial class App : Application
         Shutdown();
     }
 
-    /// <summary>
-    /// Owner-confirmed "remove all app data": unregisters startup and deletes the app data folder once this process
-    /// (and its WebView2 children, which lock renderer files) has exited. Only a recognized app data root is removed.
-    /// </summary>
     private void ScheduleDataFolderRemoval()
     {
         try
@@ -172,7 +215,6 @@ public partial class App : Application
         }, ct);
     }
 
-    /// <summary>Per-user sign-in launch (HKCU Run). Removed whenever the setting or the Never veto turns it off.</summary>
     public static void ApplyStartupRegistration(bool enabled)
     {
         if (DataRootOverride is not null) return;

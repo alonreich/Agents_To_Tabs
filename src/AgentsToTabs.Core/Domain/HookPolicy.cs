@@ -21,10 +21,10 @@ public sealed class PolicyContext
     public required string ProjectRoot { get; init; }
     public IReadOnlyList<Grant> Grants { get; init; } = [];
     public string? Cwd { get; init; }
-    /// <summary>Read-only runtime locations tools may need (scratch space, Claude's config dir).</summary>
     public IReadOnlyList<string> RuntimeReadRoots { get; init; } = [];
     public IReadOnlyList<string> RuntimeWriteRoots { get; init; } = [];
     public IReadOnlyList<string> TrustedDownloadHosts { get; init; } = DefaultDownloadHosts;
+    public IReadOnlyDictionary<string, string> GitRemotes { get; init; } = new Dictionary<string, string>();
 
     public static readonly string[] DefaultDownloadHosts =
     [
@@ -39,11 +39,6 @@ public sealed class PolicyContext
         new[] { ProjectRoot }.Concat(Grants.Where(g => g.Kind == "folder" && g.Write).Select(g => g.Target)).Concat(RuntimeWriteRoots);
 }
 
-/// <summary>
-/// PreToolUse decisions. Project Mode: allow verified in-scope work, deny the rest quietly with a reason
-/// (policy-enforced, not an OS sandbox). Restricted: allow verified reads, defer everything else to the
-/// native permission prompt. Turbo: no workspace decision (evidence only).
-/// </summary>
 public static partial class HookPolicy
 {
     private static readonly HashSet<string> ReadTools = new(StringComparer.OrdinalIgnoreCase) { "Read", "Glob", "Grep", "LS", "NotebookRead" };
@@ -105,7 +100,6 @@ public static partial class HookPolicy
             return Refuse(ctx, $"Tool server {server}", "Tool servers cannot be contained", $"a trusted grant for mcp:{server}", null);
         }
 
-        // Unknown tool: Restricted defers to native prompt; Project denies what cannot be verified.
         return Refuse(ctx, $"Tool {toolName}", "Unrecognized tool cannot be verified", "a trusted grant for this tool", null);
     }
 
@@ -134,7 +128,6 @@ public static partial class HookPolicy
         var segments = SegmentSplit().Split(command).Where(s => s.Length > 0).ToList();
         var allGit = segments.Count > 0 && segments.All(s => s.TrimStart().StartsWith("git ", StringComparison.OrdinalIgnoreCase) || s.Trim().Equals("git", StringComparison.OrdinalIgnoreCase));
 
-        // Paths referenced by the command must stay inside readable roots; redirection targets inside writable roots.
         var readRoots = ctx.ReadRoots().ToList();
         var writeRoots = ctx.WriteRoots().ToList();
         var writes = new List<string>();
@@ -164,15 +157,23 @@ public static partial class HookPolicy
             if (!v.Inside) return Refuse(ctx, $"Changing directory to {Short(v.Canonical ?? target)}", v.Reason, "access to that folder", "stay inside the project");
         }
 
-        // Git: delegated to Claude's own workflow and project rules (including destructive Git) within approved scope.
-        if (allGit) return new(ctx.Mode == PermissionMode.Restricted ? Verdict.NoDecision : Verdict.Allow, IsGit: true, WritePaths: writes);
+        if (allGit)
+        {
+            foreach (var seg in segments)
+                if (CheckGit(seg, ctx) is { } refusal) return refusal with { IsGit = true };
+            return new(ctx.Mode == PermissionMode.Restricted ? Verdict.NoDecision : Verdict.Allow, IsGit: true, WritePaths: writes);
+        }
 
-        // Network: deny unfamiliar destinations in Project Mode; direction cannot be proven from a command.
+        var sending = Regex.IsMatch(lower, @"(-x\s*(post|put|patch)|--data|-d\s|--upload|-t\s|-f\s|--form|-method\s+(post|put|patch)|-infile|--post-file|--post-data|\bscp\b|\bsftp\b)");
+        var follows = Regex.IsMatch(lower, @"(\s-l\b|--location|-maximumredirection)");
         foreach (Match m in UrlHost().Matches(command))
         {
             var host = m.Groups[1].Value.Split(':')[0];
-            if (!IsTrustedHost(host, ctx, "download") || Regex.IsMatch(lower, @"(-x\s*post|--data|-d\s|--upload|-t\s|-f\s|-method\s+(post|put))"))
-                return Refuse(ctx, $"Network access to {host}", "Destination or direction not approved", $"a Download grant for {host}", "ask the owner to allow this site in the tab's More › Folder & website access");
+            if (sending && follows)
+                return Refuse(ctx, $"Sending to {host} with redirects", "A redirect could send the data to another site, which cannot be verified", "remove the redirect option", null);
+            if (!IsTrustedHost(host, ctx, sending ? "send" : "download"))
+                return Refuse(ctx, $"{(sending ? "Sending data to" : "Downloading from")} {host}", sending ? "Sending to this site is not approved" : "Destination not approved",
+                    sending ? $"a \"May send / upload\" grant for {host}" : $"a Download grant for {host}", "ask the owner to allow this site in the tab's More › Folder & website access");
         }
         var first = segments.Select(s => s.TrimStart().Split(' ')[0].ToLowerInvariant()).ToList();
         if (first.Any(f => NetworkCommands.Contains(Path.GetFileNameWithoutExtension(f))) && UrlHost().Matches(command).Count == 0)
@@ -183,11 +184,52 @@ public static partial class HookPolicy
         return new(ctx.Mode == PermissionMode.Restricted ? Verdict.NoDecision : Verdict.Allow, WritePaths: writes);
     }
 
+    private static bool Sends(Grant g) => g.Direction is "send" or "upload";
+
     private static bool IsTrustedHost(string host, PolicyContext ctx, string direction) =>
         host.Length > 0 && (
-            ctx.TrustedDownloadHosts.Any(h => host.Equals(h, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase)) && direction == "download"
-            || ctx.Grants.Any(g => g.Kind == "network" && (g.Direction ?? "download") == direction &&
+            direction == "download" && ctx.TrustedDownloadHosts.Any(h => host.Equals(h, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase))
+            || ctx.Grants.Any(g => g.Kind == "network" && (direction == "download" || Sends(g)) && !g.Target.Contains('/') &&
                 (host.Equals(g.Target, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + g.Target, StringComparison.OrdinalIgnoreCase))));
+
+    private static bool IsTrustedRemote(string canonical, PolicyContext ctx, string direction) =>
+        IsTrustedHost(GitRemotes.Host(canonical), ctx, direction)
+        || ctx.Grants.Any(g => g.Kind == "network" && (direction == "download" || Sends(g)) && g.Target.Contains('/')
+            && GitRemotes.Canonical("https://" + g.Target.Trim().TrimEnd('/')) == canonical);
+
+    private static readonly HashSet<string> GitDownload = new(StringComparer.OrdinalIgnoreCase) { "fetch", "pull", "clone", "ls-remote" };
+
+    private static PolicyResult? CheckGit(string segment, PolicyContext ctx)
+    {
+        var words = Token().Matches(segment).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value).Skip(1).ToList();
+        var i = 0;
+        while (i < words.Count && words[i].StartsWith('-'))
+            i += words[i] is "-C" or "-c" or "--git-dir" or "--work-tree" ? 2 : 1;
+        if (i >= words.Count) return null;
+        var sub = words[i].ToLowerInvariant();
+        var args = words.Skip(i + 1).ToList();
+        if (sub == "remote" && args.FirstOrDefault(a => !a.StartsWith('-')) is { } op && op is "add" or "set-url" or "rename" or "remove" or "rm")
+            return Refuse(ctx, "Changing a Git remote", "Git destinations are approved per remote", "the owner's approval for the new remote", "ask the owner to change the remote");
+        if (sub == "submodule" && args.Any(a => a is "update" or "add" or "sync")) sub = "fetch";
+        if (sub != "push" && !GitDownload.Contains(sub)) return null;
+        var direction = sub == "push" ? "send" : "download";
+        var positional = args.Where(a => !a.StartsWith('-')).ToList();
+        string? canonical = null;
+        var explicitUrl = positional.FirstOrDefault(a => a.Contains("://") || Regex.IsMatch(a, @"^[^@\s]+@[^:\s]+:"));
+        if (explicitUrl is not null) canonical = GitRemotes.Canonical(explicitUrl);
+        else if (positional.FirstOrDefault() is { } name && ctx.GitRemotes.TryGetValue(name, out var named)) canonical = named;
+        else if (positional.Count == 0 || sub == "clone") canonical = ctx.GitRemotes.TryGetValue("origin", out var o) ? o : ctx.GitRemotes.Count == 1 ? ctx.GitRemotes.Values.First() : null;
+        else if (ctx.GitRemotes.TryGetValue("origin", out var fallback)) canonical = fallback;
+        if (canonical is null)
+            return Refuse(ctx, $"git {sub}", "The Git destination could not be identified", "a configured remote or an approved address", null);
+        var configured = explicitUrl is null && ctx.GitRemotes.Values.Contains(canonical);
+        if (direction == "download" && (configured || IsTrustedRemote(canonical, ctx, "download"))) return null;
+        if (direction == "send" && IsTrustedRemote(canonical, ctx, "send")) return null;
+        return Refuse(ctx, direction == "send" ? $"git push to {canonical}" : $"git {sub} from {canonical}",
+            direction == "send" ? "Sending to this repository is not approved" : "This repository is not one of the project's remotes",
+            direction == "send" ? $"a \"May send / upload\" grant for {canonical}" : $"a Download grant for {GitRemotes.Host(canonical)}",
+            direction == "send" ? "ask the owner to allow sending to this repository in More › Folder & website access" : null);
+    }
 
     private static bool LooksLikeAbsolutePath(string t) =>
         t.Length >= 3 && (char.IsLetter(t[0]) && t[1] == ':' && (t[2] == '\\' || t[2] == '/'))

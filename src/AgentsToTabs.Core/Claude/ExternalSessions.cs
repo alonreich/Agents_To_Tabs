@@ -6,20 +6,19 @@ public sealed record ExternalSession(
     string SessionId, string? Cwd, string? FirstPrompt, DateTimeOffset? Started, DateTimeOffset LastWrite,
     string TranscriptPath, string? OwnerAccountUuid, bool PossiblyActive, string? GitBranch, string? Version);
 
-/// <summary>
-/// Versioned, read-only adapter over local Claude Code transcripts in an authorized profile's configuration
-/// directory. Opens files with shared read access, reads only the head for metadata, never writes.
-/// Adapter version 1 understands the JSONL layout of Claude Code 2.1.x.
-/// </summary>
 public static class ExternalSessions
 {
     public const int AdapterVersion = 1;
     public static readonly TimeSpan ActiveWindow = TimeSpan.FromMinutes(3);
 
+    public static bool Quiet(DateTimeOffset lastWrite, DateTimeOffset now) => now - lastWrite >= ActiveWindow;
+
+    public static string Ownership(string? profileUuid, string? ownerUuid) =>
+        profileUuid is null || ownerUuid is null ? "unknown" : profileUuid.Equals(ownerUuid, StringComparison.OrdinalIgnoreCase) ? "verified" : "different";
+
     public static string DefaultConfigDir() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
 
-    /// <summary>The verified account UUID of a profile, read from its non-secret account metadata.</summary>
     public static string? ProfileAccountUuid(string? configDir)
     {
         var candidates = configDir is null
@@ -130,7 +129,6 @@ public static class ExternalSessions
         };
         if (text is null) return null;
         text = text.Trim();
-        // Skip injected command/system wrappers.
         if (text.StartsWith('<')) return null;
         return text.Length > 300 ? text[..300] : text;
     }

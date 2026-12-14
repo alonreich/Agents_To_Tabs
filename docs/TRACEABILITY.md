@@ -1,6 +1,6 @@
 # Traceability checklist
 
-Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. Tests live in `test/AgentsToTabs.Tests` (138 passing, 2 live tests reported as skipped unless `AGENTSTOTABS_LIVE=1`) and `test/ui` (10 renderer checks).
+Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. Tests live in `test/AgentsToTabs.Tests` (182 passing, 2 live tests reported as skipped unless `AGENTSTOTABS_LIVE=1`) and `test/ui` (10 renderer checks).
 
 ## Decisions
 
@@ -107,5 +107,25 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | 50 Search scope | I | current account by default, *All accounts* labelled |
 | 52 Downgrades | I | release MSI blocks downgrades |
 | 55 Test report | V | live tests report as skipped; junction fallback replaces the early return |
-| 03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56 | O | need a fake CLI/terminal harness, a second Windows user or VM, or a product decision; see `docs/CAPABILITIES.md` |
+| 03 Wrong blame | V | `F03_OnlyACompletedWriteWithMatchingContentIsConfirmed`, `F03_FailedWriteIsNotEvidence` |
+| 09 Website and Git labels | V | `F09_GitPushNeedsSendGrantForThatRemote`, `F09_RemoteChangesAndUnknownDestinationsAreRefused`, `F09_DownloadGrantDoesNotAllowSending` |
+| 10 Protection shown before verified | V | `F10_ProtectionRequiresHelperAndCapabilities`, `F10_ProtectionIsVerifiedOnlyAfterAHookArrives` |
+| 11 First writer loses protection | V | `F11_SecondWriterIsHeldEvenWhenFirstIsNotBusy` |
+| 19 Similar prompt looks delivered | V | `F19_SimilarPromptDoesNotMarkDeliveryAndOrphansNothing`, `F19_OtherConversationDoesNotMarkDelivery`, `F19_ExactTextInSameConversationIsDelivered`, `F19_UnacknowledgedSendBecomesUncertainAndManualSentIsResultUnknown` |
+| 20 Stop races a send | V | `F20_StopWithoutProofKeepsQueueClosed`, `F20_UserCanConfirmStopOnlyWithACleanPrompt` |
+| 23 Reconnect drops output | V | renderer "23" checks (delayed snapshot, duplicate, skipped batch, one eviction marker), `F23_EvictedResyncReturnsEverythingRetained` |
+| 25 Resume waits forever | V / I | `F25_QueuedWorkWithoutAProcessIsStartedAutomatically`, `F25_AutoStartFailureIsVisibleNotSilent`, `F25_ReadySendWaitsForVerifiedIdentityThenDispatches`; transfer receive with a real CLI is I |
+| 28 Shared allowance | V | `F28_SharedSignInSharesUsage`, `F28_IdentityChangeHoldsWorkAndClearsUsage` |
+| 30 Handoff file | V | `F30_HandoverCarriesFullGoalOwnerNotesAndQueuedText`, `F30_MissingFactsAreMarkedUnknown` |
+| 34 External session looks free | V | `F34_OwnershipAndQuietAreExplicit`, `F34_ResumeOfUnverifiedConversationIsRefusedButCopyIsAllowed` |
+| 37 Notepad++ sync | V / I | `F37_ExchangeDecodingHandlesBomsAndRejectsBrokenUtf8`; live Notepad++ save/delete is I |
+| 38 Storage budget | V | `F38_StorageCountsEveryCategoryAndStopsCaptureAtTheLimit`, `F38_ReservationsWithinBudgetSucceed` |
+| 40 History link version | V | `F40_FileLinkOffersAChoiceWhenSeveralVersionsExist` |
+| 46 Turbo bell | V | `F46_TurboKeepsOneNoticePerActionWithRedaction` |
+| 47 Mode mismatch | V | `F47_TurboIsNotLaunchedWithoutApproval`, `F47_ModeChangeWhileStoppedReportsNextStart` |
+| 49 Setup without a working session | V / I | `F49_ApiKeyShapeIsCheckedBeforeSaving`, `F49_SignInStateDistinguishesNotSignedIn`, `F10_ProtectionRequiresHelperAndCapabilities` (readiness); clean Windows profile run is I |
+| 51 Windows isolation | V / I | `F51_PrivateFolderAndSingleInstanceLock`, `F51_SecondCoordinatorOnSameDataIsRefused`; second Windows user needs a VM, I |
+| 53 Settings without effect | V / I | `F53_RestoreTabsSettingIsHonored` (both values); idle switch and live editor settings are I |
+| 54 Instruction evidence | V | `F54_InstructionStatusFollowsEvidence`, `F54_ExcludedAndDetectedWithoutRun` |
+| 56 Lines and checkpoints | V | `F56_CheckpointRestoresWholeFileAndExpires`, `F56_CheckpointApplyRefusesStalePreview`, `F56_SelectedLineUndoKeepsOtherLines` |
 

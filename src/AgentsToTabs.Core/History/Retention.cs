@@ -7,11 +7,6 @@ public sealed record CleanupReport(
     int ExpiredChanges, int EvictedChanges, int RemovedBlobs, long BytesBefore, long BytesAfter, long EffectiveLimit,
     bool EarlyExpiration, string? Cause, DateTimeOffset? OldestRemaining, DateTimeOffset? EvictedThrough, bool SkipNewCaptures);
 
-/// <summary>
-/// Seven-day ceiling (from original capture) plus an adaptive budget across all accounts and projects. Reclaims expired
-/// data first, then the oldest unprotected history, targeting ~85% of the reduced cap with hysteresis.
-/// Protected state (current drafts, queue, journals, manifest bases) is never sacrificed.
-/// </summary>
 public sealed class Retention
 {
     private readonly Db _db;
@@ -26,7 +21,54 @@ public sealed class Retention
         _paths = paths;
     }
 
-    public long UsedBytes() => _blobs.StoredBytes() + _db.FileBytes() + DirBytes(_paths.Diagnostics) + DirBytes(_paths.Staging);
+    public Func<IReadOnlySet<string>>? ActiveProjects { get; set; }
+    private long _usedCache = -1;
+    private long _limitCache = long.MaxValue;
+    private DateTimeOffset _cacheAt;
+    private readonly Lock _reserveLock = new();
+    public bool CaptureStopped { get; private set; }
+
+    public long UsedBytes() => Breakdown().Values.Sum();
+
+    public Dictionary<string, long> Breakdown() => new()
+    {
+        ["Change history and checkpoints"] = _blobs.StoredBytes(),
+        ["Database (sessions, queue, drafts, usage)"] = _db.FileBytes(),
+        ["Notepad++ exchange files"] = DirBytes(_paths.Exchange),
+        ["Session runtime files"] = DirBytes(Path.Combine(_paths.Profiles)) - ProfileCredentialBytes(),
+        ["Sign-in profiles (kept, never removed)"] = ProfileCredentialBytes(),
+        ["Handover backups"] = DirBytes(Path.Combine(_paths.Root, "handover-backups")),
+        ["Diagnostics"] = DirBytes(_paths.Diagnostics),
+        ["Temporary staging"] = DirBytes(_paths.Staging),
+    };
+
+    private long ProfileCredentialBytes()
+    {
+        try
+        {
+            return Directory.Exists(_paths.Profiles)
+                ? Directory.EnumerateDirectories(_paths.Profiles).Sum(d => DirBytes(Path.Combine(d, "claude")))
+                : 0;
+        }
+        catch { return 0; }
+    }
+
+    public bool TryReserve(long bytes, AppSettings s, DateTimeOffset now)
+    {
+        lock (_reserveLock)
+        {
+            if (_usedCache < 0 || now - _cacheAt > TimeSpan.FromMinutes(5))
+            {
+                _usedCache = UsedBytes();
+                _limitCache = EffectiveLimit(s);
+                _cacheAt = now;
+            }
+            if (_usedCache + bytes > _limitCache) { CaptureStopped = true; return false; }
+            _usedCache += bytes;
+            CaptureStopped = false;
+            return true;
+        }
+    }
 
     private static long DirBytes(string dir)
     {
@@ -41,7 +83,6 @@ public sealed class Retention
         long free;
         try { free = FreeSpaceProbe?.Invoke(_paths.Root) ?? new DriveInfo(Path.GetPathRoot(_paths.Root)!).AvailableFreeSpace; }
         catch { return limit; }
-        // Start reducing before the reserve is reached: keep (free - reserve) headroom for history at most.
         var headroom = free - s.LowSpaceReserveBytes;
         var used = UsedBytes();
         if (headroom < 0) return Math.Max(0, used + headroom);
@@ -53,12 +94,17 @@ public sealed class Retention
         var nowMs = now.ToUnixTimeMilliseconds();
         var before = UsedBytes();
         var expired = _db.Exec("DELETE FROM changes WHERE expires<=$n", ("$n", nowMs));
-        // A shortened user setting applies retroactively: nothing older than RetentionHours survives.
         var cutoff = now.AddHours(-s.RetentionHours).ToUnixTimeMilliseconds();
         expired += _db.Exec("DELETE FROM changes WHERE at<=$c", ("$c", cutoff));
-        _db.Exec("DELETE FROM draft_revs WHERE expires<=$n AND deliberate=0", ("$n", nowMs));
+        _db.Exec("""
+            DELETE FROM draft_revs WHERE expires<=$n
+              AND rev <> (SELECT MAX(r2.rev) FROM draft_revs r2 WHERE r2.draft_id = draft_revs.draft_id AND r2.deliberate = 1)
+              AND rev <> (SELECT MAX(r3.rev) FROM draft_revs r3 WHERE r3.draft_id = draft_revs.draft_id)
+            """, ("$n", nowMs));
         _db.Exec("DELETE FROM events WHERE expires<=$n", ("$n", nowMs));
-        _db.Exec("DELETE FROM usage_obs WHERE at<=$c", ("$c", now.AddDays(-8).ToUnixTimeMilliseconds()));
+        _db.Exec("DELETE FROM usage_obs WHERE at<=$c", ("$c", now.AddDays(-7).ToUnixTimeMilliseconds()));
+        foreach (var f in Directory.Exists(Path.Combine(_paths.Root, "handover-backups")) ? Directory.GetFiles(Path.Combine(_paths.Root, "handover-backups"), "*", SearchOption.AllDirectories) : [])
+            try { if (File.GetLastWriteTimeUtc(f) < now.UtcDateTime.AddHours(-s.RetentionHours)) File.Delete(f); } catch { }
         var removed = CollectBlobs(nowMs);
 
         var limit = EffectiveLimit(s);
@@ -82,17 +128,28 @@ public sealed class Retention
                 removed += CollectBlobs(long.MaxValue);
                 if (removed == 0 && batch.Count < 200) break;
             }
+            if (UsedBytes() > target && ActiveProjects?.Invoke() is { } active)
+            {
+                var idle = _db.Query("SELECT DISTINCT project_id FROM manifests WHERE hash IS NOT NULL", r => r.GetString(0)).Where(p => !active.Contains(p)).ToList();
+                foreach (var pid in idle)
+                {
+                    if (UsedBytes() <= target) break;
+                    _db.Exec("UPDATE manifests SET hash=NULL WHERE project_id=$p", ("$p", pid));
+                    removed += CollectBlobs(long.MaxValue);
+                    cause = (cause ?? "the storage limit") + " · saved bases of idle projects were released";
+                }
+            }
             try { _db.Checkpoint(); } catch { }
         }
         var oldest = _db.Query("SELECT MIN(at) FROM changes", r => r.IsDBNull(0) ? (long?)null : r.GetInt64(0)).FirstOrDefault();
         var skip = UsedBytes() > limit;
+        lock (_reserveLock) { _usedCache = UsedBytes(); _limitCache = limit; _cacheAt = now; CaptureStopped = skip; }
         foreach (var f in Directory.Exists(_paths.Staging) ? Directory.GetFiles(_paths.Staging) : [])
             try { if (File.GetLastWriteTimeUtc(f) < now.UtcDateTime.AddHours(-1)) File.Delete(f); } catch { }
         return new(expired, evicted, removed, before, UsedBytes(), limit, evicted > 0, cause,
             oldest is null ? null : DateTimeOffset.FromUnixTimeMilliseconds(oldest.Value), evictedThrough, skip);
     }
 
-    /// <summary>Removes blobs that are not referenced by live changes, manifests (current bases) or protection flags.</summary>
     private int CollectBlobs(long expiredBeforeMs)
     {
         var orphans = _db.Query("""

@@ -28,10 +28,11 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 ## Queue lifecycle
 
 `QueueMachine` (Domain) defines legal transitions per actor (User / Scheduler / Evidence / Recovery):
-`Approved → Reserved → DispatchAttempted → Submitted → Processing → Finished|Failed|Interrupted`, plus `Blocked`, `Canceled`, `DeliveryUncertain`.
-- `Tick`: expires silent leases, turns dispatches without hook confirmation (25 s) into `DeliveryUncertain` (+ hold), asks `Scheduler.Plan` for candidates, then dispatches **outside the lock**.
-- `OnUserPromptSubmit` (hook) confirms delivery and matches the outstanding operation; `Stop`/`idle_prompt` evidence finishes the turn.
-- `DeliveryUncertain` is resolved only by the user (`ResolveDelivery`: sent / resend / discard).
+`Approved → Reserved → DispatchAttempted → Submitted → Processing → Finished|Failed|Interrupted`, plus `Blocked`, `Canceled`, `DeliveryUncertain`, `ResultUnknown` (user said "it was sent").
+- `Tick`: expires silent leases, turns dispatches without hook confirmation (25 s) into `DeliveryUncertain` (+ hold), asks `Scheduler.Plan` for candidates (ready = `Ready`, identity verified, no unconfirmed stop), dispatches under `Run.InputLock` after `FinalDispatchCheckLocked` (failure returns the item to `Approved`), then auto-starts missions with approved work and no process (`AutoStart`).
+- `OnUserPromptSubmit` (hook) confirms delivery only for exactly the dispatched text in the same run and conversation; a different prompt makes the pending dispatch `DeliveryUncertain`. `Stop`/`Interrupt` evidence finishes the turn and clears `StopUnconfirmed`.
+- `Stop` sets `StopUnconfirmed` at once; nothing is dispatched until a turn-end event or `ConfirmStopped` (user, clean prompt line only).
+- `DeliveryUncertain` is resolved only by the user (`ResolveDelivery`: sent → `ResultUnknown` / resend / discard).
 
 ## Restart recovery
 
@@ -42,7 +43,7 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 1. Coordinator method: lock, validate (account, owner generation, lease if it writes to a terminal), mutate, Save*, `Changed()`; return `OpResult`.
 2. Bridge case in `src/AgentsToTabs.App/Bridge.cs` (and allow-list it for diff windows only if read-only).
 3. UI call via `call("name", args)` in `web/src`.
-4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude).
+4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude). For runs and hooks pass a fake `ITerminal` factory (`new CoordinatorFixture((_, _) => new FakeTerminal())`, see `AuditRemainingTests`) and send events with `HookForTests`.
 
 `Coordinator.Access.cs`: `BelongsTo(account, kind, id)`, `ControlProblem(account, mission, viewId)`, `DraftControlProblem`, `QueueControlProblem`, `RunAccount`. The bridge calls them before every request: items of another account are refused, and mutations of a running session need the controlling view. `RecoveryFor(accountId)` computes the restart banner live for one account (counts only, no titles).
 

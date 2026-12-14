@@ -1,5 +1,3 @@
-// Minimal DOM helpers. All text goes through textContent: renderer never interprets data as HTML.
-
 type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, any> & { class?: string; style?: string | Record<string, string> };
 
@@ -90,19 +88,12 @@ export function uid(): string {
 
 export function put(el: Element, ...children: Child[]) { append(el, children); return el; }
 
-// ------------------------------------------------------------------ action menu
-
-export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean } | { heading: string } | "sep" | null | false | undefined;
+export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string } | { heading: string } | "sep" | null | false | undefined;
 
 let openMenuEl: HTMLElement | null = null;
 
-/** Closes the open action menu, if any. */
 export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
 
-/**
- * Popup action menu under `anchor`. Nothing runs until an item is chosen (unlike a <select>, arrow keys never act).
- * Arrow keys move, Enter/Space choose, Esc closes and returns focus to the anchor.
- */
 export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
   closeMenu();
   const items: HTMLButtonElement[] = [];
@@ -115,7 +106,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
       class: "menu-btn" + (e.danger ? " danger-text" : ""), role: e.checked === undefined ? "menuitem" : "menuitemradio",
       "aria-checked": e.checked === undefined ? undefined : String(e.checked), tabindex: -1,
       onclick: () => { closeMenu(); anchor.focus(); e.onClick(); },
-    }, (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label) as HTMLButtonElement;
+    }, (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label, e.detail ? h("span", { class: "menu-detail" }, e.detail) : null) as HTMLButtonElement;
     items.push(b);
     menu.appendChild(b);
   }

@@ -5,7 +5,7 @@ Source: `src/AgentsToTabs.App/` → `agentstotabs.exe` (WinExe, net11.0-windows,
 ## App.xaml.cs
 
 - AppUserModelID `AgentsToTabs.Workspace` (matches the installer shortcuts).
-- Single instance: mutex `Local\AgentsToTabs-<SID>`; a second launch sends `activate` over pipe `agentstotabs-activate-<SID>` and exits.
+- Single instance: mutex `Local\AgentsToTabs-<SID>`; a second launch sends `activate` over pipe `agentstotabs-activate-<SID>` and exits. Across logon sessions the data folder's `instance.lock` refuses a second copy with a message (silent when launched at sign-in).
 - `--startup` (sign-in launch) exits immediately if *Never start automatically* is set or startup is off; `--minimized` starts hidden in the tray.
 - Creates the `Coordinator` (data root override `AGENTSTOTABS_DATA`), the tray and the main window.
 - Start with Windows = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentsToTabs` (`"<exe>" --startup`), added/removed to match settings on every state change.

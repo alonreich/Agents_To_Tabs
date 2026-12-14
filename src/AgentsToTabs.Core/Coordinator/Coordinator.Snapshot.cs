@@ -1,3 +1,4 @@
+using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
 
@@ -25,6 +26,7 @@ public sealed partial class Coordinator
                     weeklyPct = au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
                     costUsd = au?.CostUsd, usageAt = au?.ObservedAt, usageStale = ev?.Stale ?? true,
                     bandW = ev?.WeeklyBand ?? "unknown", band5 = ev?.FiveHourBand ?? "unknown", exhausted = ev?.Exhausted ?? false,
+                    identityChanged = a.IdentityChangedAt is not null, signIn = SignInState(a), sharesWith = SameIdentity(a.Id).Select(id => Accounts[id].Alias).ToList(),
                 };
             }).ToList();
             if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, claude = ClaudeDto() };
@@ -54,7 +56,7 @@ public sealed partial class Coordinator
                     waitReason = WaitReason(m, run), queue, recent,
                     waitFor = m.DependsOn.Select(d => new { d.OnMissionId, tab = Missions.GetValueOrDefault(d.OnMissionId)?.TabNumber, d.Satisfied, d.Reason }).ToList(),
                     status = m.Status.ToString(), m.Pinned, m.Interrupted, m.InterruptedNote, m.External, m.AutoResumeOnReset,
-                    pendingQuestion = run?.PendingQuestion, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false,
+                    pendingQuestion = run?.PendingQuestion, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false,
                     terminalDirty = run?.Worker?.TerminalLineDirty ?? false,
                     editorHeight = t.EditorHeight, changesOpen = t.ChangesOpen, changesWidth = t.ChangesWidth, focus = t.Focus,
                     instructions = run?.Instructions.Select(i => new { path = i.Path, scope = i.Scope, reason = i.Reason }).ToList(),
@@ -103,7 +105,28 @@ public sealed partial class Coordinator
     {
         path = Claude?.Path, version = Claude?.Version, source = Claude?.Source, npm = Claude?.IsNpm, problem = Claude?.Problem,
         capabilities = Capabilities.Select(c => new { c.Name, c.Available, c.Evidence }).ToList(),
+        readiness = ClaudeReadiness(),
     };
+
+    public sealed record Readiness(string State, string Message);
+
+    public Readiness ClaudeReadinessFor() { lock (_gate) return ClaudeReadiness(); }
+
+    internal Readiness ClaudeReadiness()
+    {
+        if (!_claudeDetected) return new("checking", "Looking for Claude Code…");
+        if (Claude is null || Claude.Path is null) return new("missing", "Claude Code is not installed, or the app cannot find it. Install it, or choose claude.exe in Settings › Components, then press Retry.");
+        if (Claude.Problem is { Length: > 0 } problem) return new("unverified", $"Claude Code was found but could not be checked: {problem}. Press Retry, or choose another copy.");
+        if (Claude.Version is null && _opt.ClaudeExeOverride is null) return new("unverified", "Claude Code was found but did not report its version, so its safety features cannot be confirmed. Press Retry.");
+        if (ProtectionProblem(PermissionMode.Project) is { } why) return new("incompatible", $"This Claude Code version cannot be protected by the app: {why} Update Claude Code, then press Retry.");
+        return new("ready", $"Claude Code {Claude.Version} is ready.");
+    }
+
+    internal string SignInState(Account a)
+    {
+        if (a.Kind == AccountKind.ApiKey) return a.ProtectedApiKey is null ? "missing" : "key-saved";
+        return a.VerifiedPrincipal is not null || ExternalSessions.ProfileAccountUuid(a.ConfigDir) is not null ? "signed-in" : "not-signed-in";
+    }
 
     public string? PromptPreview(string promptId)
     {
@@ -139,6 +162,6 @@ public sealed partial class Coordinator
     {
         lock (_gate)
             return Missions.Values.Where(m => m.ProjectId == projectId && m.Status == MissionStatus.Open)
-                .Select(m => (object)new { m.Id, m.Title, number = m.TabNumber, state = StateLabel(m, RunFor(m.Id)), account = Accounts[m.AccountId].Alias, m.AccountId }).ToList();
+                .Select(m => (object)new { m.Id, m.Title, number = m.TabNumber, state = StateLabel(m, RunFor(m.Id)), account = Accounts[m.AccountId].Alias, m.AccountId, notes = m.Notes }).ToList();
     }
 }

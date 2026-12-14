@@ -17,11 +17,14 @@ public sealed class CoordinatorOptions
     public string? ClaudeExeOverride { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
     public bool HardenFolders { get; init; } = true;
+    public Func<string, LaunchSpec, ITerminal>? TerminalFactory { get; init; }
+    public bool AllowSharedStorage { get; init; }
 }
 
 public sealed partial class Coordinator : IDisposable
 {
     private readonly Lock _gate = new();
+    internal Lock GateForTests => _gate;
     private readonly CoordinatorOptions _opt;
     public AppPaths Paths => _opt.Paths;
     public Db Db { get; }
@@ -81,12 +84,14 @@ public sealed partial class Coordinator : IDisposable
     public Coordinator(CoordinatorOptions opt)
     {
         _opt = opt;
-        opt.Paths.EnsureCreated(opt.HardenFolders);
+        if (opt.Paths.EnsureCreated(opt.HardenFolders) is { } notPrivate && !opt.AllowSharedStorage) throw new StorageNotPrivateException(notPrivate);
+        _instanceLock = opt.Paths.TryLockInstance() ?? throw new InstanceLockedException("Agents To Tabs is already using this data folder, possibly in another Windows session of your account. Close it there first.");
         Db = new Db(opt.Paths.Database);
         Protector = new Protector(opt.Paths.Keys);
         Blobs = new BlobStore(opt.Paths, Db, Protector);
         History = new HistoryStore(Db, Blobs);
         Retention = new Retention(Db, Blobs, opt.Paths);
+        Retention.ActiveProjects = () => { lock (_gate) return Captures.Keys.Concat(Missions.Values.Where(m => m.Status == MissionStatus.Open).Select(m => m.ProjectId)).ToHashSet(); };
         Hooks = new HookServer(HandleHookAsync);
     }
 
@@ -108,11 +113,13 @@ public sealed partial class Coordinator : IDisposable
             if (ActiveAccountId is null || !Accounts.ContainsKey(ActiveAccountId)) ActiveAccountId = Accounts.Keys.FirstOrDefault();
             RecoverAfterRestart();
             ReconcileTransfers();
+            if (!Settings.RestoreTabs) CloseRestoredTabs();
             Scheduler.Stagger = TimeSpan.FromSeconds(Settings.StaggerSeconds);
             Scheduler.MaxConcurrentStarts = Settings.MaxConcurrentStarts;
         }
         Hooks.Start();
         _ = Task.Run(DetectClaude);
+        _ = Task.Run(() => { try { ReattachExchanges(); } catch { } });
         if (_opt.StartTimers)
         {
             _tick = new Timer(_ => Tick(), null, 1000, 500);
@@ -120,6 +127,8 @@ public sealed partial class Coordinator : IDisposable
         }
         Changed();
     }
+
+    private volatile bool _claudeDetected;
 
     public void DetectClaude()
     {
@@ -129,7 +138,8 @@ public sealed partial class Coordinator : IDisposable
         lock (_gate)
         {
             Claude = best;
-            Capabilities = ClaudeLocator.Capabilities(best?.Version);
+            Capabilities = ClaudeLocator.Capabilities(_opt.ClaudeExeOverride is null ? best?.Version : "999.0.0");
+            _claudeDetected = true;
         }
         Changed();
     }
@@ -149,6 +159,19 @@ public sealed partial class Coordinator : IDisposable
             var queued = Queue.Values.Count(q => held.Contains(q.MissionId) && QueueMachine.IsPending(q.State));
             var uncertain = Queue.Values.Count(q => ids.Contains(q.MissionId) && q.State == QueueState.DeliveryUncertain);
             return unfinished + queued + uncertain == 0 ? null : new RecoverySummary(unfinished, queued, uncertain, _uncleanExit);
+        }
+    }
+
+    private void CloseRestoredTabs()
+    {
+        foreach (var ws in Workspaces.Values)
+        {
+            if (ws.Tabs.Count == 0) continue;
+            ws.ClosedStack.AddRange(ws.Tabs);
+            if (ws.ClosedStack.Count > 50) ws.ClosedStack.RemoveRange(0, ws.ClosedStack.Count - 50);
+            ws.Tabs.Clear();
+            ws.ActiveViewId = null;
+            SaveWorkspace(ws);
         }
     }
 
@@ -232,12 +255,16 @@ public sealed partial class Coordinator : IDisposable
             Db.Put("ui", "clean-exit", null, new[] { "1" });
         }
         Hooks.Dispose();
+        _instanceLock.Dispose();
     }
+
+    private readonly FileStream _instanceLock;
 
     public void Dispose()
     {
         try { ShutdownAsync().Wait(TimeSpan.FromSeconds(15)); } catch { }
         Db.Dispose();
+        _instanceLock.Dispose();
     }
 
     internal void SaveMission(Mission m) { Missions[m.Id] = m; Db.Put("mission", m.Id, m.AccountId, m); }
@@ -375,3 +402,7 @@ public sealed partial class Coordinator : IDisposable
         return report;
     }
 }
+
+public sealed class StorageNotPrivateException(string message) : Exception(message);
+
+public sealed class InstanceLockedException(string message) : Exception(message);

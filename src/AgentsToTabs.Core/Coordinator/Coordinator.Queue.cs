@@ -137,9 +137,8 @@ public sealed partial class Coordinator
             switch (choice)
             {
                 case "sent":
-                    QueueMachine.Transition(q, QueueState.Submitted, Actor.User, "Marked as sent by you");
-                    q.State = QueueState.Finished;
-                    q.FinishedAt = Now;
+                    QueueMachine.Transition(q, QueueState.Submitted, Actor.User);
+                    QueueMachine.Transition(q, QueueState.ResultUnknown, Actor.User, "Marked as sent by you · result unknown");
                     break;
                 case "discard":
                     QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Discarded by you");
@@ -195,6 +194,7 @@ public sealed partial class Coordinator
             if (run is not null)
             {
                 run.StopRequestedAt = Now;
+                run.StopUnconfirmed = true;
                 SetRunState(run, RunState.Stopping);
             }
         }
@@ -206,16 +206,9 @@ public sealed partial class Coordinator
                 await Task.Delay(TimeSpan.FromSeconds(6));
                 lock (_gate)
                 {
-                    if (run.State == RunState.Stopping && !run.StopRequested)
+                    if (run.StopUnconfirmed && run.Live)
                     {
-                        if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
-                        {
-                            if (q.State == QueueState.DispatchAttempted) q.State = QueueState.Submitted;
-                            QueueMachine.Transition(q, QueueState.Interrupted, Actor.User, "Stopped by you · interruption not confirmed by Claude");
-                            SaveQueue(q);
-                            run.OutstandingOpId = null;
-                        }
-                        SetRunState(run, RunState.Ready);
+                        run.PendingQuestion = "Claude has not confirmed the stop yet. Nothing more is sent until it does. Check the terminal.";
                     }
                 }
                 Changed();
@@ -223,6 +216,21 @@ public sealed partial class Coordinator
         }
         Changed();
         return OpResult.Success(draftId, andEdit ? "Stopped. Edit the request and send the revision; the rest of the queue stays paused." : "Stopping · queue paused");
+    }
+
+    public OpResult ConfirmStopped(string missionId)
+    {
+        lock (_gate)
+        {
+            if (RunFor(missionId) is not { StopUnconfirmed: true } run) return OpResult.Fail("There is no stop waiting for confirmation.");
+            if (run.Worker?.TerminalLineDirty == true) return OpResult.Fail("Text is still typed at the Claude prompt. Clear it in the terminal first.");
+            run.StopUnconfirmed = false;
+            run.PendingQuestion = null;
+            if (run.State == RunState.Stopping) SetRunState(run, RunState.Ready);
+            LogEvent("stop-confirmed-by-user", run.AccountId, run.MissionId, run.RunId, new { });
+        }
+        Changed();
+        return OpResult.Success(message: "Marked as stopped by you. The queue stays paused until you resume it.");
     }
 
     public OpResult ResumeQueue(string missionId)
@@ -370,8 +378,16 @@ public sealed partial class Coordinator
         return File.Exists(full) ? Storage.BlobStore.Hash(File.ReadAllBytes(full)) : null;
     };
 
-    internal void RecordUsage(UsageObservation obs)
+    internal void RecordUsage(UsageObservation obs, bool shared = true)
     {
+        if (shared)
+            foreach (var sibling in SameIdentity(obs.AccountId))
+            {
+                var copy = Storage.Json.Clone(obs);
+                copy.AccountId = sibling;
+                copy.Source = obs.Source + " · same sign-in as another profile";
+                RecordUsage(copy, shared: false);
+            }
         if (LatestUsage.TryGetValue(obs.AccountId, out var prev) && prev.ObservedAt > obs.ObservedAt) return;
         if (prev is not null && !obs.ProviderRefused)
         {
@@ -436,6 +452,13 @@ public sealed partial class Coordinator
             UsageEvaluator.Answer([shown], answer == "continue" ? UsageDecisionState.Continue : UsageDecisionState.Handover, autoResume);
             SaveDecision(shown);
             EvaluateUsageLocked(accountId);
+            foreach (var sibling in SameIdentity(accountId))
+                if (UsageState.TryGetValue(sibling, out var sev) && sev.NeedsAnswer.FirstOrDefault(d => d.Kind == shown.Kind) is { } twin)
+                {
+                    UsageEvaluator.Answer([twin], answer == "continue" ? UsageDecisionState.Continue : UsageDecisionState.Handover, autoResume);
+                    SaveDecision(twin);
+                    EvaluateUsageLocked(sibling);
+                }
             if (UsageState[accountId].NeedsAnswer.Count == 0)
                 foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.Action == "usage-decision" && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
         }
@@ -449,6 +472,7 @@ public sealed partial class Coordinator
         try
         {
             var dispatch = new List<(Run Run, QueueItem Item, string Text)>();
+            var toStart = new List<string>();
             var changed = false;
             lock (_gate)
             {
@@ -484,14 +508,12 @@ public sealed partial class Coordinator
                     var head = Queue.Values.Where(q => q.MissionId == m.Id && q.State == QueueState.Approved).OrderBy(q => q.Order).FirstOrDefault();
                     if (head is null) continue;
                     var run = RunFor(m.Id);
-                    var ready = run is { State: RunState.Ready, OutstandingOpId: null, IdentityProblem: null } && run.Worker is { TerminalLineDirty: false }
-                                && run.OwnerGeneration == Projects[m.ProjectId].OwnerGeneration;
+                    var ready = run is { State: RunState.Ready, OutstandingOpId: null, IdentityProblem: null, IdentityVerified: true, StopUnconfirmed: false }
+                                && run.Worker is { TerminalLineDirty: false } && run.OwnerGeneration == Projects[m.ProjectId].OwnerGeneration;
                     var holds = m.Holds.ToList();
                     if (holds.Contains(HoldKinds.StopEdit) && head.Priority) holds.Remove(HoldKinds.StopEdit);
                     candidates.Add(new Candidate(m.Id, m.ProjectId, m.Priority, head.Created, holds, ready));
-                    if (run is null && holds.Count == 0 && !m.Holds.Contains(HoldKinds.Restart) && Workspaces.Values.SelectMany(w => w.Tabs).Any(t => t.MissionId == m.Id))
-                    {
-                    }
+                    if (run is null && holds.Count == 0 && AutoStartProblem(m) is null) toStart.Add(m.Id);
                 }
                 var plan = Scheduler.Plan(candidates, Now);
                 foreach (var decision in plan)
@@ -515,19 +537,38 @@ public sealed partial class Coordinator
             }
             foreach (var (run, item, text) in dispatch)
             {
-                try { run.Worker!.SubmitPrompt(text); }
-                catch (Exception e)
+                lock (run.InputLock)
                 {
+                    string? blocked;
                     lock (_gate)
                     {
-                        item.State = QueueState.DeliveryUncertain;
-                        item.Outcome = "Write failed: " + e.Message;
-                        SaveQueue(item);
-                        Hold(item.MissionId, HoldKinds.DeliveryUncertain);
-                        run.OutstandingOpId = null;
+                        blocked = FinalDispatchCheckLocked(run, item);
+                        if (blocked is not null)
+                        {
+                            QueueMachine.Transition(item, QueueState.Approved, Actor.Recovery);
+                            item.DispatchAttemptAt = null;
+                            item.RunId = null;
+                            SaveQueue(item);
+                            if (run.OutstandingOpId == item.Id) run.OutstandingOpId = null;
+                            LogEvent("dispatch-withdrawn", run.AccountId, run.MissionId, run.RunId, new { item = item.Id, blocked });
+                        }
+                    }
+                    if (blocked is not null) continue;
+                    try { run.Worker!.SubmitPrompt(text); }
+                    catch (Exception e)
+                    {
+                        lock (_gate)
+                        {
+                            item.State = QueueState.DeliveryUncertain;
+                            item.Outcome = "Write failed: " + e.Message;
+                            SaveQueue(item);
+                            Hold(item.MissionId, HoldKinds.DeliveryUncertain);
+                            run.OutstandingOpId = null;
+                        }
                     }
                 }
             }
+            foreach (var missionId in toStart) AutoStart(missionId);
             if (changed || dispatch.Count > 0) Changed();
         }
         catch (Exception e)
@@ -541,4 +582,56 @@ public sealed partial class Coordinator
     }
 
     internal void TickForTests() => Tick();
+
+    private string? FinalDispatchCheckLocked(Run run, QueueItem item)
+    {
+        if (item.State != QueueState.DispatchAttempted || run.OutstandingOpId != item.Id) return "The send was replaced.";
+        if (!Missions.TryGetValue(item.MissionId, out var m) || m.Status != MissionStatus.Open) return "The session closed.";
+        var holds = m.Holds.Where(h => !(h == HoldKinds.StopEdit && item.Priority)).ToList();
+        if (holds.Count > 0) return "A hold appeared: " + HoldKinds.Describe(holds[0]);
+        var p = Projects[m.ProjectId];
+        if (p.OwnerAccountId != m.AccountId || run.OwnerGeneration != p.OwnerGeneration) return "Project ownership changed.";
+        if (!run.Live || run.State != RunState.Ready || run.StopUnconfirmed) return "Claude is not ready.";
+        if (!run.IdentityVerified || run.IdentityProblem is not null) return "The conversation identity is not verified.";
+        if (run.Worker is null || run.Worker.TerminalLineDirty) return "There is unsent text in the terminal.";
+        return null;
+    }
+
+    private readonly Dictionary<string, DateTimeOffset> _autoStartAttempts = new();
+
+    private string? AutoStartProblem(Mission m)
+    {
+        if (m.Holds.Count > 0) return "held";
+        if (_autoStartAttempts.TryGetValue(m.Id, out var at) && Now - at < TimeSpan.FromMinutes(2)) return "recently tried";
+        if (!Queue.Values.Any(q => q.MissionId == m.Id && q.State == QueueState.Approved)) return "nothing queued";
+        var p = Projects[m.ProjectId];
+        if (p.OwnerAccountId != m.AccountId || p.TransferState != "None") return "not owner";
+        if (m.External && ExternalPossiblyActive(m)) return "possibly open elsewhere";
+        return null;
+    }
+
+    private void AutoStart(string missionId)
+    {
+        Mission m;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out m!) || RunFor(missionId) is not null || AutoStartProblem(m) is not null) return;
+            _autoStartAttempts[missionId] = Now;
+            var ws = Workspace(m.AccountId);
+            if (ws.Tabs.All(t => t.MissionId != missionId)) { OpenViewLocked(m, ViewRole.Controller, activate: false); SaveWorkspace(ws); }
+        }
+        var r = StartRun(missionId, resume: m.Started);
+        if (r.Ok) return;
+        lock (_gate)
+        {
+            Hold(missionId, HoldKinds.ManualPause);
+            AddNotice(new Notice
+            {
+                AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
+                Headline = $"Tab {m.TabNumber} has queued work but could not start",
+                Sentence = (r.Message ?? "Unknown error") + " The queue is paused. Fix the cause, then use Resume.", ActionLabel = "Go to tab", Action = "open:" + m.Id,
+            });
+        }
+        Changed();
+    }
 }

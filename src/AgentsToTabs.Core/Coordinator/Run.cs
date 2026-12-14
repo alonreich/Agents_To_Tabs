@@ -4,7 +4,6 @@ using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
 
-/// <summary>A live, supervised Claude Code process for one managed conversation.</summary>
 public sealed class Run
 {
     public required string RunId { get; init; }
@@ -15,7 +14,7 @@ public sealed class Run
     public required PermissionMode Mode { get; init; }
     public required ControlLease Lease { get; init; }
     public required long OwnerGeneration { get; init; }
-    public TerminalWorker? Worker { get; set; }
+    public ITerminal? Worker { get; set; }
     public RunState State { get; set; } = RunState.Opening;
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
     public DateTimeOffset StateSince { get; set; } = DateTimeOffset.UtcNow;
@@ -29,6 +28,12 @@ public sealed class Run
     public DateTimeOffset LastEventAt { get; set; } = DateTimeOffset.UtcNow;
     public List<(string Path, string Scope, string Reason)> Instructions { get; } = [];
     public bool HooksObserved { get; set; }
+    public bool StatusObserved { get; set; }
+    public bool IdentityVerified { get; set; }
+    public bool ProtectionVerified { get; set; }
+    public bool StopUnconfirmed { get; set; }
+    public Lock InputLock { get; } = new();
+    public int ActionCounter { get; set; }
     public bool StopRequested { get; set; }
     public DateTimeOffset? StopRequestedAt { get; set; }
     public bool Retiring { get; set; }
@@ -40,7 +45,6 @@ public sealed class Run
     public bool Live => State is not (RunState.Stopped or RunState.Failed);
 }
 
-/// <summary>Recent write evidence used to attribute observed file changes.</summary>
-public sealed record WriteEvidence(string ProjectId, string RunId, string MissionId, string? PromptId, string FullPath, DateTimeOffset At, string Tool, bool Completed);
+public sealed record WriteEvidence(string ProjectId, string RunId, string MissionId, string? PromptId, string FullPath, DateTimeOffset At, string Tool, bool Completed, string? AfterHash = null);
 
-public sealed record FileReservation(string ProjectId, string FullPath, string MissionId, string RunId, DateTimeOffset Expires);
+public sealed record FileReservation(string ProjectId, string FullPath, string MissionId, string RunId, DateTimeOffset Expires, string? ToolUseId = null, bool Uncertain = false);

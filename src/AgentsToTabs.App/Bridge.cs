@@ -21,7 +21,15 @@ public sealed class Bridge : IDisposable
     private readonly Coordinator _c;
     private readonly Window _owner;
     private readonly bool _isMain;
-    private readonly ConcurrentDictionary<string, (MemoryStream Buf, long Seq)> _pendingOut = new();
+    private readonly ConcurrentDictionary<string, OutBatch> _pendingOut = new();
+
+    private sealed class OutBatch
+    {
+        public readonly MemoryStream Buf = new();
+        public readonly List<int> Lens = [];
+        public long First;
+        public long Last;
+    }
     private readonly DispatcherTimer _flush;
     private readonly DispatcherTimer _stateTimer;
     private int _stateDirty;
@@ -67,11 +75,14 @@ public sealed class Bridge : IDisposable
 
     private void OnTerminalOutput(string runId, AgentsToTabs.Core.Terminal.OutputChunk chunk)
     {
-        var entry = _pendingOut.GetOrAdd(runId, _ => (new MemoryStream(), 0));
-        lock (entry.Buf)
+        var entry = _pendingOut.GetOrAdd(runId, _ => new OutBatch());
+        lock (entry)
         {
+            if (entry.Buf.Length > 8 * 1024 * 1024) { entry.Buf.SetLength(0); entry.Lens.Clear(); }
+            if (entry.Lens.Count == 0) entry.First = chunk.Seq;
             entry.Buf.Write(chunk.Data);
-            _pendingOut[runId] = (entry.Buf, chunk.Seq);
+            entry.Lens.Add(chunk.Data.Length);
+            entry.Last = chunk.Seq;
         }
     }
 
@@ -81,21 +92,30 @@ public sealed class Bridge : IDisposable
         foreach (var key in _pendingOut.Keys)
         {
             if (!_pendingOut.TryGetValue(key, out var entry)) continue;
-            if (!ForActiveAccount(key)) { lock (entry.Buf) entry.Buf.SetLength(0); continue; }
             byte[] data;
-            long seq;
-            lock (entry.Buf)
+            long first, last;
+            int[] lens;
+            lock (entry)
             {
-                if (entry.Buf.Length == 0) continue;
+                if (entry.Lens.Count == 0) continue;
                 data = entry.Buf.ToArray();
+                lens = entry.Lens.ToArray();
+                first = entry.First;
+                last = entry.Last;
                 entry.Buf.SetLength(0);
-                seq = _pendingOut[key].Seq;
+                entry.Lens.Clear();
             }
-            Post(new { t = "out", runId = key, seq, data = Convert.ToBase64String(data) });
+            if (!ForActiveAccount(key)) continue;
+            Post(new { t = "out", runId = key, first, seq = last, lens, data = Convert.ToBase64String(data) });
         }
     }
 
-    private void OnTerminalExited(string runId, int? code) => _owner.Dispatcher.BeginInvoke(() => { if (ForActiveAccount(runId)) Post(new { t = "exit", runId, code }); });
+    private void OnTerminalExited(string runId, int? code) => _owner.Dispatcher.BeginInvoke(() =>
+    {
+        FlushOutput();
+        _pendingOut.TryRemove(runId, out _);
+        if (ForActiveAccount(runId)) Post(new { t = "exit", runId, code });
+    });
     private void OnToast(Notice n) => _owner.Dispatcher.BeginInvoke(() => { if (n.AccountId == _c.ActiveAccountId) Post(new { t = "toast", notice = n }); });
     private void OnNavigate(string missionId, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "mission", missionId)) Post(new { t = "navigate", missionId, message }); });
     private void OnDraftChanged(string draftId) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "draft", draftId)) Post(new { t = "draftChanged", draftId }); });
@@ -150,6 +170,15 @@ public sealed class Bridge : IDisposable
     private static bool B(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
     private static bool? BN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
     private static int? IN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+    private static List<int> IL(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Array
+        ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out _)).Select(x => x.GetInt32()).Distinct().ToList() : [];
+    private static Dictionary<string, string?> SD(JsonElement a, string n)
+    {
+        var d = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Object)
+            foreach (var kv in v.EnumerateObject()) d[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? kv.Value.GetString() : null;
+        return d;
+    }
     private static List<string> SL(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Array
         ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList() : [];
     private static T E<T>(JsonElement a, string n, T fallback) where T : struct, Enum => Enum.TryParse<T>(S(a, n), true, out var v) ? v : fallback;
@@ -159,7 +188,7 @@ public sealed class Bridge : IDisposable
     private static readonly (string Arg, string Kind)[] Owned =
     [
         ("missionId", "mission"), ("fromMissionId", "mission"), ("toMissionId", "mission"), ("onMissionId", "mission"), ("queueId", "queue"),
-        ("draftId", "draft"), ("viewId", "view"), ("cardId", "card"), ("projectId", "project"),
+        ("draftId", "draft"), ("viewId", "view"), ("cardId", "card"), ("projectId", "project"), ("checkpointId", "checkpoint"),
     ];
 
     private readonly HashSet<string> _offeredExecutables = new(StringComparer.OrdinalIgnoreCase);
@@ -177,7 +206,7 @@ public sealed class Bridge : IDisposable
     private static readonly HashSet<string> ControllerOnly =
     [
         "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "reopenMission", "waitFor", "removeWait", "archive",
-        "restoreApply", "restoreSet.apply",
+        "restoreApply", "restoreSet.apply", "checkpoint.create", "checkpoint.apply",
     ];
 
     private static readonly HashSet<string> QueueControllerOnly = ["editQueued", "cancelQueued", "resolveDelivery", "restoreQueued"];
@@ -209,6 +238,13 @@ public sealed class Bridge : IDisposable
             case "snapshot":
                 var snap = _c.TerminalSnapshot(S(a, "runId"));
                 return snap is null ? null : new { data = Convert.ToBase64String(snap.Value.Data), seq = snap.Value.Seq, truncated = snap.Value.Truncated };
+            case "since":
+            {
+                var rid = S(a, "runId");
+                if (!ForActiveAccount(rid)) return null;
+                var (chunks, evicted) = _c.TerminalSince(rid, L(a, "seq"));
+                return new { evicted, chunks = chunks.Select(c => new { c.Seq, data = Convert.ToBase64String(c.Data) }).ToList() };
+            }
             case "input": return _c.TerminalInput(S(a, "viewId"), L(a, "leaseGen"), S(a, "opId"), S(a, "data"));
             case "resize": return _c.TerminalResize(S(a, "viewId"), L(a, "leaseGen"), (short)L(a, "cols"), (short)L(a, "rows"));
             case "heartbeat": _c.Heartbeat(S(a, "viewId")); return null;
@@ -230,7 +266,7 @@ public sealed class Bridge : IDisposable
                     if (!swr.Ok) return swr;
                     switched = true;
                 }
-                OpResult res = S(a, "kind") == "external" ? await Task.Run(() => _c.ResumeExternal(target, S(a, "id")))
+                OpResult res = S(a, "kind") == "external" ? await Task.Run(() => _c.ResumeExternal(target, S(a, "id"), B(a, "copy")))
                     : SN(a, "viewId") is { } vid && !switched ? _c.ActivateView(vid) : _c.OpenMission(S(a, "id"));
                 if (switched && _owner is MainWindow mw2) await mw2.OnAccountSwitched();
                 return res;
@@ -240,7 +276,7 @@ public sealed class Bridge : IDisposable
                 if (SN(a, "initial") is { } initial && Directory.Exists(initial)) dlg.InitialDirectory = initial;
                 return dlg.ShowDialog(_owner) == true ? dlg.FolderName : null;
             case "newSession":
-                return _c.NewSession(Acc, S(a, "folder"), E(a, "priority", Priority.Normal), SN(a, "mode") is { } md ? Enum.Parse<PermissionMode>(md, true) : null, SN(a, "title"));
+                return _c.NewSession(Acc, S(a, "folder"), E(a, "priority", Priority.Normal), SN(a, "mode") is { } md && Enum.TryParse<PermissionMode>(md, true, out var pm) && Enum.IsDefined(pm) ? pm : null, SN(a, "title"));
             case "openMission": return _c.OpenMission(S(a, "missionId"), B(a, "mirror"));
             case "resumeExternal": return _c.ResumeExternal(Acc, S(a, "sessionId"));
             case "queryClose": return _c.QueryClose(S(a, "viewId"));
@@ -261,6 +297,7 @@ public sealed class Bridge : IDisposable
                 return mm is null ? OpResult.Fail("This session no longer exists.") : _c.StartRun(mm.Id, mm.Started);
             case "takeControl": return _c.TakeControl(S(a, "viewId"));
             case "missionDetails": return _c.MissionDetails(S(a, "missionId"));
+            case "instructions": return _c.Instructions(S(a, "missionId"));
 
             case "drafts": return _c.GetDrafts(S(a, "missionId"));
             case "saveDraft":
@@ -280,6 +317,7 @@ public sealed class Bridge : IDisposable
             case "resolveDelivery": return _c.ResolveDelivery(S(a, "queueId"), S(a, "choice"));
             case "stop": return _c.Stop(S(a, "missionId"), B(a, "edit"));
             case "resumeQueue": return _c.ResumeQueue(S(a, "missionId"));
+            case "confirmStopped": return _c.ConfirmStopped(S(a, "missionId"));
             case "pauseAll": return _c.PauseAll(Acc);
             case "resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } sel ? sel : null);
             case "resumeAll": return _c.ResumeAll(Acc);
@@ -303,9 +341,25 @@ public sealed class Bridge : IDisposable
             case "sessionChanges":
                 return _c.History.ForMission(S(a, "missionId")).Where(c => c.Attribution == "confirmed")
                     .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList();
-            case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"));
-            case "restoreApply": return RestoreApply(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"));
-            case "restoreSets": return RestoreSets(S(a, "missionId"));
+            case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole"));
+            case "restoreApply": return RestoreApply(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
+            case "restoreSets": return RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0);
+            case "checkpoint.create": return _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths"));
+            case "checkpoint.list": return _c.ListCheckpoints(S(a, "missionId"));
+            case "checkpoint.preview":
+            {
+                var (cpErr, cpItems) = _c.PreviewCheckpoint(S(a, "checkpointId"));
+                if (cpErr is not null) return new { error = cpErr };
+                return new
+                {
+                    files = cpItems.Select(i => new
+                    {
+                        path = i.Path, i.Preview.CanApply, i.Preview.Reason, i.Preview.CurrentHash, i.Preview.Scope,
+                        lines = i.Preview.Scope is "none" ? [] : LineDiff.Compute(i.Preview.Current, i.Preview.Proposed).Lines.Where(l => l.Op != LineOp.Equal).Take(400).Select(l => new { op = l.Op.ToString(), l.Text }).ToList(),
+                    }).ToList(),
+                };
+            }
+            case "checkpoint.apply": return _c.ApplyCheckpoint(S(a, "checkpointId"), SD(a, "hashes"));
             case "restoreSet.preview": return RestoreSetPreview(S(a, "missionId"), SN(a, "promptId"));
             case "restoreSet.apply":
                 var hashes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -316,6 +370,7 @@ public sealed class Bridge : IDisposable
             case "rescan": _c.RescanProject(S(a, "projectId")); return null;
 
             case "accounts.add":
+                if (E(a, "kind", AccountKind.Subscription) == AccountKind.ApiKey && Coordinator.ApiKeyProblem(SN(a, "apiKey")) is { } keyProblem) return OpResult.Fail(keyProblem);
                 return _c.AddAccount(E(a, "kind", AccountKind.Subscription), S(a, "alias"), SN(a, "apiKey"));
             case "accounts.switch":
                 var sw = _c.SwitchAccount(S(a, "accountId"));
@@ -337,7 +392,12 @@ public sealed class Bridge : IDisposable
                 Process.Start(new ProcessStartInfo(npp ?? "notepad.exe") { ArgumentList = { f }, UseShellExecute = false });
                 return OpResult.Success();
             }
-            case "continuationPrompt": return _c.ContinuationPrompt(S(a, "missionId"));
+            case "continuationPrompt": return SL(a, "missionIds") is { Count: > 0 } cids ? _c.ContinuationPrompt(cids) : _c.ContinuationPrompt(S(a, "missionId"));
+            case "handover.notes":
+                return _c.SetHandoverNotes(S(a, "missionId"), new HandoverNotes
+                {
+                    ExpectedOutcome = SN(a, "expectedOutcome") ?? "", CompletionCriteria = SL(a, "completionCriteria"), Decisions = SL(a, "decisions"), NextSteps = SL(a, "nextSteps"),
+                });
             case "transfer.prepare": return _c.PrepareTransfer(S(a, "projectId"), SN(a, "destAccountId"), SL(a, "missionIds"), B(a, "reviewed"));
             case "transfer.commit": return await _c.CommitTransfer(S(a, "planId"), S(a, "hash"), B(a, "resumeSelected"), B(a, "resumeRemaining"));
             case "transfer.cancel": return _c.CancelTransfer(S(a, "planId"));
@@ -365,7 +425,7 @@ public sealed class Bridge : IDisposable
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
             case "settings.reset": return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
-            case "components": return Components();
+            case "components": return await Task.Run(Components);
             case "components.chooseClaude":
                 var path = S(a, "path");
                 if (!_offeredExecutables.Contains(path)) return OpResult.Fail("Choose Claude Code from the list or with Choose another….");
@@ -387,7 +447,7 @@ public sealed class Bridge : IDisposable
                 return OpResult.Success(message: "Notepad++ selected");
             }
             case "settings.clearNotepad": _c.UpdateSettings(s => s.NotepadPlusPlusPath = null); return OpResult.Success(message: "Notepad++ is detected automatically again");
-            case "components.recheck": await Task.Run(_c.DetectClaude); return Components();
+            case "components.recheck": await Task.Run(_c.DetectClaude); return await Task.Run(Components);
             case "components.installNode":
                 try
                 {
@@ -419,7 +479,8 @@ public sealed class Bridge : IDisposable
                     return OpResult.Fail("Nothing was scheduled.");
                 return _c.ScheduleFullRemoval(B(a, "on"));
             case "storage":
-                return new { used = _c.Retention.UsedBytes(), limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
+                var parts = _c.Retention.Breakdown();
+                return new { used = parts.Values.Sum(), parts = parts.Select(kv => new { name = kv.Key, bytes = kv.Value }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
             case "openExternal":
                 var url = S(a, "url");
                 if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
@@ -432,7 +493,10 @@ public sealed class Bridge : IDisposable
                 return null;
             case "hide": if (_owner is MainWindow h) h.HideToTray(); return null;
             case "exit": _ = App.Current.ExitCompletely(); return null;
-            case "onboarding.complete": _c.UpdateSettings(s => s.OnboardingComplete = true); return OpResult.Success();
+            case "onboarding.complete":
+                if (_c.ClaudeReadinessFor() is { State: not "ready" } notReady) return OpResult.Fail(notReady.Message);
+                _c.UpdateSettings(s => s.OnboardingComplete = true);
+                return OpResult.Success();
             case "recovery.resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } rsel ? rsel : null);
             default: throw new InvalidOperationException("Unknown request " + name);
         }
@@ -486,24 +550,16 @@ public sealed class Bridge : IDisposable
 
     private object? ResolveFileLink(string missionId, string text)
     {
-        var m = _c.GetMission(missionId);
-        if (m is null) return null;
-        var p = _c.GetProject(m.ProjectId)!;
-        var cleaned = text.Trim().Trim('"', '\'', '`', '(', ')', ',', '.');
-        var lineMatch = System.Text.RegularExpressions.Regex.Match(cleaned, @"^(.*?)(?::(\d+))?(?::\d+)?$");
-        var pathPart = lineMatch.Groups[1].Value;
-        int? line = lineMatch.Groups[2].Success ? int.Parse(lineMatch.Groups[2].Value) : null;
-        var changes = _c.History.ForMission(missionId);
-        var rel = Path.IsPathRooted(pathPart) ? Path.GetRelativePath(p.Path, pathPart) : pathPart.Replace('/', '\\');
-        var candidates = changes.Where(c => c.Path.Equals(rel, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (candidates.Count == 0)
-            candidates = changes.Where(c => Path.GetFileName(c.Path).Equals(Path.GetFileName(rel), StringComparison.OrdinalIgnoreCase)).ToList();
-        var paths = candidates.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (paths.Count > 1) return new { ambiguous = paths };
-        var latest = candidates.Where(c => c.Attribution == "confirmed").OrderByDescending(c => c.Id).FirstOrDefault();
-        if (latest is null) return new { none = true, message = "No attributable modification of this file in this session." };
-        OpenDiffWindow(latest.Id, missionId, line, exact: false);
-        return new { opened = latest.Id };
+        var r = _c.ResolveFileLink(missionId, text);
+        if (r is null) return null;
+        if (r.Ambiguous is not null) return new { ambiguous = r.Ambiguous };
+        if (r.None) return new { none = true, message = "No change to this file was recorded for this session." };
+        if (r.OpenId is { } id)
+        {
+            OpenDiffWindow(id, missionId, r.Line, exact: false);
+            return new { opened = id };
+        }
+        return new { path = r.Path, choose = r.Choose!.Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Attribution, latest = c.Id == r.Choose![0].Id }).ToList() };
     }
 
     private object DiffFor(long changeId)
@@ -525,14 +581,14 @@ public sealed class Bridge : IDisposable
         };
     }
 
-    private object RestorePreview(long changeId, int? hunk)
+    private object RestorePreview(long changeId, int? hunk, List<int>? lines = null, bool whole = false)
     {
         var c = _c.History.Get(changeId);
         if (c is null) return new { canApply = false, reason = "This version expired." };
         var p = _c.GetProject(c.ProjectId)!;
         if (p.OwnerAccountId != c.AccountId || p.OwnerGeneration != c.OwnerGeneration)
             return new { canApply = false, reason = "Ownership changed since this change. Restore is disabled." };
-        var pv = _c.History.PreviewRestore(c, p.Path, hunk);
+        var pv = _c.History.PreviewRestore(c, p.Path, hunk, lines, whole);
         var d = LineDiff.Compute(pv.Current, pv.Proposed);
         return new
         {
@@ -541,14 +597,15 @@ public sealed class Bridge : IDisposable
         };
     }
 
-    private object RestoreSets(string missionId)
+    private object RestoreSets(string missionId, int skip = 0)
     {
         var all = _c.History.ForSet(missionId, null);
-        var prompts = all.Where(c => c.PromptId is not null).GroupBy(c => c.PromptId!)
+        var groups = all.Where(c => c.PromptId is not null).GroupBy(c => c.PromptId!).OrderByDescending(g => g.First().At).ToList();
+        var prompts = groups.Skip(Math.Max(0, skip)).Take(30)
             .Select(g => new { promptId = g.Key, at = g.First().At, files = g.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                added = g.Sum(c => c.Added), removed = g.Sum(c => c.Removed), preview = _c.PromptPreview(g.Key) })
-            .OrderByDescending(x => x.at).Take(30).ToList();
-        return new { prompts, sessionFiles = all.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() };
+                added = g.Sum(c => c.Added), removed = g.Sum(c => c.Removed), preview = _c.PromptPreview(g.Key) }).ToList();
+        var more = groups.Count > skip + prompts.Count;
+        return new { prompts, more, nextSkip = skip + prompts.Count, sessionFiles = all.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() };
     }
 
     private (Project? P, List<(ChangeRecord Net, Core.History.RestorePreview Preview)> Items, string? Error) BuildSet(string missionId, string? promptId)
@@ -607,13 +664,13 @@ public sealed class Bridge : IDisposable
         return OpResult.Success(message: $"Restored {done.Count} file(s). Each restoration can be undone from the timeline.");
     }
 
-    private object RestoreApply(long changeId, int? hunk, string? currentHash)
+    private object RestoreApply(long changeId, int? hunk, string? currentHash, List<int>? lines = null, bool whole = false)
     {
         var c = _c.History.Get(changeId);
         if (c is null) return OpResult.Fail("This version expired.");
         var p = _c.GetProject(c.ProjectId)!;
         if (p.OwnerAccountId != c.AccountId || p.OwnerGeneration != c.OwnerGeneration) return OpResult.Fail("Ownership changed. Restore is disabled.");
-        var pv = _c.History.PreviewRestore(c, p.Path, hunk);
+        var pv = _c.History.PreviewRestore(c, p.Path, hunk, lines, whole);
         if (pv.CurrentHash != currentHash) return OpResult.Fail("The file changed after the preview. Review again.");
         var (ok, msg, _) = _c.History.ApplyRestore(pv, p.Path, c, DateTimeOffset.UtcNow.AddHours(_c.Settings.RetentionHours));
         _c.RescanProject(p.Id);

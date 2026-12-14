@@ -31,11 +31,13 @@ Legend: **Verified** = automated test or direct observation in this environment 
 - Undo sets cover one prompt or the whole session; renamed files must be restored one by one. Prompt grouping needs Claude Code's `prompt_id` (falls back to the queue item).
 - App data removal: selected categories immediately (Settings › Data); *everything* is deleted after Exit (native confirmation shows the exact folder). Uninstall alone preserves data.
 - Component installation: Claude Code (visible npm install) and Node.js LTS (visible `winget install OpenJS.NodeJS.LTS`, may ask for elevation).
-- Auto-navigation (Q52) shows a **Go to tab** toast and never switches by itself.
+- Auto-navigation (Q52) switches to a resumed tab only after the quiet time in Settings (0 = suggest only), never while you type, select text or have a dialog open; **Go now** and **Stay here** are offered.
+- Project instructions: Session details shows CLAUDE.md, AGENTS.md and `.claude/rules` as detected, pending, confirmed loaded, excluded, not loaded or unknown. Confirmation needs Claude Code's `InstructionsLoaded` event (AGENTS.md: 2.1.346+). The app never adds or edits instructions.
+- Storage: the budget counts history, database, exchange files, session runtime files, sign-in profiles, handover backups, diagnostics and staging. When it is full, new file versions are not saved and appear as gaps.
 - Performance: only a 20k-line diff budget (< 2 s) is measured automatically; UI frame times are not measured.
 - The MSI is unsigned; SmartScreen may warn.
 
 ## Implementation audit status (14 Dec 2026)
 
-Fixed and covered by tests: 01, 02, 12, 13, 14, 16, 17, 18, 21, 24, 26, 31, 32, 33, 39, 41, 42, 43, 45, 48, 55. Fixed in code, end-to-end check pending: 04 (restart in the middle of a multi-file undo), 05 and 06 (bridge filtering and guard), 07, 08 (wording only), 15, 22, 27, 29, 35, 36, 44, 50, 52. Still open: 03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56. Details: `TRACEABILITY.md`.
+Fixed and covered by tests: 01, 02, 12, 13, 14, 16, 17, 18, 21, 24, 26, 31, 32, 33, 39, 41, 42, 43, 45, 48, 55. Fixed in code, end-to-end check pending: 04 (restart in the middle of a multi-file undo), 05 and 06 (bridge filtering and guard), 07, 08 (wording only), 15, 22, 27, 29, 35, 36, 44, 50, 52. Second batch, fixed with regression tests: 03, 09, 10, 11, 19, 20, 23, 28, 30, 34, 38, 40, 46, 47, 54, 56. Fixed with tests, one part only checkable outside CI: 25 (transfer receive with a real Claude Code), 37 (live Notepad++), 49 (clean Windows profile), 51 (a second Windows user needs a VM), 53 (idle switch and live editor settings). None open. Details: `TRACEABILITY.md`.
 

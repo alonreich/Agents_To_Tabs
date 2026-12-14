@@ -4,12 +4,7 @@ namespace AgentsToTabs.Core.Terminal;
 
 public sealed record OutputChunk(long Seq, byte[] Data);
 
-/// <summary>
-/// One supervised terminal worker per live conversation: ordered output with sequence numbers, separate input
-/// and output workers, bounded scrollback for view snapshots, explicit resize and controlled shutdown.
-/// Stored output is only ever replayed into a view's renderer, never into the live terminal input.
-/// </summary>
-public sealed class TerminalWorker : IDisposable
+public sealed class TerminalWorker : ITerminal
 {
     private readonly ConPtyProcess _pty;
     private readonly Thread _reader;
@@ -29,7 +24,6 @@ public sealed class TerminalWorker : IDisposable
     public DateTimeOffset LastOutput { get; private set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastInput { get; private set; } = DateTimeOffset.MinValue;
     public long TotalOutputBytes { get; private set; }
-    /// <summary>True when the user has typed in the terminal since the last Enter (an unsent native line may exist).</summary>
     public bool TerminalLineDirty { get; private set; }
     public bool Exited { get; private set; }
     public int? ExitCode { get; private set; }
@@ -80,7 +74,7 @@ public sealed class TerminalWorker : IDisposable
                 }
                 TotalOutputBytes += n;
                 LastOutput = DateTimeOffset.UtcNow;
-                try { Output?.Invoke(chunk); } catch { /* a broken view must not stop the parser */ }
+                try { Output?.Invoke(chunk); } catch {  }
             }
         }
         catch (Exception) when (_disposed != 0 || _pty.HasExited) { }
@@ -92,7 +86,6 @@ public sealed class TerminalWorker : IDisposable
         try { ExitedEvent?.Invoke(ExitCode); } catch { }
     }
 
-    /// <summary>Snapshot for a (re)connecting view: buffered output plus the sequence to continue from.</summary>
     public (byte[] Data, long LastSeq, bool Truncated) Snapshot()
     {
         lock (_bufLock)
@@ -104,7 +97,6 @@ public sealed class TerminalWorker : IDisposable
         }
     }
 
-    /// <summary>Output after a given sequence number, or null if that range was evicted (caller takes a fresh snapshot).</summary>
     public List<OutputChunk>? Since(long seq)
     {
         lock (_bufLock)
@@ -114,33 +106,29 @@ public sealed class TerminalWorker : IDisposable
         }
     }
 
-    /// <summary>Raw input from the controlling view (keystrokes, paste, interactive answers).</summary>
     public void WriteUserInput(string data)
     {
         foreach (var ch in data)
         {
             if (ch is '\r' or '\n') TerminalLineDirty = false;
-            else if (ch == '\u0003' || ch == '\u001b') { /* control keys don't create a pending line */ }
-            else if (ch == '\u0015') TerminalLineDirty = false; // Ctrl+U clears the line
+            else if (ch == '\u0003' || ch == '\u001b') {  }
+            else if (ch == '\u0015') TerminalLineDirty = false;
             else if (!char.IsControl(ch)) TerminalLineDirty = true;
         }
         WriteRaw(Encoding.UTF8.GetBytes(data));
     }
 
-    /// <summary>Delivers an approved prompt as a bracketed paste followed by Enter. Caller has verified readiness.</summary>
     public void SubmitPrompt(string text)
     {
         var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n');
-        // Strip escape characters so prompt text can never act as terminal control input.
         normalized = new string(normalized.Where(c => c == '\n' || c == '\t' || !char.IsControl(c)).ToArray());
         var payload = normalized.Contains('\n') ? "\u001b[200~" + normalized + "\u001b[201~" : normalized;
         WriteRaw(Encoding.UTF8.GetBytes(payload));
-        Thread.Sleep(120); // let the TUI finish paste handling before Enter
+        Thread.Sleep(120);
         WriteRaw("\r"u8);
         TerminalLineDirty = false;
     }
 
-    /// <summary>Supported interrupt for Claude Code: Escape.</summary>
     public void Interrupt() => WriteRaw("\u001b"u8);
 
     private void WriteRaw(ReadOnlySpan<byte> bytes)
@@ -162,10 +150,6 @@ public sealed class TerminalWorker : IDisposable
 
     public int OwnedProcessCount() => _pty.ActiveProcessCount();
 
-    /// <summary>
-    /// Graceful shutdown: interrupt, request exit, close the pseudoconsole, wait (bounded), then end only the
-    /// verified owned process tree.
-    /// </summary>
     public async Task<bool> ShutdownAsync(TimeSpan grace)
     {
         if (!Exited)

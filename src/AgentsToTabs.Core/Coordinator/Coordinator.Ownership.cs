@@ -36,20 +36,37 @@ public sealed partial class Coordinator
 
     private HandoverMission BuildHandoverMission(Mission m, Project p, string? branch, string? commit, ISet<string>? shareable = null)
     {
-        var items = Queue.Values.Where(q => q.MissionId == m.Id).OrderBy(q => q.Created).ToList();
-        var texts = items.Select(q => (q, text: TitleDeriver.Derive(QueueText(q)))).ToList();
+        var items = Queue.Values.Where(q => q.MissionId == m.Id && q.State != QueueState.Canceled).OrderBy(q => q.Created).ToList();
+        var texts = items.Select(q => (q, text: Bound(QueueText(q), 1500))).ToList();
         var first = items.FirstOrDefault();
-        var changes = History.ForMission(m.Id).Where(c => c.Kind != "gap").Select(c => c.Path).Distinct().Take(40).ToList();
+        var history = History.ForMission(m.Id).Where(c => c.Kind != "gap").ToList();
+        var changes = history.OrderByDescending(c => c.Id).Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToList();
         var run = RunFor(m.Id);
         var remaining = texts.Where(t => QueueMachine.IsPending(t.q.State)).Select(t => t.text).ToList();
+        var since = first?.Created ?? m.Created;
+        var preserve = History.ForProject(p.Id, m.AccountId)
+            .Where(c => c.At >= since && c.Kind != "gap" && c.MissionId != m.Id && c.Attribution != "confirmed")
+            .Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).Take(20)
+            .Select(f => $"`{f}` changed outside this session · keep those edits").ToList();
+        var checks = Db.Query("SELECT kind, json, at FROM events WHERE mission_id=$m AND kind IN ('posttool','posttool-failed') ORDER BY at DESC LIMIT 400",
+                r => (Failed: r.GetString(0) == "posttool-failed", Json: r.GetString(1), At: DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2))), ("$m", m.Id))
+            .Select(e => (e.Failed, e.At, Command: System.Text.Json.JsonDocument.Parse(e.Json).RootElement.TryGetProperty("command", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.String ? c.GetString() : null))
+            .Where(e => e.Command is not null && VerificationCommand().IsMatch(e.Command))
+            .GroupBy(e => e.Command).Select(g => g.First()).Take(10)
+            .Select(e => $"`{e.Command}` · {(e.Failed ? "FAILED" : "ran without a tool error (check its output)")} · {e.At.ToLocalTime():g}").ToList();
+        var notes = m.Notes;
         return new HandoverMission
         {
             StableId = StableId(m), MissionId = m.Id, Title = m.Title,
             State = StateLabel(m, run), CurrentStep = m.Activity.Length > 0 ? m.Activity : "Not recorded",
             Summary = m.Title,
-            OriginalGoal = first is null ? "" : Bound(QueueText(first), 600),
-            Corrections = items.Skip(1).Where(q => q.State is QueueState.Finished or QueueState.Processing or QueueState.Submitted)
-                .Select(q => Bound(QueueText(q), 300)).TakeLast(5).ToList(),
+            OriginalGoal = first is null ? "" : Bound(QueueText(first), 4000),
+            Corrections = items.Skip(1).Where(q => q.State is QueueState.Finished or QueueState.Processing or QueueState.Submitted or QueueState.ResultUnknown)
+                .Select(q => Bound(QueueText(q), 1500)).TakeLast(10).ToList(),
+            ExpectedOutcome = notes.ExpectedOutcome.Length > 0 ? notes.ExpectedOutcome : "Unknown · the owner has not stated it",
+            CompletionCriteria = notes.CompletionCriteria.ToList(),
+            Decisions = notes.Decisions.ToList(),
+            PreserveUserChanges = preserve,
             Completed = texts.Where(t => t.q.State == QueueState.Finished).Select(t => $"{t.text} · finished {t.q.FinishedAt?.ToLocalTime():g} (turn ended; task success not verified)").ToList(),
             InProgressUncertain = texts.Where(t => t.q.State is QueueState.Interrupted or QueueState.DeliveryUncertain or QueueState.Processing or QueueState.Submitted)
                 .Select(t => $"{t.text} · {t.q.State}").ToList(),
@@ -59,8 +76,9 @@ public sealed partial class Coordinator
             Coordination = m.DependsOn.Select(d => !Missions.TryGetValue(d.OnMissionId, out var o) ? "Waits for an unavailable session · needs review"
                 : shareable is not null && !shareable.Contains(o.Id) ? "Waits for work that stays with the current owner · needs review before it can start"
                 : $"Waits for {StableId(o)} {o.Title} · {d.Reason}").ToList(),
-            Verification = [],
-            NextStep = remaining.Count > 0 ? $"Next queued step: {remaining[0]}." : "Re-check the current state and continue from the stopping point.",
+            Verification = checks,
+            NextStep = notes.NextSteps.Count > 0 ? "Next steps from the owner: " + string.Join(" Then: ", notes.NextSteps) + "."
+                : remaining.Count > 0 ? $"Next queued step: {remaining[0]}" : $"Re-check the current state and continue from the stopping point.{(changes.Count > 0 ? " Start with " + string.Join(", ", changes.Take(3)) + "." : "")}",
         };
     }
 
@@ -138,11 +156,40 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
-    public string ContinuationPrompt(string missionId)
+    public string ContinuationPrompt(string missionId) => ContinuationPrompt([missionId]);
+
+    public string ContinuationPrompt(IReadOnlyList<string> missionIds)
     {
-        var m = Missions[missionId];
-        return $"Read {HandoverDocument.FileName}. Continue only mission {StableId(m)}. Read the listed project instructions in order. Confirm the project, branch, pending changes and stopping point before writing. Preserve other contributors' changes. Resume at the next uncompleted step, verify each success criterion and report remaining gaps. Pause for a decision if the facts conflict with this handover.";
+        lock (_gate)
+        {
+            var ms = missionIds.Where(Missions.ContainsKey).Select(id => Missions[id]).OrderBy(m => m.TabNumber).ToList();
+            if (ms.Count == 0) return "";
+            var list = string.Join(", ", ms.Select(StableId));
+            return $"Read {HandoverDocument.FileName}. Continue only {(ms.Count == 1 ? "mission " : "missions ")}{list}" +
+                   $"{(ms.Count > 1 ? ", one at a time in this order" : "")}. Ignore other missions in the file. Read the listed project instructions in order. " +
+                   "Confirm the project, branch, pending changes and stopping point before writing. Preserve other contributors' changes. " +
+                   "Resume at the next uncompleted step, verify each success criterion and report remaining gaps. Pause for a decision if the facts conflict with this handover.";
+        }
     }
+
+    public OpResult SetHandoverNotes(string missionId, HandoverNotes notes)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            static List<string> Clean(IEnumerable<string> xs) => xs.Select(x => x.Trim()).Where(x => x.Length > 0).Select(x => x.Length > 500 ? x[..500] : x).Take(20).ToList();
+            m.Notes = new HandoverNotes
+            {
+                ExpectedOutcome = notes.ExpectedOutcome.Trim() is var e && e.Length > 1000 ? e[..1000] : notes.ExpectedOutcome.Trim(),
+                CompletionCriteria = Clean(notes.CompletionCriteria), Decisions = Clean(notes.Decisions), NextSteps = Clean(notes.NextSteps),
+            };
+            SaveMission(m);
+        }
+        return OpResult.Success(message: "Saved. The preview now includes it.");
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(dotnet\s+(test|build)|npm\s+(run\s+)?(test|build|lint)|pnpm\s+(test|build)|yarn\s+(test|build)|pytest|python\s+-m\s+(pytest|unittest)|cargo\s+(test|build|clippy)|go\s+(test|vet|build)|mvn\s+\S*\s*(test|verify)|gradle\w*\s+(test|build)|tsc\b|eslint|ruff|mypy|make\s+(test|check))", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex VerificationCommand();
 
     public HandoverPlan PrepareTransfer(string projectId, string? destAccountId, List<string> selected, bool userContentReviewed)
     {
@@ -294,6 +341,7 @@ public sealed partial class Coordinator
                 if (!x.ResumeSelected) recv.Holds.Add(HoldKinds.ManualPause);
                 if (src.DependsOn.Any(d => x.LeftBehind.Contains(d.OnMissionId))) recv.Holds.Add(HoldKinds.Review);
                 SaveMission(recv);
+                OpenViewLocked(recv, ViewRole.Controller, activate: false);
                 SaveWorkspace(ws);
                 x.Received[src.Id] = recv.Id;
                 var q = new QueueItem
@@ -327,7 +375,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = x.DestAccountId, Kind = "handover", GroupKey = "xfr-in-" + x.Id,
-                    Headline = $"Received {x.Selected.Count} session(s)", Sentence = x.ResumeSelected ? "They resume when eligible." : "They wait for you to continue.",
+                    Headline = $"Received {x.Selected.Count} session(s)", Sentence = x.ResumeSelected ? "Each has its own tab and starts by itself once nothing holds it." : "Each has its own tab and waits: open it and choose Resume to continue.",
                     ActionLabel = "Open", Action = "finder",
                 });
         }

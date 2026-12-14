@@ -19,6 +19,7 @@ public sealed partial class Coordinator
                 "notice" => Notices.TryGetValue(id, out var n) && n.AccountId == accountId,
                 "project" => Projects.TryGetValue(id, out var p) && (p.OwnerAccountId == accountId || Missions.Values.Any(x => x.ProjectId == id && x.AccountId == accountId)),
                 "change" => long.TryParse(id, out var cid) && History.Get(cid) is { } ch && ch.AccountId == accountId,
+                "checkpoint" => Db.Get<Checkpoint>("checkpoint", id) is { } cp && cp.AccountId == accountId,
                 _ => false,
             };
         }

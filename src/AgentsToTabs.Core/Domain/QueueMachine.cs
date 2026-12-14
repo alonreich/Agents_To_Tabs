@@ -4,11 +4,6 @@ namespace AgentsToTabs.Core.Domain;
 
 public enum Actor { User, Scheduler, Evidence, Recovery }
 
-/// <summary>
-/// Submission state machine. Enumerates exactly who may authorize each transition.
-/// Saved draft → approved → reserved → dispatch attempted → submitted → processing → finished | failed | interrupted.
-/// Also canceled, blocked and delivery uncertain. Missing confirmation means uncertain, never a silent retry.
-/// </summary>
 public static class QueueMachine
 {
     private static readonly Dictionary<(QueueState From, QueueState To), Actor[]> Allowed = new()
@@ -23,6 +18,8 @@ public static class QueueMachine
         [(QueueState.Reserved, QueueState.DispatchAttempted)] = [Actor.Scheduler],
         [(QueueState.Reserved, QueueState.Canceled)] = [Actor.User],
         [(QueueState.DispatchAttempted, QueueState.Submitted)] = [Actor.Evidence, Actor.User],
+        [(QueueState.DispatchAttempted, QueueState.Approved)] = [Actor.Recovery],
+        [(QueueState.Submitted, QueueState.ResultUnknown)] = [Actor.User, Actor.Recovery],
         [(QueueState.DispatchAttempted, QueueState.DeliveryUncertain)] = [Actor.Scheduler, Actor.Recovery],
         [(QueueState.DispatchAttempted, QueueState.Interrupted)] = [Actor.User, Actor.Evidence],
         [(QueueState.Submitted, QueueState.Processing)] = [Actor.Evidence],
@@ -32,7 +29,6 @@ public static class QueueMachine
         [(QueueState.Processing, QueueState.Finished)] = [Actor.Evidence],
         [(QueueState.Processing, QueueState.Failed)] = [Actor.Evidence],
         [(QueueState.Processing, QueueState.Interrupted)] = [Actor.User, Actor.Evidence, Actor.Recovery],
-        // Delivery uncertain is resolved only by the owner: mark sent, discard, or deliberately resend (new revision).
         [(QueueState.DeliveryUncertain, QueueState.Submitted)] = [Actor.User, Actor.Evidence],
         [(QueueState.DeliveryUncertain, QueueState.Canceled)] = [Actor.User],
         [(QueueState.DeliveryUncertain, QueueState.Finished)] = [Actor.Evidence],
@@ -51,7 +47,7 @@ public static class QueueMachine
         {
             case QueueState.DispatchAttempted: item.DispatchAttemptAt = now; break;
             case QueueState.Submitted: item.SubmittedAt ??= now; break;
-            case QueueState.Finished or QueueState.Failed or QueueState.Interrupted or QueueState.Canceled:
+            case QueueState.Finished or QueueState.Failed or QueueState.Interrupted or QueueState.Canceled or QueueState.ResultUnknown:
                 item.FinishedAt = now; break;
         }
         if (outcome is not null) item.Outcome = outcome;
@@ -59,9 +55,8 @@ public static class QueueMachine
 
     public static bool IsPending(QueueState s) => s is QueueState.Approved or QueueState.Blocked or QueueState.Reserved;
     public static bool IsInFlight(QueueState s) => s is QueueState.DispatchAttempted or QueueState.Submitted or QueueState.Processing;
-    public static bool IsTerminal(QueueState s) => s is QueueState.Finished or QueueState.Failed or QueueState.Interrupted or QueueState.Canceled;
+    public static bool IsTerminal(QueueState s) => s is QueueState.Finished or QueueState.Failed or QueueState.Interrupted or QueueState.Canceled or QueueState.ResultUnknown;
 
-    /// <summary>Only queued entries can be edited. Editing creates a new reviewed revision bound to new content.</summary>
     public static QueueItem Revise(QueueItem item, string newProtectedText, string newHash)
     {
         if (!IsPending(item.State))

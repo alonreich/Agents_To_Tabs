@@ -9,7 +9,7 @@ import { debounce, h, clear } from "./dom";
 
 export interface DraftView {
   id: string; missionId: string; text: string; revision: number; savedRevision: number; savedText: string;
-  caret: number; selectionEnd: number; scroll: number; externalState: string; backedUpUnsaved: boolean;
+  caret: number; selectionEnd: number; scroll: number; externalState: string; backedUpUnsaved: boolean; conflictMine?: string; conflictTheirs?: string;
   kind: string; label?: string | null; externalPath?: string | null;
 }
 
@@ -32,11 +32,14 @@ export class PromptEditor {
   private sendBtn: HTMLButtonElement;
   private draftTabs = h("div", { class: "ed-drafts" });
   private wrap = new Compartment();
+  private font = new Compartment();
+  private applied = { wrap: true, fontSize: 14 };
   private applying = false;
   private lastSendKey = 0;
   private offDraft: () => void;
 
   constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
+    this.applied = { ...opts };
     this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)", "aria-label": "Send (Ctrl+Enter)", "aria-keyshortcuts": "Control+Enter" }, "Send Ctrl+↵");
     const save = debounce(() => this.save(false), 900);
     this.view = new EditorView({
@@ -57,7 +60,7 @@ export class PromptEditor {
             if (u.selectionSet || u.docChanged) this.updatePos();
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
           }),
-          EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } }),
+          this.font.of(EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } })),
         ],
       }),
     });
@@ -226,22 +229,38 @@ export class PromptEditor {
   private resolveConflict() {
     if (!this.draft || document.querySelector(".modal.conflict")) return;
     const d = this.draft;
-    const ta = h("textarea", { class: "mono", rows: 14, "aria-label": "Combined draft text" }) as HTMLTextAreaElement;
-    ta.value = this.view.state.doc.toString();
-    const original = ta.value;
+    const mine = d.conflictMine ?? this.view.state.doc.toString();
+    const theirs = d.conflictTheirs ?? "";
+    const box = (label: string, text: string) => { const t = h("textarea", { class: "mono", rows: 12, readonly: true, "aria-label": label }) as HTMLTextAreaElement; t.value = text; return h("div", { class: "grow" }, h("strong", null, label), t); };
+    const ta = h("textarea", { class: "mono", rows: 10, "aria-label": "Merged draft text" }) as HTMLTextAreaElement;
+    ta.value = mine;
+    const mergeArea = h("div", { class: "hidden" }, h("strong", null, "Merged text"), ta);
+    const keep = async (text: string) => {
+      const r = await call("resolveConflict", { draftId: d.id, text, viewId: this.host.viewId() });
+      if (r.ok) { dlg.remove(); this.draft = null; await this.load(); }
+    };
     const dlg = modal("Two versions of this draft", h("div", null,
-      h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Edit the combined text below and keep it."),
-      ta,
-      h("div", { class: "actions" }, h("button", {
-        class: "primary", onclick: async () => {
-          const r = await call("resolveConflict", { draftId: d.id, text: ta.value, viewId: this.host.viewId() });
-          if (r.ok) { dlg.remove(); this.draft = null; await this.load(); }
-        },
-      }, "Keep this text"))), { dirty: () => ta.value !== original });
+      h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Both versions are kept until you choose."),
+      h("div", { class: "row split-boxes" }, box("This app", mine), box("Notepad++", theirs)),
+      mergeArea,
+      h("div", { class: "actions" },
+        h("button", { onclick: () => keep(mine) }, "Keep mine"),
+        h("button", { onclick: () => keep(theirs) }, "Keep Notepad++'s"),
+        h("button", { onclick: () => { mergeArea.classList.remove("hidden"); ta.value = mine + (mine.endsWith("\n") ? "" : "\n") + theirs; ta.focus(); } }, "Merge by hand…"),
+        h("button", { class: "primary", onclick: () => { if (mergeArea.classList.contains("hidden")) { mergeArea.classList.remove("hidden"); ta.focus(); } else keep(ta.value); } }, "Keep merged text"))),
+      { wide: true, dirty: () => !mergeArea.classList.contains("hidden") && ta.value !== mine });
     dlg.classList.add("conflict");
   }
 
   setWrap(on: boolean) { this.view.dispatch({ effects: this.wrap.reconfigure(on ? EditorView.lineWrapping : []) }); }
+  applySettings(opts: { wrap: boolean; fontSize: number }) {
+    if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize) return;
+    this.applied = { ...opts };
+    this.view.dispatch({ effects: [
+      this.wrap.reconfigure(opts.wrap ? EditorView.lineWrapping : []),
+      this.font.reconfigure(EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } })),
+    ] });
+  }
   focus() { this.view.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }

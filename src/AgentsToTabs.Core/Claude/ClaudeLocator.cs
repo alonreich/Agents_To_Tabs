@@ -7,10 +7,6 @@ public sealed record ClaudeInstall(string Path, string Source, string? Version, 
 
 public sealed record Capability(string Name, bool Available, string Evidence);
 
-/// <summary>
-/// Detects the official npm installation of Claude Code (never substitutes another distribution) and records a
-/// capability matrix from the installed version. Running --version spends no usage and reads no credentials.
-/// </summary>
 public static partial class ClaudeLocator
 {
     public static List<ClaudeInstall> FindAll(string? configured = null)
@@ -84,9 +80,17 @@ public static partial class ClaudeLocator
 
     public static int Compare(string? version, string min)
     {
-        if (version is null) return -1;
-        var a = version.Split('.').Select(int.Parse).ToArray();
-        var b = min.Split('.').Select(int.Parse).ToArray();
+        static int[]? Parse(string? v)
+        {
+            var parts = (v ?? "").Split('.');
+            if (parts.Length < 3) return null;
+            var r = new int[3];
+            for (var i = 0; i < 3; i++) if (!int.TryParse(parts[i], out r[i])) return null;
+            return r;
+        }
+        var a = Parse(version);
+        var b = Parse(min);
+        if (a is null || b is null) return -1;
         for (var i = 0; i < 3; i++) if (a[i] != b[i]) return a[i].CompareTo(b[i]);
         return 0;
     }

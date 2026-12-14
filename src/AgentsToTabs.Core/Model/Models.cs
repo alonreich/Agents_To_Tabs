@@ -62,6 +62,7 @@ public sealed class Account
     public string? ConfigDir { get; set; }
     public string? ProtectedApiKey { get; set; }
     public string? VerifiedPrincipal { get; set; }
+    public DateTimeOffset? IdentityChangedAt { get; set; }
     public string? Email { get; set; }
     public string? BillingKind { get; set; }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -122,6 +123,10 @@ public sealed class Mission
     public Priority Priority { get; set; } = Priority.Normal;
     public PermissionMode Mode { get; set; } = PermissionMode.Project;
     public string? TurboRunId { get; set; }
+    public bool TurboLaunchApproved { get; set; }
+    public string? ForkFromConversationId { get; set; }
+    public HandoverNotes Notes { get; set; } = new();
+    public DateTimeOffset? LastRunEndedAt { get; set; }
     public List<DependencyLink> DependsOn { get; set; } = [];
     public SortedSet<string> Holds { get; set; } = [];
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -149,7 +154,7 @@ public sealed class Mission
 public enum QueueState
 {
     Draft, Approved, Reserved, DispatchAttempted, Submitted, Processing,
-    Finished, Failed, Interrupted, Canceled, Blocked, DeliveryUncertain
+    Finished, Failed, Interrupted, Canceled, Blocked, DeliveryUncertain, ResultUnknown
 }
 
 public sealed class QueueItem
@@ -190,6 +195,8 @@ public sealed class Draft
     public string? ExternalPath { get; set; }
     public string? ExternalBaseHash { get; set; }
     public string ExternalState { get; set; } = "none";
+    public string? ProtectedConflictMine { get; set; }
+    public string? ProtectedConflictTheirs { get; set; }
     public bool BackedUpUnsaved { get; set; }
     public DateTimeOffset Updated { get; set; } = DateTimeOffset.UtcNow;
     public string Kind { get; set; } = "main";
@@ -336,4 +343,12 @@ public sealed class ChangeRecord
 public static class Ids
 {
     public static string New(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..(prefix.Length + 17)];
+}
+
+public sealed class HandoverNotes
+{
+    public string ExpectedOutcome { get; set; } = "";
+    public List<string> CompletionCriteria { get; set; } = [];
+    public List<string> Decisions { get; set; } = [];
+    public List<string> NextSteps { get; set; } = [];
 }

@@ -6,7 +6,6 @@ import { debounce, uid } from "./dom";
 const dec = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const FILE_RE = /(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+){0,2}/g;
 
-/** Softened palettes: no pure white/black, muted brights, so long sessions are easy on the eyes. */
 export const TERM_THEMES = {
   dark: {
     background: "#172033", foreground: "#c9d3df", cursor: "#7dd3fc", cursorAccent: "#172033", selectionBackground: "#60a5fa4d",
@@ -24,20 +23,22 @@ export type TermThemeName = keyof typeof TERM_THEMES;
 let currentTheme: TermThemeName = "dark";
 const allViews = new Set<TerminalView>();
 
-/** Applies the app theme to every terminal. Light keeps Claude Code readable by enforcing a minimum contrast. */
 export function setTerminalTheme(name: TermThemeName) {
   if (name === currentTheme) return;
   currentTheme = name;
   for (const v of allViews) v.applyTheme();
 }
 
-/** One xterm instance per tab view. Mirrors show output but never send input or resize. */
 export class TerminalView {
   readonly el: HTMLDivElement;
   readonly term: Terminal;
   private fit = new FitAddon();
   private runId: string | null = null;
   private seq = 0;
+  private attaching = false;
+  private pending: { first: number; last: number; lens: number[]; bytes: Uint8Array }[] = [];
+  private pendingBytes = 0;
+  private resyncing = false;
   private attached = false;
   private ro: ResizeObserver;
   viewId: string;
@@ -70,13 +71,11 @@ export class TerminalView {
       send("input", { viewId: this.viewId, leaseGen: this.leaseGen, opId: uid(), data });
     });
     this.term.attachCustomKeyEventHandler((e) => {
-      // Ctrl+C copies when there is a selection; Ctrl+V pastes through the terminal's own paste path.
       if (e.type === "keydown" && e.ctrlKey && e.key.toLowerCase() === "c" && this.term.hasSelection()) {
         call("clipboard.write", { text: this.term.getSelection() });
         this.term.clearSelection();
         return false;
       }
-      // Leave app-level shortcuts to the workspace.
       if (e.ctrlKey && (e.key === "Tab" || e.key.toLowerCase() === "t" || e.key.toLowerCase() === "w" || e.key.toLowerCase() === "k")) return false;
       if (e.ctrlKey && /^[1-9]$/.test(e.key)) return false;
       return true;
@@ -104,7 +103,7 @@ export class TerminalView {
     }, 120);
     this.ro = new ResizeObserver(() => {
       if (!this.attached || this.el.clientWidth < 20 || this.el.clientHeight < 20) return;
-      try { this.fit.fit(); } catch { /* hidden */ }
+      try { this.fit.fit(); } catch {  }
       sendResize();
     });
     this.ro.observe(this.el);
@@ -116,30 +115,91 @@ export class TerminalView {
       this.term.open(this.el);
       this.attached = true;
     }
-    requestAnimationFrame(() => { try { this.fit.fit(); } catch { /* ignore */ } });
+    requestAnimationFrame(() => { try { this.fit.fit(); } catch {  } });
   }
 
   focus() { this.term.focus(); }
 
-  /** Binds to a run; replays the retained buffer once, then appends only newer output. */
   async bind(runId: string | null) {
     if (runId === this.runId) return;
     this.runId = runId;
     this.seq = 0;
-    if (!runId) return;
+    this.pending = [];
+    this.pendingBytes = 0;
+    if (!runId) { this.attaching = false; return; }
+    this.attaching = true;
     const r = await call<any>("snapshot", { runId });
-    if (r.ok && r.data && this.runId === runId) {
+    if (this.runId !== runId) return;
+    if (r.ok && r.data) {
       this.term.reset();
       if (r.data.truncated) this.term.write("\x1b[2m[earlier output is no longer retained]\x1b[0m\r\n");
       this.term.write(dec(r.data.data));
       this.seq = r.data.seq;
     }
+    this.attaching = false;
+    const queued = this.pending;
+    this.pending = [];
+    this.pendingBytes = 0;
+    for (const b of queued) this.apply(runId, b.first, b.last, b.lens, b.bytes);
   }
 
-  output(runId: string, seq: number, data: string) {
-    if (runId !== this.runId || seq <= this.seq) return;
-    this.seq = seq;
-    this.term.write(dec(data));
+  output(runId: string, first: number, last: number, lens: number[] | undefined, data: string) {
+    if (runId !== this.runId) return;
+    const bytes = dec(data);
+    const sizes = lens && lens.length === last - first + 1 ? lens : [bytes.length];
+    const start = lens && lens.length === last - first + 1 ? first : last;
+    if (this.attaching) {
+      this.pendingBytes += bytes.length;
+      if (this.pendingBytes > 4 * 1024 * 1024) { this.pending = []; this.pendingBytes = 0; return; }
+      this.pending.push({ first: start, last, lens: sizes, bytes });
+      return;
+    }
+    this.apply(runId, start, last, sizes, bytes);
+  }
+
+  private apply(runId: string, first: number, last: number, lens: number[], bytes: Uint8Array) {
+    if (last <= this.seq) return;
+    if (this.resyncing) { this.pending.push({ first, last, lens, bytes }); return; }
+    if (first > this.seq + 1) { this.pending.push({ first, last, lens, bytes }); void this.resync(runId); return; }
+    let offset = 0;
+    for (let s = first, i = 0; s <= this.seq && i < lens.length; s++, i++) offset += lens[i];
+    this.term.write(offset > 0 ? bytes.subarray(offset) : bytes);
+    this.seq = last;
+  }
+
+  private async resync(runId: string) {
+    if (this.resyncing) return;
+    this.resyncing = true;
+    const before = this.seq;
+    try {
+      const r = await call<any>("since", { runId, seq: this.seq });
+      if (this.runId !== runId || !r.ok || !r.data) return;
+      if (r.data.evicted) {
+        const all = r.data.chunks?.[0];
+        this.term.reset();
+        this.term.write("\x1b[2m[some output was not retained · showing what is kept]\x1b[0m\r\n");
+        if (all) { this.term.write(dec(all.data)); this.seq = all.seq; }
+      } else {
+        for (const c of r.data.chunks ?? []) {
+          if (c.seq <= this.seq) continue;
+          this.term.write(dec(c.data));
+          this.seq = c.seq;
+        }
+      }
+    } finally {
+      this.resyncing = false;
+      if (this.runId === runId) {
+        const queued = this.pending.filter((b) => b.last > this.seq).sort((x, y) => x.first - y.first);
+        this.pending = [];
+        this.pendingBytes = 0;
+        for (let i = 0; i < queued.length; i++) {
+          const b = queued[i];
+          if (b.last <= this.seq) continue;
+          if (b.first > this.seq + 1) { this.pending.push(...queued.slice(i)); if (this.seq !== before) void this.resync(runId); break; }
+          this.apply(runId, b.first, b.last, b.lens, b.bytes);
+        }
+      }
+    }
   }
 
   exited(runId: string, code: number | null) {

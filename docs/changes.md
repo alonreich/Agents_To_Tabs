@@ -4,6 +4,28 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### Implementation audit, second batch (03, 09, 10, 11, 19, 20, 23, 25, 28, 30, 34, 37, 38, 40, 46, 47, 49, 51, 53, 54, 56)
+- Test seams: `ITerminal` (`TerminalWorker` implements it), `CoordinatorOptions.TerminalFactory`, `HookForTests`/`StatusForTests`, `GateForTests`; `CoordinatorFixture(terminal)`. New `AuditRemainingTests` (41 tests) and renderer checks "23".
+- 03: `WriteEvidence.AfterHash`; `Attribute(..., newHash)` confirms only a completed write whose after-hash equals the captured hash; `HistoryStore.ConfirmRecent`; pre-tool and failed writes are not evidence.
+- 09: `GitRemotes` reads `.git/config`; `HookPolicy.CheckGit` (remote edits refused, push needs a send grant for the canonical remote or host, fetch from configured remotes); network direction detection, redirects refused when sending; `AddGrant` validates kind, direction and target.
+- 10/47: `ProtectionProblem(mode)` gates StartRun and readiness; `ProtectionVerified`/`StatusObserved`/`IdentityVerified`; `Mission.TurboLaunchApproved`; SetMode reports the effective mode and reverts Turbo on a failed restart. `ClaudeLocator.Compare` returns -1 for unparsable versions.
+- 11: reservations no longer depend on Busy, carry `ToolUseId`, become `Uncertain` on crash, are renewed for busy runs and released per tool use.
+- 19/20: delivery needs exact normalized text, same run and conversation; an unrelated prompt during a pending dispatch makes it `DeliveryUncertain` instead of orphaning it; `QueueState.ResultUnknown`; Stop sets `StopUnconfirmed` immediately, cleared by a turn-end event or `ConfirmStopped` (refused while the prompt line is dirty); dispatch rechecks under `Run.InputLock`.
+- 23: output batches carry `first`/`lens`; renderer buffers while attaching, skips duplicates, queues output during `since` resync, resets and shows one marker on eviction.
+- 25: Tick auto-starts missions with approved work (`AutoStart`, retry after 2 min, ManualPause + notice on failure); transfer opens a tab for each received session; `OpenMission`/`OpenView` report launch failures.
+- 28: `SameIdentity`, shared `RecordUsage`, sibling usage answers; identity change sets `Account.IdentityChangedAt`, Billing hold, clears usage.
+- 30: `Mission.Notes` (`HandoverNotes`), `handover.notes` route; handover uses full goal (4000) and queued text (1500), changes outside the session to preserve, verification commands from `posttool` events (redacted command now logged); `ContinuationPrompt(missionIds)`.
+- 34: `ExternalSessions.Ownership`/`Quiet`; `ResumeExternal(asCopy)` forks with `--fork-session` and a new session id.
+- 37: verified exchange writes advance the base hash; reattach and reconcile on start; UTF-16/strict UTF-8 decoding; deletion detaches; conflicts keep both originals.
+- 38: `Retention.Breakdown()` (all categories), `TryReserve` write-time ceiling with capture gaps, usage expiry 7 days, old deliberate draft revisions (latest kept), handover backups, idle-project manifest bases released under pressure; storage route returns `parts` and `captureStopped`.
+- 40: `Coordinator.ResolveFileLink` (moved from Bridge) returns a chooser when several versions exist.
+- 46: one Turbo notice per tool use, redacted detail, file action.
+- 49: `ClaudeReadiness` (checking/missing/unverified/incompatible/ready) in the snapshot; `onboarding.complete` refused until ready; `SignInState` per account; `ApiKeyProblem`; `components` runs off the UI thread.
+- 51: `AppPaths.EnsureCreated` returns a problem when the root cannot be made private (`StorageNotPrivateException`); `instance.lock` (`InstanceLockedException`) across logon sessions; startup offers another folder (`AgentsToTabs.location`), silent at sign-in.
+- 53: `RestoreTabs=false` moves tabs to the closed stack at start; idle navigation switches after `IdleNavigateSeconds` of quiet with Go now/Stay here; `Editor.applySettings`; priority help in the chooser and the tab menu.
+- 54: `Coordinator.Instructions` (`instructions` route) lists profile/project/rules files with detected/pending/confirmed loaded/excluded/not loaded/unknown, reads `claudeMdExcludes` read-only.
+- 56: `Coordinator.Checkpoints` (create/list/preview/apply, retention-bound blobs), line and whole-file restore previews, paged prompt sets.
+
 ### Implementation audit fixes (03-Implementation-Audit)
 - History: `PreviewRestoreSet` reverses each confirmed step newest-first with `Merge3.Revert` and blocks on overlap, missing before-image or rename; `PreviewRestore` refuses modify/delete without `OldHash`, renames, non-UTF-8 text and paths outside the root or through reparse points (`HistoryStore.SafeTarget`). `ApplyRestore` keeps the BOM and stages to a unique `FileMode.CreateNew` file. `restoreSet.apply` checks the full hash set and rolls back finished files with `RevertRestore` on failure.
 - Recovery: `RecoverySummary` holds counts only and is computed per account (`RecoveryFor`); `ResumeEligible(account, missionIds?)` clears restart holds only; new `ResumeAll` (tray) clears manual + restart holds.

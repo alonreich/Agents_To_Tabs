@@ -17,7 +17,9 @@ Root `%LOCALAPPDATA%\AgentsToTabs` (override: `AGENTSTOTABS_DATA` env var in the
 | `exchange\<account>\` | Notepad++ draft exchange files |
 | `diagnostics\`, `staging\`, `runtime\` | logs, temporary files |
 
-`EnsureCreated(harden: true)` applies an ACL allowing only the current user and SYSTEM (`TryHarden`, checked by `IsPrivate`).
+`EnsureCreated(harden: true)` applies an ACL allowing only the current user and SYSTEM (`TryHarden`) and verifies it with `IsPrivate` before any subfolder is created; if that fails it returns the problem and the Coordinator throws `StorageNotPrivateException` (the app then offers another folder, stored in `%LOCALAPPDATA%\AgentsToTabs.location`). `instance.lock` (exclusive file handle) keeps a second copy, also from another logon session of the same user, off the same data folder (`InstanceLockedException`). Project folders keep their own permissions: other users who can read a project can read what Claude writes there.
+
+Storage budget: `Retention.Breakdown()` counts history blobs, the database, exchange files, session runtime files, sign-in profiles (never removed), handover backups, diagnostics and staging. `ChangeCapture.Reserve` → `Retention.TryReserve` refuses a new blob when the effective limit would be exceeded and records a `gap` instead (`CaptureStopped`). Cleanup removes expired history, usage readings after 7 days, old draft revisions (the latest deliberate and the latest per draft are kept), old handover backups and, under pressure, manifest bases of projects with no open session.
 
 ## Database (`Db.cs`)
 

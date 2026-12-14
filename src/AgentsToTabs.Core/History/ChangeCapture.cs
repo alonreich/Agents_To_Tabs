@@ -11,7 +11,8 @@ public sealed class ChangeCapture : IDisposable
     private readonly Db _db;
     private readonly BlobStore _blobs;
     private readonly AppSettings _settings;
-    private readonly Func<string, DateTimeOffset, Attribution> _attribute;
+    private readonly Func<string, DateTimeOffset, string?, Attribution> _attribute;
+    public Func<long, bool>? Reserve { get; set; }
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _pending = new(StringComparer.OrdinalIgnoreCase);
     private FileSystemWatcher? _watcher;
     private readonly Lock _gate = new();
@@ -30,7 +31,7 @@ public sealed class ChangeCapture : IDisposable
     public TimeSpan Debounce { get; set; } = TimeSpan.FromMilliseconds(350);
 
     public ChangeCapture(Db db, BlobStore blobs, AppSettings settings, Project project, string accountId, long ownerGeneration,
-        Func<string, DateTimeOffset, Attribution> attribute)
+        Func<string, DateTimeOffset, string?, Attribution> attribute)
     {
         _db = db;
         _blobs = blobs;
@@ -273,6 +274,11 @@ public sealed class ChangeCapture : IDisposable
                 });
             }
             if (prev?.Hash == hash) { UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks); return null; }
+            if (Reserve is { } reserve && !reserve(bytes.Length))
+            {
+                UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks);
+                return Record(new ChangeRecord { Path = rel, Kind = "gap", At = now, Attribution = "gap", Evidence = "Capture gap: storage limit reached · this version was not saved. Free space or raise the limit in Settings › History." });
+            }
             _blobs.Put(AccountId, bytes, Expires(now));
             UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks);
             return Record(new ChangeRecord
@@ -297,7 +303,7 @@ public sealed class ChangeCapture : IDisposable
         c.OwnerGeneration = OwnerGeneration;
         if (c.Kind != "gap" && c.Attribution is "unknown" && !(c.Evidence?.Contains("found by") ?? false))
         {
-            var a = _attribute(c.Path, c.At);
+            var a = _attribute(c.Path, c.At, c.NewHash);
             c.Attribution = a.Kind;
             c.MissionId = a.MissionId;
             c.RunId = a.RunId;

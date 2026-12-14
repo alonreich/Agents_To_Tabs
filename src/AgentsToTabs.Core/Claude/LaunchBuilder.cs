@@ -14,14 +14,8 @@ public sealed class LaunchSpec
     public required string Nonce { get; init; }
 }
 
-/// <summary>
-/// Builds the launch of the verified, unmodified Claude Code executable: explicit working directory, argument
-/// boundaries, curated environment and a session-scoped settings file (hooks + status line) kept in private app
-/// storage — never in the project and never in the user's global configuration.
-/// </summary>
 public static class LaunchBuilder
 {
-    /// <summary>Inherited variables that could redirect authentication, endpoint or provider. Removed for every launch.</summary>
     public static readonly string[] SanitizedVariables =
     [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS",
@@ -41,6 +35,7 @@ public static class LaunchBuilder
 
         var args = new List<string>();
         if (resume) { args.Add("--resume"); args.Add(mission.ConversationId); }
+        else if (mission.ForkFromConversationId is { } source) { args.Add("--resume"); args.Add(source); args.Add("--fork-session"); args.Add("--session-id"); args.Add(mission.ConversationId); }
         else { args.Add("--session-id"); args.Add(mission.ConversationId); }
         args.Add("--settings"); args.Add(settingsPath);
         args.Add("--permission-mode"); args.Add(mode == PermissionMode.Turbo ? "bypassPermissions" : "manual");
@@ -92,7 +87,6 @@ public static class LaunchBuilder
                 ["args"] = new JsonArray("hook"),
                 ["timeout"] = ev == "PreToolUse" ? 60 : 15,
             };
-            // Necessary gating fails closed outside Turbo: if the workspace cannot answer, the call is blocked.
             if (ev == "PreToolUse" && mode != PermissionMode.Turbo) handler["onFailure"] = "block";
             hooks[ev] = new JsonArray(new JsonObject { ["matcher"] = "*", ["hooks"] = new JsonArray(handler) });
         }
@@ -108,7 +102,6 @@ public static class LaunchBuilder
         };
     }
 
-    /// <summary>Reads (never writes) an existing custom status line from the profile's user settings, to chain it.</summary>
     public static string? ExistingStatusLine(string? configDir)
     {
         var dir = configDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
@@ -124,7 +117,6 @@ public static class LaunchBuilder
         return null;
     }
 
-    /// <summary>Detects inherited customizations so conflicts can be surfaced instead of silently overridden.</summary>
     public static List<string> InheritedCustomizations(string? configDir)
     {
         var notes = new List<string>();
