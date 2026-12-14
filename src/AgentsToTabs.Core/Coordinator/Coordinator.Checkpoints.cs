@@ -122,46 +122,44 @@ public sealed partial class Coordinator
     private OpResult ApplyCheckpointLocked(Checkpoint c, Project p, List<CheckpointPreview> items)
     {
         var source = new ChangeRecord { ProjectId = c.ProjectId, AccountId = c.AccountId, OwnerGeneration = c.OwnerGeneration, MissionId = c.MissionId };
-        var expires = Now.AddHours(Settings.RetentionHours);
-        var done = new List<(string Path, string? Recovery)>();
-        foreach (var i in items.Where(i => i.Preview.Scope != "none"))
-        {
-            var (ok, msg, recovery) = History.ApplyRestore(i.Preview, p.Path, source, expires);
-            if (!ok)
-            {
-                var stuck = done.AsEnumerable().Reverse().Where(x => !History.RevertRestore(c.AccountId, p.Path, x.Path, x.Recovery)).Select(x => x.Path).ToList();
-                RescanProject(p.Id);
-                return OpResult.Fail(stuck.Count == 0
-                    ? $"Stopped at {i.Path}: {msg} Nothing was changed."
-                    : $"Stopped at {i.Path}: {msg} These files stay restored: {string.Join(", ", stuck)}. Each can be undone from the timeline.");
-            }
-            done.Add((i.Path, recovery));
-        }
+        var r = ApplyJournaled(p, c.AccountId, c.MissionId, items.Select(i => (i.Preview, source)).ToList());
         RescanProject(p.Id);
+        if (r.FailPath is not null)
+            return OpResult.Fail(r.Unrolled.Count == 0
+                ? $"Stopped at {r.FailPath}: {r.FailMessage} Nothing was changed."
+                : $"Stopped at {r.FailPath}: {r.FailMessage} These files stay restored: {string.Join(", ", r.Unrolled)}. Each can be undone from the timeline.");
+        var done = Enumerable.Range(0, r.Done).ToList();
         return OpResult.Success(message: done.Count == 0 ? "All files already match the checkpoint." : $"Restored {done.Count} file(s) to \"{c.Name}\". Each can be undone from the timeline.");
     }
 
-    public sealed record FileLinkResult(string? Path, int? Line, List<string>? Ambiguous, bool None, long? OpenId, List<ChangeRecord>? Choose);
+    public sealed record FileLinkResult(string? Path, int? Line, List<string>? Ambiguous, bool None, long? OpenId, List<ChangeRecord>? Choose, long? NewestInProject = null);
 
     public FileLinkResult? ResolveFileLink(string missionId, string text)
     {
         var m = GetMission(missionId);
         if (m is null) return null;
         var p = GetProject(m.ProjectId)!;
-        var cleaned = text.Trim().Trim('"', '\'', '`', '(', ')', ',', '.');
+        var cleaned = text.Trim().Trim('"', '\'', '`', '(', ')', ',', '[', ']', '<', '>').TrimEnd('.', ',', ';');
         var lineMatch = System.Text.RegularExpressions.Regex.Match(cleaned, @"^(.*?)(?::(\d+))?(?::\d+)?$");
         var pathPart = lineMatch.Groups[1].Value;
         int? line = lineMatch.Groups[2].Success && int.TryParse(lineMatch.Groups[2].Value, out var ln) ? ln : null;
         var changes = History.ForMission(missionId);
         var rel = System.IO.Path.IsPathRooted(pathPart) ? System.IO.Path.GetRelativePath(p.Path, pathPart) : pathPart.Replace('/', '\\');
-        var candidates = changes.Where(c => c.Path.Equals(rel, StringComparison.OrdinalIgnoreCase)).ToList();
+        var renamedTo = changes.Where(c => c.Kind == "rename" && rel.Equals(c.OldPath, StringComparison.OrdinalIgnoreCase)).OrderByDescending(c => c.Id).Select(c => c.Path).FirstOrDefault();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { rel };
+        if (renamedTo is not null) names.Add(renamedTo);
+        foreach (var r in changes.Where(c => c.Kind == "rename" && c.OldPath is not null && names.Contains(c.Path))) names.Add(r.OldPath!);
+        var candidates = changes.Where(c => names.Contains(c.Path) || (c.OldPath is not null && names.Contains(c.OldPath))).ToList();
         if (candidates.Count == 0)
             candidates = changes.Where(c => System.IO.Path.GetFileName(c.Path).Equals(System.IO.Path.GetFileName(rel), StringComparison.OrdinalIgnoreCase)).ToList();
         var paths = candidates.Select(c => c.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (paths.Count > 1 && names.Count > 1) paths = [candidates.OrderByDescending(c => c.Id).First().Path];
         if (paths.Count > 1) return new(null, line, paths, false, null, null);
         var versions = candidates.Where(c => c.Kind != "gap" && c.Attribution is "confirmed" or "possible").OrderByDescending(c => c.Id).ToList();
         if (versions.Count == 0) return new(rel, line, null, true, null, null);
         if (versions.Count == 1 && versions[0].Attribution == "confirmed") return new(paths[0], line, null, false, versions[0].Id, null);
-        return new(paths[0], line, null, false, null, versions.Take(30).ToList());
+        var newest = Db.Query("SELECT MAX(id) FROM changes WHERE project_id=$p AND path=$path COLLATE NOCASE AND kind<>'gap'", r => r.IsDBNull(0) ? (long?)null : r.GetInt64(0),
+            ("$p", p.Id), ("$path", paths[0])).FirstOrDefault();
+        return new(paths[0], line, null, false, null, versions.Take(30).ToList(), newest);
     }
 }

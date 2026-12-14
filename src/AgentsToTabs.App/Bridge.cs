@@ -174,6 +174,8 @@ public sealed class Bridge : IDisposable
             ? v.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "mine" or "new").ToDictionary(p => p.Name, p => p.Value.GetString()!)
             : null;
 
+    private static long? LN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var l) ? l : null;
+
     private static bool B(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
     private static bool? BN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
     private static int? IN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
@@ -333,8 +335,12 @@ public sealed class Bridge : IDisposable
             {
                 var missionId = SN(a, "missionId");
                 var projectId = SN(a, "projectId");
-                var list = projectId is not null ? _c.History.ForProject(projectId, Acc) : _c.History.ForMission(missionId ?? "");
-                return list.Select(c => new { c.Id, c.Path, c.OldPath, c.Kind, c.Attribution, c.MissionId, c.PromptId, c.At, c.Added, c.Removed, c.Evidence, c.Reviewed, tab = c.MissionId is null ? null : _c.GetMission(c.MissionId)?.TabNumber }).ToList();
+                var (list, more) = _c.History.Page(projectId is null ? missionId ?? "" : null, projectId, Acc, LN(a, "before"), LN(a, "after"), IN(a, "limit") ?? 200);
+                return new
+                {
+                    items = list.Select(c => new { c.Id, c.Path, c.OldPath, c.Kind, c.Attribution, c.MissionId, c.PromptId, c.At, c.Added, c.Removed, c.Evidence, c.Reviewed, tab = c.MissionId is null ? null : _c.GetMission(c.MissionId)?.TabNumber }).ToList(),
+                    more,
+                };
             }
             case "openChange":
                 OpenDiffWindow(L(a, "changeId"), S(a, "missionId"), SN(a, "viewId"));
@@ -344,10 +350,11 @@ public sealed class Bridge : IDisposable
             case "fileVersions":
                 return _c.History.FileVersions(S(a, "missionId"), S(a, "path")).Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Kind }).ToList();
             case "sessionChanges":
-                return _c.History.ForMission(S(a, "missionId")).Where(c => c.Attribution == "confirmed")
+                return _c.History.ForMission(S(a, "missionId"), -1).Where(c => c.Attribution == "confirmed")
                     .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList();
             case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole"));
             case "restoreApply": return _c.RestoreChange(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
+            case "restore.recover": return _c.ResolveInterruptedRestore(S(a, "journalId"), B(a, "finish"));
             case "restoreSets": return RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0);
             case "checkpoint.create": return _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths"));
             case "checkpoint.list": return _c.ListCheckpoints(S(a, "missionId"));
@@ -486,8 +493,8 @@ public sealed class Bridge : IDisposable
                     return OpResult.Fail("Nothing was scheduled.");
                 return _c.ScheduleFullRemoval(B(a, "on"));
             case "storage":
-                var parts = _c.Retention.Breakdown();
-                return new { used = parts.Values.Sum(), parts = parts.Select(kv => new { name = kv.Key, bytes = kv.Value }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
+                var parts = _c.Retention.Inventory();
+                return new { used = parts.Where(p => !p.Protected).Sum(p => p.Bytes), protectedBytes = parts.Where(p => p.Protected).Sum(p => p.Bytes), parts = parts.Select(p => new { name = p.Name, bytes = p.Bytes, @protected = p.Protected, note = p.Note }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
             case "openExternal":
                 var url = S(a, "url");
                 if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
@@ -566,7 +573,7 @@ public sealed class Bridge : IDisposable
             OpenDiffWindow(id, missionId, viewId, r.Line, exact: false);
             return new { opened = id };
         }
-        return new { path = r.Path, choose = r.Choose!.Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Attribution, latest = c.Id == r.Choose![0].Id }).ToList() };
+        return new { path = r.Path, choose = r.Choose!.Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Attribution, latest = c.Id == r.Choose![0].Id && (r.NewestInProject is null || r.NewestInProject == c.Id) }).ToList() };
     }
 
     private object DiffFor(long changeId)

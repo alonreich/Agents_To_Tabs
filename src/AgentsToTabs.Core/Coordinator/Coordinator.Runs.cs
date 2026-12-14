@@ -544,7 +544,7 @@ public sealed partial class Coordinator
                 }
             }
             foreach (var w in writes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-                Reservations[w] = new FileReservation(run.ProjectId, w, m.Id, run.RunId, Now.AddMinutes(2), toolUseId);
+                Reservations[w] = new FileReservation(run.ProjectId, w, m.Id, run.RunId, Now.AddMinutes(2), toolUseId, Started: Now);
             TrimEvidence();
             run.LastFile = writes[0];
         }
@@ -599,10 +599,11 @@ public sealed partial class Coordinator
             if (!failed && tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit")
             {
                 var afterHash = File.Exists(full) && ChangeCapture.StableRead(full) is { } bytes ? Storage.BlobStore.Hash(bytes) : null;
-                RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, full, Now, tool, true, afterHash));
+                var started = Reservations.TryGetValue(full, out var intent) && intent.RunId == run.RunId && (intent.ToolUseId is null || intent.ToolUseId == toolUseId) ? intent.Started : null;
+                RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, full, Now, tool, true, afterHash, started));
                 var rel = Path.GetRelativePath(Projects[run.ProjectId].Path, full);
                 changedRel = rel;
-                if (afterHash is not null) History.ConfirmRecent(run.ProjectId, rel, afterHash, m.Id, run.RunId, run.ActivePromptId, Now.AddMinutes(-2));
+                if (afterHash is not null) History.ConfirmRecent(run.ProjectId, rel, afterHash, m.Id, run.RunId, run.ActivePromptId, (started ?? Now.AddMinutes(-2)).AddSeconds(-1));
                 if (!m.KnownFiles.Contains(rel, StringComparer.OrdinalIgnoreCase)) { m.KnownFiles.Add(rel); if (m.KnownFiles.Count > 200) m.KnownFiles.RemoveAt(0); SaveMission(m); BumpPeers(run.ProjectId); }
                 if (!run.TouchedFiles.Contains(rel)) run.TouchedFiles.Add(rel);
                 if (Captures.TryGetValue(run.ProjectId, out var cap)) _ = Task.Run(() => { try { cap.Observe(full); } catch { } });
@@ -828,7 +829,7 @@ public sealed partial class Coordinator
             var window = TimeSpan.FromSeconds(8);
             var completed = RecentWrites.Where(w => w.Completed && w.ProjectId == projectId && w.FullPath.Equals(full, StringComparison.OrdinalIgnoreCase) && (at - w.At).Duration() <= TimeSpan.FromMinutes(2))
                 .OrderByDescending(w => w.At).ToList();
-            var exact = newHash is null ? [] : completed.Where(w => w.AfterHash == newHash).ToList();
+            var exact = newHash is null ? [] : completed.Where(w => w.AfterHash == newHash && (w.Started is null || at >= w.Started.Value.AddSeconds(-1))).ToList();
             if (exact.Select(w => w.MissionId).Distinct().Count() == 1)
             {
                 var w = exact[0];
@@ -847,7 +848,9 @@ public sealed partial class Coordinator
             var busy = Runs.Values.Where(r => r.ProjectId == projectId && r.Busy).ToList();
             if (busy.Count == 1)
                 return new("possible", busy[0].MissionId, busy[0].RunId, busy[0].ActivePromptId, "Timing only · one session was working");
-            return new("unknown", null, null, null, "External or unknown author");
+            if (!Runs.Values.Any(r => r.ProjectId == projectId && r.Live) && completed.Count == 0)
+                return new("external", null, null, null, "No session of this app was running in this project · changed outside the app");
+            return new("unknown", null, null, null, "Author unknown");
         }
     }
 

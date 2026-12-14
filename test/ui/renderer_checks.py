@@ -16,7 +16,7 @@ with sync_playwright() as p:
  page.add_init_script("""(()=>{
 const t={viewId:'v1',missionId:'m1',number:1,label:'Shop',fullPath:'D:/Work/Shop',projectId:'pr',title:'Fix the checkout button',role:'Controller',runId:'r',leaseGen:1,runState:'Busy',state:'Working',mode:'Project',priority:'Normal',hooks:true,holds:[{kind:'usage-week',text:'Paused at the weekly usage threshold'}],queue:[],recent:[],waitFor:[],status:'Open',peers:[],suggestions:[],grants:[],transferState:'None',autoResumeOnReset:true,editorHeight:180};
 window.SX={activeAccountId:'a',activeViewId:'v1',settings:{theme:'dark',wordWrap:true,editorFontSize:14},accounts:[{id:'a',kind:'Subscription',alias:'Personal',email:'sample@example.org',color:'#34a2ef'}],usage:{kind:'subscription',weeklyPct:98,observedAt:new Date().toISOString(),fiveHourPct:90,affected:2,needsDecision:[{kind:'week',triggerPct:98}]},cards:[{id:'c',type:'warning',toMissionId:'m1',fromMissionId:'m2',fromTitle:'Test payments',toTitle:t.title,from:2,to:1,text:'Check before editing.'}],tabs:[t,{...t,number:2,runId:'r2',missionId:'m2',viewId:'v2',title:'Test payments'}],others:[],notices:[],claude:{path:'test',capabilities:[]}};
-window.sent=[];window.chrome=window.chrome||{};window.chrome.webview={addEventListener:(evt,f)=>window.recv=f,postMessage:m=>{window.sent.push(m.name);let data=m.name==='state'?SX:m.name==='finder.search'?{results:[],unverified:0}:m.name==='drafts'?[{id:'d'+m.args.missionId,kind:'main',revision:1,savedRevision:1,text:'',caret:0,scroll:0}]:m.name==='snapshot'?(window.SNAP||{data:'',seq:0}):m.name==='since'?window.SINCE:m.name==='changes'?Array.from({length:401},(_,i)=>({id:401-i,path:'test'+(401-i)+'.txt',at:'2026-12-14T12:30:00Z',kind:'modify',attribution:'confirmed',added:1,removed:0})):[];const reply=()=>window.recv({data:{t:'res',id:m.id,ok:true,data}});if(m.id&&m.name==='snapshot'&&window.HOLD_SNAPSHOT){window.releaseSnapshot=reply;}else if(m.id)queueMicrotask(reply)}};
+window.sent=[];window.chrome=window.chrome||{};window.chrome.webview={addEventListener:(evt,f)=>window.recv=f,postMessage:m=>{window.sent.push(m.name);let data=m.name==='state'?SX:m.name==='finder.search'?{results:[],unverified:0}:m.name==='drafts'?[{id:'d'+m.args.missionId,kind:'main',revision:1,savedRevision:1,text:'',caret:0,scroll:0}]:m.name==='snapshot'?(window.SNAP||{data:'',seq:0}):m.name==='since'?window.SINCE:m.name==='changes'?(()=>{const all=Array.from({length:401},(_,i)=>({id:401-i,path:'test'+(401-i)+'.txt',at:'2026-12-14T12:30:00Z',kind:'modify',attribution:'confirmed',added:1,removed:0}));const lim=m.args.limit||200;let xs=all.filter(c=>(m.args.before==null||c.id<m.args.before)&&(m.args.after==null||c.id>m.args.after));if(m.args.after!=null)xs=xs.reverse();return {items:xs.slice(0,lim),more:xs.length>lim}})():[];const reply=()=>window.recv({data:{t:'res',id:m.id,ok:true,data}});if(m.id&&m.name==='snapshot'&&window.HOLD_SNAPSHOT){window.releaseSnapshot=reply;}else if(m.id)queueMicrotask(reply)}};
 window.tick=()=>window.recv({data:{t:'state',data:SX}})})();""")
  page.goto((root/"index.html").as_uri())
  page.locator(".card textarea:visible").first.wait_for()
@@ -26,6 +26,12 @@ window.tick=()=>window.recv({data:{t:'state',data:SX}})})();""")
   results.append({"check":name,"wanted":wanted,"actual":observed,"passed":observed==wanted})
  check("16 Weekly label",True,"weekly" in page.locator(".usage-decision strong").inner_text().lower())
  check("39 Latest of 401 files accessible",True,"test401.txt" in page.locator(".change:visible .c-path").all_text_contents())
+ for _ in range(3):
+  more=page.locator(".more-changes:visible")
+  if more.count()==0: break
+  more.first.click(); page.wait_for_timeout(150)
+ names=page.locator(".change:visible .c-path").all_text_contents()
+ check("R2-36 Oldest of 401 reachable by cursor, no repeats",(True,401),("test1.txt" in names,len(set(names)) if len(set(names))==len(names) else -1))
  page.locator(".card textarea:visible").first.fill("My edited note")
  page.locator(".usage-decision input").uncheck()
  page.evaluate("tick()")

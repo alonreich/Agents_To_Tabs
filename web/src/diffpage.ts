@@ -52,7 +52,7 @@ async function load() {
       h("div", null, h("strong", null, c.path), c.oldPath && h("span", { class: "muted" }, ` (was ${c.oldPath})`)),
       h("div", { class: "muted small" },
         `${d.mission ? `Tab ${d.mission.tabNumber} · ${d.mission.title}` : "Unattributed"} · ${d.account} · ${new Date(c.at).toLocaleString()} · `,
-        c.attribution === "confirmed" ? "confirmed edit" : c.attribution === "possible" ? "possibly this session" : "found by scan",
+        c.attribution === "confirmed" ? "confirmed edit" : c.attribution === "possible" ? "possibly this session" : c.attribution === "external" ? "changed outside the app" : "found by scan",
         position && ` · ${position}`, fromLink && " · opened from a terminal link without an exact version")),
     h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${d.added}`), " ", h("span", { class: "del" }, `−${d.removed}`)),
     h("button", { disabled: d.prev == null, onclick: () => go(d.prev), title: "Earlier version of this file" }, "◀ Earlier"),

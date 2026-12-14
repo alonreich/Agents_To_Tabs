@@ -170,13 +170,13 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-30 | Handwritten handover notes | Implemented, awaiting verification | In-place merge, private bases, conflicts with explicit choice, marker checks; `R2_30_*` tests (3 saves, merge, overlap, missing base, damaged markers) | Desktop: external edit before and during review |
 | R2-31 | Interrupted handovers | Implemented, awaiting verification | Durable stages + startup reconcile; `R2_31_*` tests kill at publishing / published / transaction, restart twice | Kill a disposable app at each boundary on a VM |
 | R2-32 | Copy & Go for closed tabs | Implemented, awaiting verification | `DeliverCard` reopens closed tab, one review draft, stale reasons; `R2_32_*` tests | Desktop: close tab 5, Copy & Go from tab 2 |
-| R2-33 | Who changed a file | Partially implemented | After-hash attribution (second audit) | Concurrent writer fixture |
+| R2-33 | Who changed a file | Implemented, awaiting verification | Intent vs outcome, `external` kind, confirmed-only undo; `R2_33_*` tests | Two agents + external editor against an independent event log |
 | R2-34 | Undo while running | Implemented, awaiting verification | Restores moved into the Coordinator; they wait for a session writing the same file and lock the files while restoring. The history window is bound to the session and tab that opened it, so a former controller cannot undo from an old window. `R2_34_UndoWaitsForAWriterOfTheSameFile`, `R2_34_AgentWritesAreDeniedWhileAFileIsBeingRestored`, `R2_34_FormerControllerCannotUndoFromAnOldWindow` | Fake-CLI journey with the real popup |
-| R2-35 | Open the clicked historical edit | Partially implemented | File link chooser (second audit) | Renderer test |
-| R2-36 | Retained history reachable | Partially implemented | History list | Paging test |
-| R2-37 | Line selection and checkpoints | Partially implemented | `F56_*` tests | Desktop journey |
-| R2-38 | Crash during multi-file restore | Partially implemented | Restore sets | Restart recovery test |
-| R2-39 | Seven-day cleanup, adaptive storage | Partially implemented | `Retention` (second audit) | Eight-day simulated workload |
+| R2-35 | Open the clicked historical edit | Partially implemented | Rename following, no false latest, chooser; `R2_35_*` tests | Terminal output ranges are not bound to change ids; the chooser is the fallback |
+| R2-36 | Retained history reachable | Implemented, awaiting verification | `HistoryStore.Page` cursors; `R2_36_*` (2,501 rows, insert while paging); renderer check reaches oldest of 401 | 10,000-row desktop run with background edits |
+| R2-37 | Line selection and checkpoints | Implemented, awaiting verification | Line selection, BOM, 3-file named checkpoint; `R2_37_*` + `F56_*` tests | Desktop keyboard selection walk-through |
+| R2-38 | Crash during multi-file restore | Implemented, awaiting verification | Journaled restore + startup reconcile; `R2_38_*` (crash after 1 and 2 files, finish/rollback, external edit kept, restart twice) | Kill a real app midway on a VM |
+| R2-39 | Seven-day cleanup, adaptive storage | Implemented, awaiting verification | `Retention.Inventory` kept/removable, budget on removable, log cleanup; `R2_39_*`, `F38_*` | Eight-day simulated workload compared with real files |
 | R2-40 | Lossless Notepad++ sync | Partially implemented | Draft sync | Live Notepad++ test (optional tool) |
 | R2-41 | Conflict comparison | Partially implemented | Conflict resolver | Renderer test |
 | R2-42 | Drafts persist before transitions | Partially implemented | Autosave | Transition matrix test |

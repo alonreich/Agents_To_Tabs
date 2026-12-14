@@ -544,7 +544,7 @@ public class AuditRemainingTests
         File.WriteAllBytes(Path.Combine(f.C.Paths.Exchange, "draft.md"), new byte[50_000]);
         var parts = f.C.Retention.Breakdown();
         Assert.True(parts["Notepad++ exchange files"] >= 50_000);
-        Assert.Equal(parts.Values.Sum(), f.C.Retention.UsedBytes());
+        Assert.Equal(parts.Values.Sum(), f.C.Retention.UsedBytes() + f.C.Retention.ProtectedBytes());
         f.C.UpdateSettings(s => { s.StorageBudgetBytes = 1; s.AdaptiveLowSpace = false; });
         Assert.False(f.C.Retention.TryReserve(10L * 1024 * 1024 * 1024, f.C.Settings, f.Clock));
         Assert.True(f.C.Retention.CaptureStopped);

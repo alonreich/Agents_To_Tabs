@@ -4,6 +4,14 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### R2 audit, seventh increment (R2-33, R2-35 to R2-39)
+- R2-33: `FileReservation.Started`, `WriteEvidence.Started`; `Attribute` and `ConfirmRecent` ignore changes observed before the intent; new kind `external`; UI badges "outside" and "not recorded".
+- R2-35: `ResolveFileLink` follows renames, strips brackets/quotes; `FileLinkResult.NewestInProject` stops false "latest".
+- R2-36: `HistoryStore.Page` with `before`/`after` cursors; bridge `changes` returns `{ items, more }`; `sessionChanges` unlimited; Changes panel keeps pages and the scroll anchor.
+- R2-37: tests for split line selection, BOM and three-file named checkpoints.
+- R2-38: `ApplyJournaled`, `RestoreJournal`/`RestoreStep` (journal kind `restore`), `ReconcileRestores`, `ResolveInterruptedRestore` (bridge `restore.recover`, notice action `restore-recover:`), `HistoryStore.ProposedBytes` / `WriteAtomic`.
+- R2-39: `Retention.Inventory` / `StorageItem` with protected flag, `ProtectedBytes`; budget over removable data; diagnostics cleanup; settings show kept vs removable.
+
 ### R2 audit, sixth increment (R2-28 to R2-32)
 - R2-28: `HandoverInput.Branch/Commit/HasGit`, `HandoverMission.StartCommit/Unknowns/Blockers`; `Mission.StartCommit` recorded after launch; `HandoverDocument.Redact`; `HandoverPlan.Continuations` per selected mission.
 - R2-29: `PlanEntry` (fingerprints, binding, receiver, committing flag), `MissionFingerprint`, `PlanBinding`, `PlanDrift`, `PlanLifetime` = 15 min; publish and commit return `reviewAgain` on drift; cancel/reclaim refused while committing.

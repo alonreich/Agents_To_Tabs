@@ -388,23 +388,44 @@ function drag(handle: HTMLElement, move: (d: number) => void, end: () => void, a
 }
 
 const CHANGE_PAGE = 200;
-const changeLimit = new Map<string, number>();
+const changeCache = new Map<string, { key: string; items: any[]; more: boolean }>();
 
-async function loadChanges(p: Pane) {
+async function loadChanges(p: Pane, older = false) {
   const t = S.tabs.find((x: any) => x.viewId === p.viewId);
   if (!t) return;
-  const r = await call<any[]>("changes", p.changeScope === "project" ? { projectId: t.projectId } : { missionId: t.missionId });
+  const base = p.changeScope === "project" ? { projectId: t.projectId } : { missionId: t.missionId };
+  const key = p.changeScope === "project" ? "p:" + t.projectId : "m:" + t.missionId;
+  let st = changeCache.get(p.viewId);
+  if (!st || st.key !== key) { st = { key, items: [], more: false }; changeCache.set(p.viewId, st); }
+  const have = new Set(st.items.map((c: any) => c.id));
+  const add = (xs: any[]) => { for (const c of xs) if (!have.has(c.id)) { have.add(c.id); st!.items.push(c); } };
+  if (older && st.items.length) {
+    const r = await call<any>("changes", { ...base, before: Math.min(...st.items.map((c: any) => c.id)), limit: CHANGE_PAGE });
+    add(r.data?.items ?? []);
+    st.more = !!r.data?.more;
+  } else if (!st.items.length) {
+    const r = await call<any>("changes", { ...base, limit: CHANGE_PAGE });
+    add(r.data?.items ?? []);
+    st.more = !!r.data?.more;
+  } else {
+    for (let i = 0; i < 50; i++) {
+      const r = await call<any>("changes", { ...base, after: Math.max(...st.items.map((c: any) => c.id)), limit: CHANGE_PAGE });
+      add(r.data?.items ?? []);
+      if (!r.data?.more) break;
+    }
+  }
+  if (changeCache.get(p.viewId) !== st) return;
   const scroll = p.changes.scrollTop;
+  const anchorHeight = p.changes.scrollHeight;
   clear(p.changes);
-  const list = (r.data ?? []).slice().sort((a: any, b: any) => b.id - a.id);
+  const list = st.items.slice().sort((a: any, b: any) => b.id - a.id);
   if (list.length === 0) { p.changes.appendChild(h("div", { class: "empty" }, "No changes recorded yet.")); return; }
-  const limit = changeLimit.get(p.viewId) ?? CHANGE_PAGE;
-  for (const c of list.slice(0, limit)) {
+  for (const c of list) {
     const label = c.kind === "gap" ? "History gap" : c.kind === "rename" ? `${c.oldPath} → ${c.path}` : c.path;
     p.changes.appendChild(h("div", {
       class: `change ${c.attribution} ${c.reviewed ? "reviewed" : ""}`, tabindex: 0, title: `${c.path}\n${c.evidence ?? ""}\n${new Date(c.at).toLocaleString()}`,
       onclick: () => c.kind !== "gap" && call("openChange", { changeId: c.id, missionId: c.missionId ?? t.missionId }),
-      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") call("openChange", { changeId: c.id, missionId: c.missionId ?? t.missionId }); },
+      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && c.kind !== "gap") call("openChange", { changeId: c.id, missionId: c.missionId ?? t.missionId }); },
     },
       h("span", { class: "c-time" }, new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
       h("span", { class: "c-path" }, h("bdi", null, label)),
@@ -413,12 +434,13 @@ async function loadChanges(p: Pane) {
       c.kind === "restore" && h("span", { class: "badge" }, "restored"),
       c.attribution === "possible" && h("span", { class: "badge warn", title: "Changed while this session was active, but not confirmed as its edit" }, "possible"),
       c.attribution === "unknown" && h("span", { class: "badge", title: "Found by a scan; author unknown" }, "found"),
+      c.attribution === "external" && h("span", { class: "badge", title: "Changed while no session of this app was running here" }, "outside"),
+      c.kind === "gap" && h("span", { class: "badge warn", title: c.evidence ?? "Changes in this period could not be recorded" }, "not recorded"),
       p.changeScope === "project" && c.tab && h("span", { class: "badge" }, `tab ${c.tab}`),
       h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${c.added}`), " ", h("span", { class: "del" }, `−${c.removed}`))));
   }
-  if (list.length > limit) p.changes.appendChild(h("button", { class: "link more-changes", onclick: () => { changeLimit.set(p.viewId, limit + CHANGE_PAGE); loadChanges(p); } },
-    `Show older changes (${list.length - limit} more)`));
-  p.changes.scrollTop = scroll;
+  if (st.more) p.changes.appendChild(h("button", { class: "link more-changes", onclick: () => loadChanges(p, true) }, "Show older changes"));
+  p.changes.scrollTop = scroll > 0 ? scroll + (p.changes.scrollHeight - anchorHeight) : 0;
 }
 
 function renderTitle(p: Pane, t: any) {
@@ -792,6 +814,15 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     case "reclaim": act("reclaim", { projectId: arg }); break;
     case "retry-start": act("retryStart", { missionId: arg }); break;
     case "recheck-provider": act("provider.recheck"); break;
+    case "restore-recover": {
+      const d = modal("Interrupted restore", h("div", null,
+        h("p", null, "Finish puts the remaining files to the restored version. Roll back puts the restored files back as they were. Files someone else changed since are never touched."),
+        h("div", { class: "actions" },
+          h("button", { onclick: () => d.remove() }, "Later"),
+          h("button", { onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: false }); if (r.ok) { toast(r.message ?? "Rolled back", "success"); d.remove(); } } }, "Roll back"),
+          h("button", { class: "primary", onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: true }); if (r.ok) { toast(r.message ?? "Finished", "success"); d.remove(); } } }, "Finish restore"))));
+      break;
+    }
     case "finder": openFinder(S, toast, focusActive); break;
     case "usage-decision": closeDrawer(); break;
     case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "History" : undefined); break;

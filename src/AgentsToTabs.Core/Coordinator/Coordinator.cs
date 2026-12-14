@@ -117,6 +117,7 @@ public sealed partial class Coordinator : IDisposable
             if (ActiveAccountId is null || !Accounts.ContainsKey(ActiveAccountId)) ActiveAccountId = Accounts.Keys.FirstOrDefault();
             RecoverAfterRestart();
             ReconcileTransfers();
+            ReconcileRestores();
             if (!Settings.RestoreTabs) CloseRestoredTabs();
             Scheduler.Stagger = TimeSpan.FromSeconds(Settings.StaggerSeconds);
             Scheduler.MaxConcurrentStarts = Settings.MaxConcurrentStarts;

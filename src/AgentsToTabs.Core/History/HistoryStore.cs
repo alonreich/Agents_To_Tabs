@@ -69,6 +69,18 @@ public sealed class HistoryStore
         _db.Query($"SELECT {Cols} FROM changes WHERE project_id=$p AND account_id=$a AND expires>$now ORDER BY id DESC LIMIT $l", Map,
             ("$p", projectId), ("$a", accountId), ("$now", Now), ("$l", limit));
 
+    public (List<ChangeRecord> Items, bool More) Page(string? missionId, string? projectId, string accountId, long? before, long? after, int limit)
+    {
+        limit = Math.Clamp(limit, 1, 1000);
+        var scope = projectId is not null ? "project_id=$p AND account_id=$a" : "mission_id=$m";
+        var order = after is not null ? "ASC" : "DESC";
+        var rows = _db.Query($"SELECT {Cols} FROM changes WHERE {scope} AND expires>$now AND ($b IS NULL OR id<$b) AND ($af IS NULL OR id>$af) ORDER BY id {order} LIMIT $l", Map,
+            ("$p", (object?)projectId ?? DBNull.Value), ("$a", accountId), ("$m", (object?)missionId ?? DBNull.Value), ("$now", Now),
+            ("$b", (object?)before ?? DBNull.Value), ("$af", (object?)after ?? DBNull.Value), ("$l", limit + 1));
+        var more = rows.Count > limit;
+        return (rows.Take(limit).ToList(), more);
+    }
+
     public List<ChangeRecord> FileVersions(string missionId, string path) =>
         _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND (path=$p OR old_path=$p) AND attribution='confirmed' AND expires>$now ORDER BY id", Map,
             ("$m", missionId), ("$p", path), ("$now", Now));
@@ -280,6 +292,27 @@ public sealed class HistoryStore
         catch { return false; }
     }
 
+    public static byte[]? ProposedBytes(RestorePreview p, byte[]? nowBytes)
+    {
+        if (p.Scope == "delete-file") return null;
+        var bom = nowBytes is [0xEF, 0xBB, 0xBF, ..];
+        return new UTF8Encoding(bom).GetPreamble().Concat(new UTF8Encoding(false).GetBytes(p.Proposed)).ToArray();
+    }
+
+    public static void WriteAtomic(string full, byte[]? bytes)
+    {
+        if (bytes is null) { if (File.Exists(full)) File.Delete(full); return; }
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var tmp = full + "." + Guid.NewGuid().ToString("N")[..12] + ".agentstotabs-restore";
+        using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(bytes); fs.Flush(true); }
+        try
+        {
+            if (File.Exists(full)) File.Replace(tmp, full, null, true);
+            else File.Move(tmp, full);
+        }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+
     public (bool Ok, string Message, string? RecoveryHash) ApplyRestore(RestorePreview p, string projectRoot, ChangeRecord source, DateTimeOffset expires)
     {
         if (!p.CanApply) return (false, p.Reason ?? "Restore is not available.", null);
@@ -296,21 +329,7 @@ public sealed class HistoryStore
         }
         try
         {
-            if (p.Scope == "delete-file") File.Delete(full);
-            else
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                var tmp = full + "." + Guid.NewGuid().ToString("N")[..12] + ".agentstotabs-restore";
-                var bom = nowBytes is [0xEF, 0xBB, 0xBF, ..];
-                var payload = new UTF8Encoding(bom).GetPreamble().Concat(new UTF8Encoding(false).GetBytes(p.Proposed)).ToArray();
-                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { fs.Write(payload); fs.Flush(true); }
-                try
-                {
-                    if (File.Exists(full)) File.Replace(tmp, full, null, true);
-                    else File.Move(tmp, full);
-                }
-                finally { if (File.Exists(tmp)) File.Delete(tmp); }
-            }
+            WriteAtomic(full, ProposedBytes(p, nowBytes));
         }
         catch (Exception e)
         {

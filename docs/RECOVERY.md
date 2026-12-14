@@ -32,6 +32,8 @@
 | "Transfer did not happen" after a restart | The app closed before the handover file was saved. | Nothing to fix. Prepare the transfer again if you still want it. |
 | "Transfer interrupted" after a restart | The handover file was saved (or changed by someone else) but ownership did not change. Sessions are held for review. | Check TASK-IN-PROGRESS.md (a backup of the old version is in the app's private storage), clear the review hold to keep working, or prepare the transfer again. |
 | Copy & Go says the recipient is archived or moved | The note could not be delivered. It stays on the card with your edits. | Copy it, send it to another tab, or dismiss it. |
+| "Restore was interrupted" | The app closed in the middle of a multi-file undo. Sessions in that project wait. | Choose **Finish restore** or **Roll back**. Files someone else changed in between are left as they are and named. |
+| History shows "not recorded" | Changes in that period could not be saved (storage limit or watcher overflow). | Nothing to fix; raise the budget in Settings › History if it happens often. |
 | Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
 | Notepad++ exchange file deleted | The draft keeps its text and shows *detached*. | Open in Notepad++ again. |
 | Claude Code not ready at setup | *Start working* stays locked and says whether Claude Code is missing, too old or not verified. | Install or choose Claude Code, then **Retry**. |

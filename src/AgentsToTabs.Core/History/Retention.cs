@@ -7,6 +7,8 @@ public sealed record CleanupReport(
     int ExpiredChanges, int EvictedChanges, int RemovedBlobs, long BytesBefore, long BytesAfter, long EffectiveLimit,
     bool EarlyExpiration, string? Cause, DateTimeOffset? OldestRemaining, DateTimeOffset? EvictedThrough, bool SkipNewCaptures);
 
+public sealed record StorageItem(string Name, long Bytes, bool Protected, string Note);
+
 public sealed class Retention
 {
     private readonly Db _db;
@@ -28,19 +30,31 @@ public sealed class Retention
     private readonly Lock _reserveLock = new();
     public bool CaptureStopped { get; private set; }
 
-    public long UsedBytes() => Breakdown().Values.Sum();
+    public long UsedBytes() => Inventory().Where(i => !i.Protected).Sum(i => i.Bytes);
 
-    public Dictionary<string, long> Breakdown() => new()
+    public long ProtectedBytes() => Inventory().Where(i => i.Protected).Sum(i => i.Bytes);
+
+    public Dictionary<string, long> Breakdown() => Inventory().ToDictionary(i => i.Name, i => i.Bytes);
+
+    private long ProtectedBlobBytes() => Convert.ToInt64(_db.Scalar("SELECT COALESCE(SUM(stored),0) FROM blobs WHERE protected=1"));
+
+    public List<StorageItem> Inventory()
     {
-        ["Change history and checkpoints"] = _blobs.StoredBytes(),
-        ["Database (sessions, queue, drafts, usage)"] = _db.FileBytes(),
-        ["Notepad++ exchange files"] = DirBytes(_paths.Exchange),
-        ["Session runtime files"] = DirBytes(Path.Combine(_paths.Profiles)) - ProfileCredentialBytes(),
-        ["Sign-in profiles (kept, never removed)"] = ProfileCredentialBytes(),
-        ["Handover backups"] = DirBytes(Path.Combine(_paths.Root, "handover-backups")),
-        ["Diagnostics"] = DirBytes(_paths.Diagnostics),
-        ["Temporary staging"] = DirBytes(_paths.Staging),
-    };
+        var blobs = _blobs.StoredBytes();
+        var protectedBlobs = ProtectedBlobBytes();
+        return
+        [
+            new("Change history and checkpoints", blobs - protectedBlobs, false, "Removed after the retention time, oldest first when space runs short."),
+            new("Recovery copies for unfinished restores", protectedBlobs, true, "Kept until the restore is finished or rolled back."),
+            new("Database (sessions, queue, drafts, usage)", _db.FileBytes(), true, "Current work. Old rows inside it expire with history."),
+            new("Notepad++ exchange files", DirBytes(_paths.Exchange), true, "May hold text not yet synced back."),
+            new("Sign-in profiles", ProfileCredentialBytes(), true, "Never removed automatically."),
+            new("Session runtime files", Math.Max(0, DirBytes(_paths.Profiles) - ProfileCredentialBytes()), false, "Claude Code's own caches inside the app's profiles."),
+            new("Handover backups", DirBytes(Path.Combine(_paths.Root, "handover-backups")), false, "Previous versions of TASK-IN-PROGRESS.md, removed after the retention time."),
+            new("Diagnostics logs", DirBytes(_paths.Diagnostics), false, "Removed after the retention time."),
+            new("Temporary staging", DirBytes(_paths.Staging), false, "Removed after one hour."),
+        ];
+    }
 
     private long ProfileCredentialBytes()
     {
@@ -104,6 +118,8 @@ public sealed class Retention
         _db.Exec("DELETE FROM events WHERE expires<=$n", ("$n", nowMs));
         _db.Exec("DELETE FROM usage_obs WHERE at<=$c", ("$c", now.AddDays(-7).ToUnixTimeMilliseconds()));
         foreach (var f in Directory.Exists(Path.Combine(_paths.Root, "handover-backups")) ? Directory.GetFiles(Path.Combine(_paths.Root, "handover-backups"), "*", SearchOption.AllDirectories) : [])
+            try { if (File.GetLastWriteTimeUtc(f) < now.UtcDateTime.AddHours(-s.RetentionHours)) File.Delete(f); } catch { }
+        foreach (var f in Directory.Exists(_paths.Diagnostics) ? Directory.GetFiles(_paths.Diagnostics, "*", SearchOption.AllDirectories) : [])
             try { if (File.GetLastWriteTimeUtc(f) < now.UtcDateTime.AddHours(-s.RetentionHours)) File.Delete(f); } catch { }
         var removed = CollectBlobs(nowMs);
 

@@ -12,13 +12,15 @@ One capture per owned project while any session runs in it.
 
 ## Attribution
 
-`Coordinator.Attribute` matches an observed change with recent `WriteEvidence` from PreToolUse/PostToolUse of the same project: `confirmed` (the session's tool wrote this path), `possible` (changed while a session was active, no matching evidence), `unknown` (scan). Changes with a stale owner generation are rejected (`OnChangeRecorded`).
+`Coordinator.Attribute` matches an observed change with recent `WriteEvidence` from PreToolUse/PostToolUse of the same project. Write intent (`FileReservation.Started`, set at PreToolUse) is kept apart from the outcome (`WriteEvidence` after a successful PostToolUse, with the after-hash). Kinds: `confirmed` (one session's successful tool wrote exactly this content, observed at or after its intent), `possible` (timing only, or several sessions wrote the same content), `external` (no session of the app was running in the project), `unknown` (scan, author unknown), `gap` (not recorded). `ConfirmRecent` upgrades only changes observed after the intent. Only `confirmed` changes enter prompt/session undo (`ForSet`). Changes with a stale owner generation are rejected (`OnChangeRecorded`).
 
 ## HistoryStore
 
-`Insert`, `Get`, `ForMission`, `ForProject`, `FileVersions` (Earlier/Later navigation), `DiffFor` (before/after text from blobs + `LineDiff`), `MarkReviewed`.
+`Insert`, `Get`, `ForMission` (limit `-1` = all), `ForProject`, `Page(mission|project, before, after, limit)` (stable id cursor; bridge `changes` returns `{ items, more }`, the Changes panel keeps loaded pages, pulls newer entries with `after` and older ones with `before`), `FileVersions` (Earlier/Later navigation), `DiffFor` (before/after text from blobs + `LineDiff`), `MarkReviewed`.
+- `ResolveFileLink` strips quotes and brackets, reads `:line`, follows recorded renames (`OldPath`) to the current name, and reports `NewestInProject` so the chooser marks "latest" only when no later change exists in the project.
 - `PreviewRestore(change, root, hunk?)`: computes the proposed file via `Merge3.Revert(before, after, current)`, so later unrelated edits are kept; conflicts block apply. Undoing a create means deletion.
-- `ApplyRestore`: re-checks the current hash from the preview, stores a recovery blob, writes temp + `File.Replace`, records the restore itself as a change (so it can be undone). The UI also blocks restore if ownership changed.
+- `ApplyRestore`: re-checks the current hash from the preview, stores a recovery blob, writes temp + `File.Replace` (`WriteAtomic`, BOM kept via `ProposedBytes`), records the restore itself as a change (so it can be undone). The UI also blocks restore if ownership changed.
+- Multi-file restores (`ApplyJournaled`, used by restore sets and checkpoints) first store protected original and proposed bytes per file and write a `restore` journal row (`RestoreJournal`, steps with hashes); each finished file is journaled. `ReconcileRestores` at startup: all files restored → `done`; none → `aborted`; mixed or changed elsewhere → `review`, a `review` hold on the project's sessions and a notice with **Finish restore** / **Roll back** (`ResolveInterruptedRestore`, bridge `restore.recover`). Files changed by someone else are never overwritten. Protected copies are released when the journal ends. `FailRestoreAfter` injects crashes in tests.
 
 ## Diff (`LineDiff.cs`, `Merge3.cs`)
 
@@ -26,10 +28,10 @@ Myers O(ND) with compact per-d snapshots; `MaxEditDistance` 4000 and `MaxLines` 
 
 ## Retention (`Retention.cs`)
 
-Per-change expiry (`RetentionHours`, default 168 = 7 days), storage budget (`StorageBudgetBytes`, default 2 GB) with adaptive shrinking under low disk space (`LowSpaceReserveBytes`), eviction of oldest disposable data to 85 % of the limit, blob GC that keeps manifest-referenced and protected blobs. Runs every 15 minutes and from Settings › History › Clean up now; returns a `CleanupReport`.
+Per-change expiry (`RetentionHours`, default 168 = 7 days), storage budget (`StorageBudgetBytes`, default 2 GB, counted over removable data only: `Inventory()` marks each category `Protected` or removable, `UsedBytes` / `ProtectedBytes`) with adaptive shrinking under low disk space (`LowSpaceReserveBytes`), eviction of oldest disposable data to 85 % of the limit, blob GC that keeps manifest-referenced and protected blobs. Runs every 15 minutes and from Settings › History › Clean up now; also removes diagnostics logs older than the retention time; returns a `CleanupReport`. Settings › History shows each category as kept or removable and explains when kept data alone exceeds the budget.
 
 ## Restore sets (undo a prompt)
 
 `HistoryStore.ForSet(missionId, promptId?)` returns confirmed, non-gap changes of one prompt (or the whole session). `PreviewRestoreSet` reduces them to one net change per file (first *before* → last *after*) and previews each with the same three-way revert; files created and deleted inside the set are skipped, renames are refused. Bridge `restoreSets` / `restoreSet.preview` / `restoreSet.apply`: apply refuses unless every file can be applied and still has the previewed hash, then restores file by file (each one recorded and undoable). Changes are grouped by `ChangeRecord.PromptId` = Claude's `prompt_id`, or the queue item id when the CLI gives none; `QueueItem.HookPromptId` links back to the prompt text. UI: Changes panel › *Undo prompt…* (`openRestoreSet`).
 
-Retention has no automated tests yet.
+Tests: `R2HistoryTests` (attribution, rename links, cursor paging over 2,501 rows, line selection, BOM, checkpoints, crash-safe restore, inventory) and `AuditRemainingTests.F38_*`.

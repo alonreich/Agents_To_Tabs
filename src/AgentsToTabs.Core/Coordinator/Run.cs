@@ -46,6 +46,6 @@ public sealed class Run
     public bool Live => State is not (RunState.Stopped or RunState.Failed);
 }
 
-public sealed record WriteEvidence(string ProjectId, string RunId, string MissionId, string? PromptId, string FullPath, DateTimeOffset At, string Tool, bool Completed, string? AfterHash = null);
+public sealed record WriteEvidence(string ProjectId, string RunId, string MissionId, string? PromptId, string FullPath, DateTimeOffset At, string Tool, bool Completed, string? AfterHash = null, DateTimeOffset? Started = null);
 
-public sealed record FileReservation(string ProjectId, string FullPath, string MissionId, string RunId, DateTimeOffset Expires, string? ToolUseId = null, bool Uncertain = false);
+public sealed record FileReservation(string ProjectId, string FullPath, string MissionId, string RunId, DateTimeOffset Expires, string? ToolUseId = null, bool Uncertain = false, DateTimeOffset? Started = null);
