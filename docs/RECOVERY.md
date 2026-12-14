@@ -1,0 +1,15 @@
+# Recovery runbook
+
+**Data location:** `%LOCALAPPDATA%\AgentsToTabs` (`data\agentstotabs.db` SQLite WAL, `blobs\`, `keys\`, `profiles\<account>\claude` isolated Claude profiles, `diagnostics\app.log`). Override with `AGENTSTOTABS_DATA`.
+
+| Situation | What the app does | What you do |
+|---|---|---|
+| App or PC crashed | On next start nothing is sent automatically. In-flight sends become **delivery unknown**; running turns become **interrupted**; queues get a restart hold. A banner summarizes. | Review, then *Resume eligible*. Resolve each *delivery unknown* item: *It was sent*, *Send again* or *Discard*. |
+| Database integrity check fails | Opens in read-only recovery mode so nothing is overwritten. Automatic backups (5 kept) are in `data\backups`. | Close the app, copy `data\` aside, replace `agentstotabs.db` with the newest backup, restart. |
+| Hook unreachable (app closed while Claude runs elsewhere) | In Project/Restricted mode tool use is denied (fail-closed). | Start Agents To Tabs again. |
+| Handover publish failed | Ownership unchanged; staging file removed; previous file backed up under `handover-backups`. | Prepare again. |
+| Transfer interrupted after publication | Both sides held for review; a *Transfer interrupted* notice offers Reclaim. | Reclaim or re-run the transfer. |
+| Restore went wrong | Every restore stores a recovery copy first and is itself a recorded change. | Open the restore entry in Changes and undo it. |
+| Notepad++ and editor both changed a draft | Non-overlapping edits merge; overlaps open a *Two versions* dialog. Nothing is sent. | Combine and keep. |
+| Process won't stop | Stop escalates: Esc → Ctrl+C ×2 → close pseudoconsole → terminate the job (the worker and all its children, never by name). | *More… › Stop Claude process*. |
+| Remove the app completely | Uninstall keeps data. | Delete `%LOCALAPPDATA%\AgentsToTabs` manually after uninstall if you want it gone (removes encrypted drafts, history, isolated profiles). |

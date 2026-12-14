@@ -1,0 +1,46 @@
+# 05 · Storage and security
+
+Source: `src/AgentsToTabs.Core/Storage/` · Tests: `InfraTests.StorageTests`
+
+## Folders (`AppPaths`)
+
+Root `%LOCALAPPDATA%\AgentsToTabs` (override: `AGENTSTOTABS_DATA` env var in the app, `new AppPaths(root)` in tests).
+
+| Folder | Content |
+|---|---|
+| `data\agentstotabs.db` (+ `backups\`, 5 kept) | SQLite WAL database |
+| `blobs\<account>\` | compressed, encrypted file versions |
+| `keys\` | per-scope AES keys wrapped with DPAPI |
+| `profiles\<account>\claude` | isolated `CLAUDE_CONFIG_DIR` for added subscriptions/API accounts |
+| `profiles\<account>\runtime` | generated per-run settings files |
+| `renderer\` | WebView2 user data (one profile per account) |
+| `exchange\<account>\` | Notepad++ draft exchange files |
+| `diagnostics\`, `staging\`, `runtime\` | logs, temporary files |
+
+`EnsureCreated(harden: true)` applies an ACL allowing only the current user and SYSTEM (`TryHarden`, checked by `IsPrivate`).
+
+## Database (`Db.cs`)
+
+WAL mode, migrations to `PRAGMA user_version = 3`. Tables: `docs` (kind, id, account, json — all entities), `changes` (file change records), `blobs` (hash, account, sizes, expiry, protected), `draft_revs`, `usage_obs`, `events`, `journal` (durable multi-step operations such as transfers), `manifests` (baseline file hashes). API: `Put/Get/All/Delete`, `Exec/Scalar/Query`, `InTransaction`, `Backup`, `IntegrityOk`; read-only recovery mode when the integrity check fails.
+
+To add a migration: append a step that raises `user_version` by one; never edit existing steps; add a test that opens a fresh DB and checks the new version.
+
+## Encryption (`Protector.cs`)
+
+- `ProtectString/UnprotectString(scope, …)`: AES-GCM with a per-scope (per-account) random key stored DPAPI-wrapped (CurrentUser). Data from one account cannot be decrypted with another's scope.
+- `ProtectSecret/UnprotectSecret`: plain DPAPI, used for API keys.
+- Queue text, drafts and blobs are encrypted at rest.
+
+## Blobs (`BlobStore.cs`)
+
+Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified after write before the record commits; reuse extends expiry to the max; `SetProtected` pins blobs referenced by drafts/recovery.
+
+## Removing app data (Settings › Data)
+
+`Coordinator.RemoveAppData(categories)` (`Coordinator.Data.cs`): `history` (change rows + unreferenced blobs; baselines/protected blobs kept; refused while sessions run), `draftRevisions`, `notices` (actionable unresolved kept; `events` table cleared), `usage`, `diagnostics`; then VACUUM. `ScheduleFullRemoval` sets a flag; on Exit Completely the host unregisters startup and a hidden PowerShell waits for the process to exit and deletes the root — only if `LooksLikeAppRoot` (contains `data\agentstotabs.db` and `keys\`, only known entries, never a drive root).
+
+## Secrets rules
+
+- Never log or display API keys; the UI receives no secrets (`Snapshot` excludes them).
+- Secret files (`.env`, keys, credentials) are never captured into history (see [06-history-and-diff](06-history-and-diff.md)).
+- Titles and handover text are scanned for tokens (`TitleDeriver`, `HandoverDocument.ScanSecrets`).

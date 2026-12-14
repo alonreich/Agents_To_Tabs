@@ -1,0 +1,347 @@
+using System.Text.Json.Serialization;
+
+namespace AgentsToTabs.Core.Model;
+
+public enum AccountKind { Subscription, ApiKey, ExistingLogin }
+public enum PermissionMode { Restricted, Project, Turbo }
+public enum Priority { Critical = 0, Normal = 1, Low = 2 }
+public enum MissionStatus { Open, Completed, Transferred, Archived, HandedOver }
+public enum RunState { Opening, Ready, Busy, AwaitingInput, Stopping, Stopped, Failed, Unknown }
+public enum ViewRole { Controller, Mirror, Disconnected, Hidden }
+
+/// <summary>Independent reasons a mission may not dispatch. Each is cleared only by its own rule.</summary>
+public static class HoldKinds
+{
+    public const string UsageFiveHour = "usage-5h";
+    public const string UsageWeekly = "usage-week";
+    public const string UsageExhausted = "usage-exhausted";
+    public const string Ownership = "ownership";
+    public const string Conflict = "conflict";
+    public const string Dependency = "dependency";
+    public const string Review = "review";
+    public const string ManualPause = "manual-pause";
+    public const string Billing = "billing";
+    public const string Permissions = "permissions";
+    public const string Restart = "restart";
+    public const string StopEdit = "stop-edit";
+    public const string DeliveryUncertain = "delivery-uncertain";
+    public const string Transfer = "transfer";
+
+    /// <summary>Order in which the user is shown the hold they can act on first.</summary>
+    public static readonly string[] DisplayOrder =
+    [
+        DeliveryUncertain, Ownership, Transfer, Billing, UsageExhausted, UsageWeekly, UsageFiveHour,
+        StopEdit, Review, Conflict, Dependency, Permissions, Restart, ManualPause
+    ];
+
+    public static string Describe(string hold) => hold switch
+    {
+        UsageFiveHour => "Paused at the five-hour usage threshold",
+        UsageWeekly => "Paused at the weekly usage threshold",
+        UsageExhausted => "Usage limit reached · waiting for reset",
+        Ownership => "Project owned by another account",
+        Conflict => "Waiting on a file conflict",
+        Dependency => "Waiting for another tab",
+        Review => "Needs your review before delivery",
+        ManualPause => "Paused by you",
+        Billing => "Billing identity needs confirmation",
+        Permissions => "Permission mode needs confirmation",
+        Restart => "Held after restart · nothing was sent",
+        StopEdit => "Queue paused after Stop & Edit",
+        DeliveryUncertain => "Check delivery of the last prompt",
+        Transfer => "Ownership transfer in progress",
+        _ => hold,
+    };
+}
+
+public sealed class Account
+{
+    public string Id { get; set; } = Ids.New("acc");
+    public string Alias { get; set; } = "Personal";
+    public AccountKind Kind { get; set; }
+    public string Color { get; set; } = "#6366f1";
+    public string Icon { get; set; } = "spark";
+    /// <summary>CLAUDE_CONFIG_DIR for this profile. Null for ExistingLogin (uses the user's regular config).</summary>
+    public string? ConfigDir { get; set; }
+    public string? ProtectedApiKey { get; set; }
+    public string? VerifiedPrincipal { get; set; }
+    /// <summary>Signed-in email read from the profile's own metadata (local display only; never sent anywhere).</summary>
+    public string? Email { get; set; }
+    public string? BillingKind { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastVerified { get; set; }
+    public PermissionMode DefaultMode { get; set; } = PermissionMode.Project;
+}
+
+public sealed class Grant
+{
+    public string Id { get; set; } = Ids.New("grt");
+    public string Kind { get; set; } = "folder"; // folder | command | network
+    public string Target { get; set; } = "";
+    public bool Write { get; set; }
+    public string Scope { get; set; } = "session"; // once | session | persistent
+    public string? Direction { get; set; } // download | send
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? Expires { get; set; }
+}
+
+public sealed class Project
+{
+    public string Id { get; set; } = Ids.New("prj");
+    public string Path { get; set; } = "";
+    public string CanonicalKey { get; set; } = "";
+    public string? FolderIdentity { get; set; }
+    public string? OwnerAccountId { get; set; }
+    public long OwnerGeneration { get; set; }
+    /// <summary>None, Transferring, ExternalOwner</summary>
+    public string TransferState { get; set; } = "None";
+    public string? ExternalOwnerNote { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastUsed { get; set; } = DateTimeOffset.UtcNow;
+    public bool Pinned { get; set; }
+    public List<Grant> Grants { get; set; } = [];
+    public bool MonitoringEnabled { get; set; } = true;
+}
+
+public sealed class DependencyLink
+{
+    public string OnMissionId { get; set; } = "";
+    /// <summary>complete (verified Mark Complete), artifact (file exists with hash)</summary>
+    public string Condition { get; set; } = "complete";
+    public string? ArtifactPath { get; set; }
+    public string? ArtifactHash { get; set; }
+    public long ConditionRevision { get; set; }
+    public bool Satisfied { get; set; }
+    public string? Reason { get; set; }
+}
+
+public sealed class Mission
+{
+    public string Id { get; set; } = Ids.New("msn");
+    public string AccountId { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string ConversationId { get; set; } = Guid.NewGuid().ToString();
+    public string Title { get; set; } = "New session";
+    public bool TitleManual { get; set; }
+    public string Activity { get; set; } = "";
+    public MissionStatus Status { get; set; } = MissionStatus.Open;
+    public Priority Priority { get; set; } = Priority.Normal;
+    public PermissionMode Mode { get; set; } = PermissionMode.Project;
+    /// <summary>A temporary Turbo grant on the live process. Expires with the process.</summary>
+    public string? TurboRunId { get; set; }
+    public List<DependencyLink> DependsOn { get; set; } = [];
+    public SortedSet<string> Holds { get; set; } = [];
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastActive { get; set; } = DateTimeOffset.UtcNow;
+    public int TabNumber { get; set; }
+    public bool Pinned { get; set; }
+    public bool External { get; set; }
+    public string? ExternalTranscript { get; set; }
+    public bool Started { get; set; }
+    public bool AutoResumeOnReset { get; set; } = true;
+    public string? LastRunState { get; set; }
+    public bool Interrupted { get; set; }
+    public string? InterruptedNote { get; set; }
+    public long PeerRevisionDelivered { get; set; }
+    public string? CompletedOverrideNote { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public long CompletionRevision { get; set; }
+    public List<string> KnownFiles { get; set; } = [];
+    public List<string> PromptKeywords { get; set; } = [];
+    public string? HandoverSectionHash { get; set; }
+    public string? TransferredFromMissionId { get; set; }
+    public string? ReceiveText { get; set; }
+}
+
+public enum QueueState
+{
+    Draft, Approved, Reserved, DispatchAttempted, Submitted, Processing,
+    Finished, Failed, Interrupted, Canceled, Blocked, DeliveryUncertain
+}
+
+public sealed class QueueItem
+{
+    public string Id { get; set; } = Ids.New("op");
+    public string MissionId { get; set; } = "";
+    /// <summary>Claude Code's prompt_id for this submission (links file changes to the prompt that caused them).</summary>
+    public string? HookPromptId { get; set; }
+    public int Revision { get; set; } = 1;
+    public string ProtectedText { get; set; } = "";
+    public QueueState State { get; set; } = QueueState.Approved;
+    public double Order { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? DispatchAttemptAt { get; set; }
+    public DateTimeOffset? SubmittedAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+    public string? Outcome { get; set; }
+    public string? SupersedesId { get; set; }
+    public bool Priority { get; set; }
+    public string? RunId { get; set; }
+    public string? TextHash { get; set; }
+    public string? Origin { get; set; } // editor | card | terminal
+    public long PeerRevision { get; set; }
+}
+
+public sealed class Draft
+{
+    public string Id { get; set; } = Ids.New("drf");
+    public string MissionId { get; set; } = "";
+    public string AccountId { get; set; } = "";
+    public string ProtectedText { get; set; } = "";
+    public long Revision { get; set; }
+    public long SavedRevision { get; set; }
+    public string ProtectedSavedText { get; set; } = "";
+    public int Caret { get; set; }
+    public int SelectionEnd { get; set; }
+    public double Scroll { get; set; }
+    public string? ExternalPath { get; set; }
+    public string? ExternalBaseHash { get; set; }
+    public string ExternalState { get; set; } = "none"; // none | synced | pending | conflict
+    public bool BackedUpUnsaved { get; set; }
+    public DateTimeOffset Updated { get; set; } = DateTimeOffset.UtcNow;
+    public string Kind { get; set; } = "main"; // main | correction | incoming-card | recovered
+    public string? Label { get; set; }
+}
+
+public sealed class Notice
+{
+    public string Id { get; set; } = Ids.New("ntc");
+    public string AccountId { get; set; } = "";
+    public string? MissionId { get; set; }
+    public string Kind { get; set; } = "info"; // info | denied | partial | failure | success | unknown | safety | usage | handover | coordination
+    public string Headline { get; set; } = "";
+    public string Sentence { get; set; } = "";
+    public string? ActionLabel { get; set; }
+    public string? Action { get; set; }
+    public string? Detail { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public bool Read { get; set; }
+    public bool Resolved { get; set; }
+    public string? GroupKey { get; set; }
+    public int Count { get; set; } = 1;
+    public bool Actionable { get; set; }
+}
+
+public sealed class Card
+{
+    public string Id { get; set; } = Ids.New("crd");
+    public string AccountId { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string FromMissionId { get; set; } = "";
+    public string ToMissionId { get; set; } = "";
+    public string Type { get; set; } = "question"; // question | warning | constraint | reply
+    public string Text { get; set; } = "";
+    public string State { get; set; } = "proposed"; // proposed | copied | delivered | dismissed | stale
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    public string? StaleReason { get; set; }
+}
+
+public sealed class UsageObservation
+{
+    public string AccountId { get; set; } = "";
+    public DateTimeOffset ObservedAt { get; set; }
+    public string Source { get; set; } = "statusline";
+    public double? FiveHourPct { get; set; }
+    public DateTimeOffset? FiveHourReset { get; set; }
+    public double? WeeklyPct { get; set; }
+    public DateTimeOffset? WeeklyReset { get; set; }
+    public double? ContextPct { get; set; }
+    public double? CostUsd { get; set; }
+    public double? SpendPct { get; set; }
+    public bool ProviderRefused { get; set; }
+    public string? SessionId { get; set; }
+}
+
+public sealed class WorkspaceView
+{
+    public string ViewId { get; set; } = Ids.New("view");
+    public string MissionId { get; set; } = "";
+    public ViewRole Role { get; set; } = ViewRole.Controller;
+    public double EditorHeight { get; set; } = 180;
+    public bool ChangesOpen { get; set; } = true;
+    public double ChangesWidth { get; set; } = 340;
+    public string Focus { get; set; } = "editor";
+}
+
+public sealed class AccountWorkspace
+{
+    public string AccountId { get; set; } = "";
+    public List<WorkspaceView> Tabs { get; set; } = [];
+    public string? ActiveViewId { get; set; }
+    public List<WorkspaceView> ClosedStack { get; set; } = [];
+    public int NextTabNumber { get; set; } = 1;
+}
+
+public sealed class AppSettings
+{
+    public bool StartWithWindows { get; set; }
+    public bool NeverStartAutomatically { get; set; }
+    public bool StartMinimized { get; set; }
+    public bool RestoreTabs { get; set; } = true;
+    public bool AutoResumeAfterRestart { get; set; }
+    public bool CloseToTray { get; set; } = true;
+    public PermissionMode DefaultMode { get; set; } = PermissionMode.Project;
+    public double FiveHourThreshold { get; set; } = 95;
+    public double FiveHourMinRemainingHours { get; set; } = 2;
+    public double WeeklyThreshold { get; set; } = 98;
+    public bool EarlyHint90 { get; set; } = true;
+    public bool UsageDecisionsEnabled { get; set; } = true;
+    public int UsageRefreshSeconds { get; set; } = 30;
+    public long StorageBudgetBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+    public int RetentionHours { get; set; } = 168;
+    public bool AdaptiveLowSpace { get; set; } = true;
+    public long LowSpaceReserveBytes { get; set; } = 5L * 1024 * 1024 * 1024;
+    public int IdleNavigateSeconds { get; set; } = 10;
+    public int StaggerSeconds { get; set; } = 3;
+    public int MaxConcurrentStarts { get; set; } = 3;
+    public double DraftCheckpointSeconds { get; set; } = 1.5;
+    public string? NotepadPlusPlusPath { get; set; }
+    public string? ClaudePath { get; set; }
+    public bool ExternalDiscovery { get; set; } = true;
+    /// <summary>Conversation ids the owner removed from the session list (Claude Code's own transcripts are kept).</summary>
+    public List<string> HiddenSessionIds { get; set; } = [];
+    public string Theme { get; set; } = "system"; // system | light | dark | contrast
+    public string EditorTheme { get; set; } = "calm"; // vivid | calm | colorblind
+    public bool WordWrap { get; set; } = true;
+    public double EditorFontSize { get; set; } = 14;
+    public bool ReducedMotion { get; set; }
+    /// <summary>Lets screen readers read terminal output (xterm.js screen reader mode).</summary>
+    public bool ScreenReader { get; set; }
+    public bool OnboardingComplete { get; set; }
+    public long MaxCaptureFileBytes { get; set; } = 2 * 1024 * 1024;
+    public int MaxBaselineFiles { get; set; } = 20000;
+    public List<string> ExcludePatterns { get; set; } =
+    [
+        ".git", "node_modules", "bin", "obj", "dist", "build", "out", ".vs", ".idea", "__pycache__",
+        ".venv", "venv", "target", ".next", ".cache", "coverage", "packages"
+    ];
+}
+
+public sealed class ChangeRecord
+{
+    public long Id { get; set; }
+    public string ProjectId { get; set; } = "";
+    public string AccountId { get; set; } = "";
+    public long OwnerGeneration { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string Path { get; set; } = "";
+    public string? OldPath { get; set; }
+    public string? OldHash { get; set; }
+    public string? NewHash { get; set; }
+    public long Size { get; set; }
+    public string Kind { get; set; } = "modify"; // create | modify | delete | rename | gap | restore
+    public string Attribution { get; set; } = "unknown"; // confirmed | possible | unknown | gap
+    public string? MissionId { get; set; }
+    public string? RunId { get; set; }
+    public string? PromptId { get; set; }
+    public string? Evidence { get; set; }
+    public int Added { get; set; }
+    public int Removed { get; set; }
+    public bool Reviewed { get; set; }
+    public string? Note { get; set; }
+}
+
+public static class Ids
+{
+    public static string New(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..(prefix.Length + 17)];
+}

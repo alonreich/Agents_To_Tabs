@@ -1,0 +1,39 @@
+{
+  "name": "Agents To Tabs",
+  "orchestrator": "build/RepoBuild/RepoBuild.csproj",
+  "version": {
+    "scheme": "short",
+    "files": [
+      { "path": "version.txt" },
+      { "path": "Directory.Build.props", "xml": ["Version"] }
+    ]
+  },
+  "changelog": { "path": "docs/CHANGELOG.md", "pending": "[Unreleased]", "format": "## [v{version}] - {date}" },
+  "techChangelog": { "path": "docs/changes.md", "pending": "[Unreleased]", "format": "## [v{version}] - {date}" },
+  "checks": [
+    { "title": "Web UI: type check and release bundle", "devRun": true, "run": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build/BuildUi.ps1", "-RepoRoot", "{repo}"] },
+    { "title": "Unit tests", "run": ["dotnet", "test", "tests/AgentsToTabs.Tests/AgentsToTabs.Tests.csproj", "-c", "Release", "--nologo", "-v", "q"] }
+  ],
+  "clean": ["compiled", "obj/publish", "obj/msi"],
+  "outputDir": "compiled",
+  "build": [
+    { "title": "Publish agentstotabs.exe {version}", "run": ["dotnet", "publish", "src/AgentsToTabs.App/AgentsToTabs.App.csproj", "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-p:DebugType=none", "-p:Version={version}", "-nodeReuse:false", "-o", "obj/publish", "-v", "m"] },
+    { "title": "Publish agentstotabs-hook.exe {version}", "run": ["dotnet", "publish", "src/AgentsToTabs.Hook/AgentsToTabs.Hook.csproj", "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-p:DebugType=none", "-p:Version={version}", "-nodeReuse:false", "-o", "obj/publish", "-v", "m"] },
+    { "sign": ["obj/publish/agentstotabs.exe", "obj/publish/agentstotabs-hook.exe"] },
+    { "title": "MSI installer {version}", "run": ["dotnet", "build", "installer/AgentsToTabs.Installer.wixproj", "-c", "Release", "-p:PublishDir={repo}/obj/publish/", "-p:Version={version}", "-nodeReuse:false", "-o", "obj/msi", "-v", "m"] },
+    { "move": { "from": "obj/msi/Agents_To_Tabs.msi", "to": "compiled/Agents_To_Tabs.msi" } },
+    { "delete": ["obj/msi"] },
+    { "sign": ["compiled/Agents_To_Tabs.msi"] }
+  ],
+  "outputs": ["compiled/Agents_To_Tabs.msi"],
+  "assets": ["compiled/Agents_To_Tabs.msi"],
+  "privacyScan": ["compiled/*.msi", "obj/publish/agentstotabs*.exe"],
+  "sign": { "thumbprintFiles": ["ssl-certificate/thumbprint.txt"] },
+  "release": { "publish": "local", "keep": 5 },
+  "devRun": {
+    "project": "src/AgentsToTabs.App/AgentsToTabs.App.csproj",
+    "exe": "agentstotabs.exe",
+    "home": "%LOCALAPPDATA%/AgentsToTabs_DEV",
+    "env": { "AGENTSTOTABS_DATA": "{devHome}/data" }
+  }
+}

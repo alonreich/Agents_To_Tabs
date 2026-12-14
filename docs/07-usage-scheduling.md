@@ -1,0 +1,26 @@
+# 07 · Usage limits, scheduling and dependencies
+
+Source: `src/AgentsToTabs.Core/Domain/UsageDecisions.cs`, `Scheduler.cs`, `Dependencies.cs`; coordinator glue in `Coordinator.Queue.cs` · Tests: `UsageEvaluatorTests`, `SchedulerTests`, `DependencyTests`, `CoordinatorTests`
+
+## Usage source
+
+Claude Code's status line JSON (via the hook exe, every 30 s): `rate_limits.five_hour/seven_day.used_percentage` + `resets_at`, `context_window.used_percentage`, `cost.total_cost_usd`. Subscription percentages appear only after the first API response of a session. `RecordUsage` dedupes and carries forward the latest observation per account. Provider refusals detected at turn end count as exhaustion.
+
+## Decision rules (`UsageEvaluator.Evaluate`)
+
+1. **Exhaustion wins** (≥ 100 % or provider refusal): `usage-exhausted` hold; Continue is not allowed; no new transfer.
+2. **Weekly ≥ `WeeklyThreshold` (98 %)**, any distance to reset: decision required (`usage-week` hold).
+3. **5-hour ≥ `FiveHourThreshold` (95 %) with ≥ `FiveHourMinRemainingHours` (2 h) left** (or unknown reset): decision required (`usage-5h` hold).
+4. `Hint90` between 90 % and the threshold (no hold).
+- One decision per window (`SameWindow` tolerance 15 min; unknown boundary = same window, so a second Continue is never granted by a moved estimate).
+- A fresh observation after the recorded reset that shows a new window or a value below the trigger clears **only that window's** decision.
+- Readings older than 5 min are stale: existing holds are kept, nothing new is decided.
+- `AnswerUsage(continue|handover, autoResume)`; with auto-resume off, missions get `manual-pause` when the hold clears.
+
+## Scheduler
+
+`Order`: drop missions with holds or not ready → priority (Critical, Normal, Low) → FIFO by waiting time → mission id. Anti-starvation moves the oldest Low item first after `StarvationLimit` (10 min) or after several higher starts. `Plan`: one start per project per round, at most `MaxConcurrentStarts` (minus resource pressure), staggered by `Stagger` (`StaggerSeconds`, 3 s).
+
+## Dependencies (Wait for tab)
+
+`ValidateLink` rejects self-links and cycles. `Link` creates a `DependencyLink` (condition "complete", optional artifact hash). `Reevaluate` sets or clears the `dependency` hold. `MarkComplete` satisfies dependents, adds a notice and a `NavigateSuggestion` (UI shows *Go to tab*, never switches automatically). `Suggest` proposes links from shared files and keywords.

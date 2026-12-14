@@ -1,0 +1,13 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- WiX v5 (MS-RL). Builds Agents_To_Tabs.msi from the self-contained publish folder. -->
+  <PropertyGroup>
+    <OutputName>Agents_To_Tabs</OutputName>
+    <OutputType>Package</OutputType>
+    <Platform>x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <PublishDir Condition="'$(PublishDir)' == ''">..\artifacts\publish\</PublishDir>
+    <DefineConstants>PublishDir=$(PublishDir);AssetsDir=..\assets;ProductVersion=$(Version)</DefineConstants>
+    <!-- Per-user files under %LOCALAPPDATA%\Programs use file key paths; these ICEs target per-machine layouts. -->
+    <SuppressIces>ICE38;ICE61;ICE64;ICE91</SuppressIces>
+  </PropertyGroup>
+</Project>

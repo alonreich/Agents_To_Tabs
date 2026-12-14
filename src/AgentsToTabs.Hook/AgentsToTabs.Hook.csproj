@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <AssemblyName>agentstotabs-hook</AssemblyName>
+    <RootNamespace>AgentsToTabs.Hook</RootNamespace>
+    <ApplicationIcon>..\..\assets\agentstotabs.ico</ApplicationIcon>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+</Project>

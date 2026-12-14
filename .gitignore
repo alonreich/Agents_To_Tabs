@@ -1,0 +1,14 @@
+bin/
+obj/
+artifacts/
+node_modules/
+*.user
+.vs/
+# generated UI bundle (built by web/build.mjs)
+src/AgentsToTabs.App/wwwroot/
+compiled/
+build.log
+build.result.txt
+.dev-run/
+*.pfx
+ssl-certificate/private/

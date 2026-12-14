@@ -1,0 +1,10 @@
+﻿<Window x:Class="AgentsToTabs.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Agents To Tabs" Height="860" Width="1380" MinWidth="560" MinHeight="420"
+        Icon="agentstotabs.ico" Background="#1E293B" WindowStartupLocation="CenterScreen">
+    <Grid x:Name="Host">
+        <TextBlock x:Name="Loading" Text="Starting Agents To Tabs…" Foreground="#94A3B8" FontSize="14"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Grid>
+</Window>

@@ -1,0 +1,535 @@
+using AgentsToTabs.Core.Claude;
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Storage;
+
+namespace AgentsToTabs.Core.Coordinator;
+
+public sealed record OpResult(bool Ok, string? Message = null, string? Id = null, object? Data = null)
+{
+    public static OpResult Fail(string message) => new(false, message);
+    public static OpResult Success(string? id = null, string? message = null, object? data = null) => new(true, message, id, data);
+}
+
+public sealed partial class Coordinator
+{
+    // ------------------------------------------------------------------ accounts
+
+    private static readonly string[] Palette = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#ef4444"];
+
+    public OpResult AddAccount(AccountKind kind, string alias, string? apiKey = null)
+    {
+        lock (_gate)
+        {
+            alias = string.IsNullOrWhiteSpace(alias) ? kind == AccountKind.ApiKey ? "API" : "Personal" : alias.Trim();
+            if (alias.Length > 40) alias = alias[..40];
+            if (Accounts.Values.Any(a => a.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase)))
+                return OpResult.Fail("Choose a distinct alias for this account.");
+            if (kind == AccountKind.ExistingLogin && Accounts.Values.Any(a => a.Kind == AccountKind.ExistingLogin))
+                return OpResult.Fail("Your regular Claude Code login is already added.");
+            if (kind == AccountKind.ApiKey && string.IsNullOrWhiteSpace(apiKey))
+                return OpResult.Fail("Enter the API key.");
+            var a = new Account
+            {
+                Alias = alias, Kind = kind,
+                Color = Palette.FirstOrDefault(c => Accounts.Values.All(o => o.Color != c)) ?? Palette[Accounts.Count % Palette.Length],
+                BillingKind = kind == AccountKind.ApiKey ? "API (pay as you go)" : "Subscription",
+                DefaultMode = Settings.DefaultMode,
+            };
+            if (kind != AccountKind.ExistingLogin) a.ConfigDir = Paths.ProfileConfigDir(a.Id);
+            if (kind == AccountKind.ApiKey) a.ProtectedApiKey = Protector.ProtectSecret(apiKey!.Trim());
+            if (a.ConfigDir is not null) Directory.CreateDirectory(a.ConfigDir);
+            SaveAccount(a);
+            SaveWorkspace(new AccountWorkspace { AccountId = a.Id });
+            if (ActiveAccountId is null) SetActiveAccountLocked(a.Id);
+            VerifyAccountLocked(a);
+            Changed();
+            return OpResult.Success(a.Id);
+        }
+    }
+
+    /// <summary>
+    /// Verifies the effective identity from the profile's own non-secret metadata. Two profiles that resolve to the same
+    /// principal are flagged: the same allowance is never presented twice.
+    /// </summary>
+    public string? VerifyAccountLocked(Account a)
+    {
+        var principal = a.Kind == AccountKind.ApiKey ? "api-key:" + (a.ProtectedApiKey is null ? "none" : BlobStore.Hash(System.Text.Encoding.UTF8.GetBytes(Protector.UnprotectSecret(a.ProtectedApiKey)))[..16])
+            : ExternalSessions.ProfileAccountUuid(a.ConfigDir);
+        a.LastVerified = Now;
+        if (principal is not null)
+        {
+            var dupe = Accounts.Values.FirstOrDefault(o => o.Id != a.Id && o.VerifiedPrincipal == principal);
+            if (dupe is not null)
+            {
+                AddNotice(new Notice
+                {
+                    AccountId = a.Id, Kind = "safety", Actionable = true, GroupKey = "dupe-" + a.Id,
+                    Headline = "Same account signed in twice",
+                    Sentence = $"{a.Alias} resolved to the same identity as {dupe.Alias}. It is not a second allowance.",
+                    ActionLabel = "Manage accounts", Action = "accounts",
+                });
+            }
+            if (a.VerifiedPrincipal is not null && a.VerifiedPrincipal != principal)
+            {
+                // Identity changed: pause billing-dependent work.
+                foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Hold(m.Id, HoldKinds.Billing);
+                AddNotice(new Notice
+                {
+                    AccountId = a.Id, Kind = "safety", Actionable = true, GroupKey = "billing-" + a.Id,
+                    Headline = "Signed-in identity changed",
+                    Sentence = $"{a.Alias} now resolves to a different account. Work is paused until you confirm.",
+                    ActionLabel = "Review", Action = "accounts",
+                });
+            }
+            a.VerifiedPrincipal = principal;
+        }
+        RefreshEmailLocked(a);
+        SaveAccount(a);
+        return principal;
+    }
+
+    /// <summary>Re-reads the signed-in email of a subscription profile. Returns true when it changed.</summary>
+    internal bool RefreshEmailLocked(Account a)
+    {
+        string? email = a.Kind == AccountKind.ApiKey ? null : ExternalSessions.ProfileEmail(a.ConfigDir);
+        var billing = a.Kind == AccountKind.ApiKey ? "API key · billed per use" : email is null ? "Subscription · sign in pending" : "Subscription";
+        if (email == a.Email && billing == a.BillingKind) return false;
+        a.Email = email;
+        a.BillingKind = billing;
+        return true;
+    }
+
+    private DateTimeOffset _lastEmailRefresh;
+
+    /// <summary>Picks up sign-ins that happened inside a tab (e.g. /login) without waiting for an auth hook.</summary>
+    private bool RefreshEmailsLocked()
+    {
+        if (Now - _lastEmailRefresh < TimeSpan.FromSeconds(20)) return false;
+        _lastEmailRefresh = Now;
+        var changed = false;
+        foreach (var a in Accounts.Values)
+            if (RefreshEmailLocked(a)) { SaveAccount(a); changed = true; }
+        return changed;
+    }
+
+    public void ConfirmBilling(string accountId)
+    {
+        lock (_gate)
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) Release(m.Id, HoldKinds.Billing);
+        Changed();
+    }
+
+    public OpResult SwitchAccount(string accountId)
+    {
+        lock (_gate)
+        {
+            if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("Unknown account.");
+            SetActiveAccountLocked(accountId);
+            VerifyAccountLocked(a);
+        }
+        Changed();
+        return OpResult.Success(accountId, "Switched to " + Accounts[accountId].Alias);
+    }
+
+    private void SetActiveAccountLocked(string accountId)
+    {
+        ActiveAccountId = accountId;
+        Db.Put("ui", "active-account", null, new[] { accountId });
+    }
+
+    public OpResult RemoveAccount(string accountId, bool removeCredentials)
+    {
+        lock (_gate)
+        {
+            if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("Unknown account.");
+            if (Runs.Values.Any(r => r.AccountId == accountId && r.Live)) return OpResult.Fail("Stop this account's running sessions first.");
+            if (Projects.Values.Any(p => p.OwnerAccountId == accountId))
+                return OpResult.Fail("This account still owns projects. Transfer or release them first.");
+            Accounts.Remove(accountId);
+            Db.Delete("account", accountId);
+            if (removeCredentials && a.ConfigDir is not null && a.ConfigDir.StartsWith(Paths.Profiles, StringComparison.OrdinalIgnoreCase))
+            {
+                try { Directory.Delete(Path.GetDirectoryName(a.ConfigDir)!, true); } catch { }
+            }
+            if (ActiveAccountId == accountId) SetActiveAccountLocked(Accounts.Keys.FirstOrDefault() ?? "");
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    internal string? ApiKeyFor(Account a) => a.ProtectedApiKey is null ? null : Protector.UnprotectSecret(a.ProtectedApiKey);
+
+    internal AccountWorkspace Workspace(string accountId)
+    {
+        if (!Workspaces.TryGetValue(accountId, out var w))
+        {
+            w = new AccountWorkspace { AccountId = accountId };
+            SaveWorkspace(w);
+        }
+        return w;
+    }
+
+    // ------------------------------------------------------------------ projects and ownership
+
+    public sealed record ClaimResult(bool Ok, string? ProjectId, string? Message, bool NeedsTransfer, string? OwnerAlias);
+
+    /// <summary>
+    /// Validates and claims a folder atomically for an account. A folder owned elsewhere (by any alias: symlink,
+    /// junction, different spelling) requires the transfer review. Never starts work in a fallback directory.
+    /// </summary>
+    public ClaimResult ClaimProject(string folder, string accountId)
+    {
+        lock (_gate)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                return new(false, null, "That folder does not exist. Locate the folder to continue.", false, null);
+            string canonical;
+            try { canonical = PathPolicy.ResolveFinal(PathPolicy.Normalize(folder)) ?? PathPolicy.Normalize(folder); }
+            catch (Exception e) { return new(false, null, "Invalid folder: " + e.Message, false, null); }
+            if (canonical.StartsWith(Paths.Root, StringComparison.OrdinalIgnoreCase))
+                return new(false, null, "The workspace's own storage cannot be a project.", false, null);
+            var identity = PathPolicy.Identity(canonical);
+            var key = canonical.ToLowerInvariant();
+            var existing = Projects.Values.FirstOrDefault(p => p.CanonicalKey == key || (identity is not null && p.FolderIdentity == identity));
+            // Overlapping roots: a parent or child of an owned project is owned by that owner.
+            var overlapping = existing ?? Projects.Values.FirstOrDefault(p => p.OwnerAccountId is not null &&
+                (PathPolicy.IsUnder(canonical, p.Path) || PathPolicy.IsUnder(p.Path, canonical)) && p.OwnerAccountId != accountId);
+            if (existing is not null)
+            {
+                if (existing.FolderIdentity is not null && identity is not null && existing.FolderIdentity != identity)
+                    return new(false, existing.Id, "A different folder now exists at this path. Verify it before restoring controls.", false, null);
+                if (existing.TransferState == "ExternalOwner")
+                    return new(false, existing.Id, "This project was handed over to another AI. Reclaim it first.", false, null);
+                if (existing.OwnerAccountId is not null && existing.OwnerAccountId != accountId)
+                    return new(false, existing.Id, "Owned by another account.", true, Accounts.GetValueOrDefault(existing.OwnerAccountId)?.Alias);
+                if (existing.OwnerAccountId is null)
+                {
+                    existing.OwnerAccountId = accountId;
+                    existing.OwnerGeneration++;
+                }
+                existing.LastUsed = Now;
+                existing.Path = canonical;
+                SaveProject(existing);
+                return new(true, existing.Id, null, false, null);
+            }
+            if (overlapping is not null && overlapping.OwnerAccountId != accountId)
+                return new(false, overlapping.Id, "This folder overlaps a project owned by another account.", true,
+                    Accounts.GetValueOrDefault(overlapping.OwnerAccountId!)?.Alias);
+            var p = new Project
+            {
+                Path = canonical, CanonicalKey = key, FolderIdentity = identity, OwnerAccountId = accountId, OwnerGeneration = 1,
+            };
+            SaveProject(p);
+            return new(true, p.Id, PathPolicy.IsNetworkOrRemovable(canonical) ? "This folder is on a shared or removable drive; other users may be able to read it." : null, false, null);
+        }
+    }
+
+    /// <summary>Rechecks that a project's folder is still the same folder (moved projects / reused paths).</summary>
+    internal string? VerifyProjectIdentity(Project p)
+    {
+        if (!Directory.Exists(p.Path)) return "The project folder is missing. Locate the folder to continue.";
+        var id = PathPolicy.Identity(p.Path);
+        if (p.FolderIdentity is not null && id is not null && id != p.FolderIdentity)
+            return "A different folder now exists at this path. Verify it before restoring controls.";
+        return null;
+    }
+
+    public OpResult LocateProject(string projectId, string newFolder)
+    {
+        lock (_gate)
+        {
+            if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
+            if (!Directory.Exists(newFolder)) return OpResult.Fail("That folder does not exist.");
+            p.Path = PathPolicy.Normalize(newFolder);
+            p.CanonicalKey = p.Path.ToLowerInvariant();
+            p.FolderIdentity = PathPolicy.Identity(p.Path);
+            SaveProject(p);
+        }
+        Changed();
+        return OpResult.Success(projectId);
+    }
+
+    // ------------------------------------------------------------------ missions and views
+
+    public OpResult NewSession(string accountId, string folder, Priority priority, PermissionMode? mode, string? title = null, bool start = true)
+    {
+        var claim = ClaimProject(folder, accountId);
+        if (!claim.Ok)
+            return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true, owner = claim.OwnerAlias } : null);
+        string missionId;
+        lock (_gate)
+        {
+            var acc = Accounts[accountId];
+            var m = new Mission
+            {
+                AccountId = accountId, ProjectId = claim.ProjectId!, Priority = priority,
+                Mode = mode ?? acc.DefaultMode, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
+                TitleManual = !string.IsNullOrWhiteSpace(title),
+            };
+            var ws = Workspace(accountId);
+            m.TabNumber = ws.NextTabNumber++;
+            SaveMission(m);
+            missionId = m.Id;
+            OpenViewLocked(m, ViewRole.Controller);
+            SaveWorkspace(ws);
+            BumpPeers(m.ProjectId);
+        }
+        if (start) StartRun(missionId, resume: false);
+        Changed();
+        return OpResult.Success(missionId, claim.Message);
+    }
+
+    /// <summary>Opens (or focuses) a view for a mission. A second view of a live run becomes a live mirror.</summary>
+    public OpResult OpenMission(string missionId, bool mirror = false, bool startIfStopped = true)
+    {
+        string? viewId;
+        bool needsStart;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (m.AccountId != ActiveAccountId) return OpResult.Fail("Switch to the mission's account first.");
+            var p = Projects[m.ProjectId];
+            if (p.OwnerAccountId != m.AccountId && m.Status == MissionStatus.Open)
+                return new(false, "This project is owned by another account. Review the transfer first.", p.Id, new { needsTransfer = true });
+            var ws = Workspace(m.AccountId);
+            var existing = ws.Tabs.FirstOrDefault(t => t.MissionId == missionId);
+            if (existing is not null && !mirror)
+            {
+                ws.ActiveViewId = existing.ViewId;
+                SaveWorkspace(ws);
+                Changed();
+                return OpResult.Success(existing.ViewId, "Focused existing tab");
+            }
+            var run = RunFor(missionId);
+            var view = OpenViewLocked(m, run is not null && run.Lease.ControllerViewId is not null ? ViewRole.Mirror : ViewRole.Controller);
+            viewId = view.ViewId;
+            SaveWorkspace(ws);
+            needsStart = run is null && startIfStopped && m.Status == MissionStatus.Open && !m.Holds.Contains(HoldKinds.Ownership);
+        }
+        if (needsStart) StartRun(missionId, resume: Missions[missionId].Started);
+        Changed();
+        return OpResult.Success(viewId);
+    }
+
+    private WorkspaceView OpenViewLocked(Mission m, ViewRole role)
+    {
+        var ws = Workspace(m.AccountId);
+        var v = new WorkspaceView { MissionId = m.Id, Role = role };
+        ws.Tabs.Add(v);
+        ws.ActiveViewId = v.ViewId;
+        if (RunFor(m.Id) is { } run)
+        {
+            var isController = run.Lease.Attach(v.ViewId);
+            v.Role = isController ? ViewRole.Controller : ViewRole.Mirror;
+        }
+        StartCaptureLocked(m.ProjectId);
+        return v;
+    }
+
+    public OpResult ActivateView(string viewId)
+    {
+        lock (_gate)
+        {
+            if (ActiveAccountId is null) return OpResult.Fail("No account.");
+            var ws = Workspace(ActiveAccountId);
+            if (ws.Tabs.All(t => t.ViewId != viewId)) return OpResult.Fail("Unknown tab.");
+            ws.ActiveViewId = viewId;
+            SaveWorkspace(ws);
+        }
+        Changed();
+        return OpResult.Success(viewId);
+    }
+
+    public OpResult ReorderTabs(List<string> viewIds)
+    {
+        lock (_gate)
+        {
+            if (ActiveAccountId is null) return OpResult.Fail("No account.");
+            var ws = Workspace(ActiveAccountId);
+            var map = ws.Tabs.ToDictionary(t => t.ViewId);
+            var ordered = viewIds.Where(map.ContainsKey).Select(id => map[id]).ToList();
+            ordered.AddRange(ws.Tabs.Where(t => !viewIds.Contains(t.ViewId)));
+            ws.Tabs = ordered;
+            SaveWorkspace(ws);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult UpdateViewLayout(string viewId, double? editorHeight, bool? changesOpen, double? changesWidth, string? focus)
+    {
+        lock (_gate)
+        {
+            var (ws, v) = FindView(viewId);
+            if (v is null) return OpResult.Fail("Unknown view.");
+            if (editorHeight is { } h) v.EditorHeight = Math.Clamp(h, 60, 2000);
+            if (changesOpen is { } o) v.ChangesOpen = o;
+            if (changesWidth is { } w) v.ChangesWidth = Math.Clamp(w, 200, 1400);
+            if (focus is not null) v.Focus = focus;
+            SaveWorkspace(ws!);
+        }
+        return OpResult.Success();
+    }
+
+    internal (AccountWorkspace? Ws, WorkspaceView? View) FindView(string viewId)
+    {
+        foreach (var ws in Workspaces.Values)
+        {
+            var v = ws.Tabs.FirstOrDefault(t => t.ViewId == viewId);
+            if (v is not null) return (ws, v);
+        }
+        return (null, null);
+    }
+
+    public sealed record CloseQuery(bool NeedsChoice, int QueueCount, int MirrorCount, bool Active, bool IsMirror);
+
+    /// <summary>What closing this view would affect. Active controlling tabs need an explicit choice.</summary>
+    public CloseQuery QueryClose(string viewId)
+    {
+        lock (_gate)
+        {
+            var (_, v) = FindView(viewId);
+            if (v is null) return new(false, 0, 0, false, false);
+            var run = RunFor(v.MissionId);
+            var queue = Queue.Values.Count(q => q.MissionId == v.MissionId && QueueMachine.IsPending(q.State));
+            var isMirror = run is not null && !run.Lease.IsController(viewId);
+            var mirrors = run is null ? 0 : run.Lease.Views.Count - 1;
+            var active = run is not null && (run.Busy || run.State == RunState.AwaitingInput || Queue.Values.Any(q => q.MissionId == v.MissionId && QueueMachine.IsInFlight(q.State)));
+            return new(!isMirror && active, queue, mirrors, active, isMirror);
+        }
+    }
+
+    /// <summary>
+    /// Smart close. choice: "background" keeps running, "stop" safely stops the whole run, "auto" for idle tabs
+    /// (persist view and draft, then retire the idle process after a verified save).
+    /// </summary>
+    public async Task<OpResult> CloseView(string viewId, string choice)
+    {
+        Run? stopRun = null;
+        Run? retire = null;
+        lock (_gate)
+        {
+            var (ws, v) = FindView(viewId);
+            if (ws is null || v is null) return OpResult.Fail("Unknown tab.");
+            var run = RunFor(v.MissionId);
+            var idx = ws.Tabs.IndexOf(v);
+            ws.Tabs.Remove(v);
+            ws.ClosedStack.Add(Json.Clone(v));
+            if (ws.ClosedStack.Count > 50) ws.ClosedStack.RemoveAt(0);
+            if (ws.ActiveViewId == viewId)
+                ws.ActiveViewId = ws.Tabs.Count == 0 ? null : ws.Tabs[Math.Clamp(idx - 1, 0, ws.Tabs.Count - 1)].ViewId;
+            SaveWorkspace(ws);
+            if (run is not null)
+            {
+                run.Lease.Detach(viewId);
+                var stillViewed = run.Lease.Views.Count > 0;
+                var hasWork = run.Busy || run.State == RunState.AwaitingInput
+                    || Queue.Values.Any(q => q.MissionId == v.MissionId && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
+                if (choice == "stop") stopRun = run;
+                else if (choice != "background" && !stillViewed && !hasWork) retire = run;
+            }
+        }
+        if (stopRun is not null)
+        {
+            lock (_gate) Hold(stopRun.MissionId, HoldKinds.ManualPause);
+            await StopRunAsync(stopRun, "Closed with Safely stop");
+        }
+        if (retire is not null)
+        {
+            retire.Retiring = true;
+            await StopRunAsync(retire, "Idle tab closed");
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    /// <summary>Ctrl+Shift+T: reopen the last closed view of the active account.</summary>
+    public OpResult ReopenClosed()
+    {
+        string? missionId = null;
+        lock (_gate)
+        {
+            if (ActiveAccountId is null) return OpResult.Fail("No account.");
+            var ws = Workspace(ActiveAccountId);
+            while (ws.ClosedStack.Count > 0)
+            {
+                var v = ws.ClosedStack[^1];
+                ws.ClosedStack.RemoveAt(ws.ClosedStack.Count - 1);
+                SaveWorkspace(ws);
+                if (Missions.TryGetValue(v.MissionId, out var m) && m.Status != MissionStatus.Archived) { missionId = m.Id; break; }
+            }
+        }
+        if (missionId is null) return OpResult.Fail("No closed tabs to reopen.");
+        // Reopening never reclaims an occupied controller: OpenMission makes it a mirror if needed.
+        var already = Workspace(ActiveAccountId!).Tabs.Any(t => t.MissionId == missionId);
+        return OpenMission(missionId, mirror: already, startIfStopped: true);
+    }
+
+    public OpResult Rename(string missionId, string title)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            title = title.Trim();
+            if (title.Length == 0) return OpResult.Fail("Title cannot be empty.");
+            m.Title = title.Length > 80 ? title[..80] : title;
+            m.TitleManual = true;
+            SaveMission(m);
+            BumpPeers(m.ProjectId);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult SetPriority(string missionId, Priority p)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            m.Priority = p;
+            SaveMission(m);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult SetPinned(string missionId, bool pinned)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            m.Pinned = pinned;
+            SaveMission(m);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult SetAutoResume(string missionId, bool on)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            m.AutoResumeOnReset = on;
+            SaveMission(m);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult ArchiveMission(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (RunFor(missionId) is { Live: true }) return OpResult.Fail("Stop the session first.");
+            m.Status = MissionStatus.Archived;
+            SaveMission(m);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public Run? RunFor(string missionId) => Runs.Values.FirstOrDefault(r => r.MissionId == missionId && r.Live);
+}

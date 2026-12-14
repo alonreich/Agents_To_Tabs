@@ -1,0 +1,130 @@
+AGENTS TO TABS — PROJECT STRUCTURE & DOCUMENTATION ENTRY POINT
+=================================================================
+
+READ THIS FIRST. Then open ONLY the docs\ files listed for your task (section 3).
+Every doc lists its source files, invariants that must not break, and the tests that cover it.
+
+What it is: a personal Windows 11 desktop app (C# / .NET 11 / WPF + WebView2 / TypeScript UI) that runs several
+genuine Claude Code CLI sessions in tabs, with queues, usage limits awareness, change history, handover and
+per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5).
+
+
+1. DIRECTORY MAP
+----------------
+.
+|-- project_structure.txt        <- you are here (documentation router)
+|-- README.md                    <- human/git overview, quick start, build commands
+|-- 01-Design-Plan.md            <- original product design (authoritative requirements, Q01-Q53, A01-A48, gates G1-G5)
+|-- 02-Master-Prompt.md          <- original build instructions and hard constraints
+|-- AgentsToTabs.sln             <- solution (Core, App, Hook, Tests)
+|-- Directory.Build.props        <- shared C# settings (nullable, version 0.1.0, warnings)
+|-- AGENTS.md, CLAUDE.md         <- rules for AI agents (CLAUDE.md imports AGENTS.md)
+|-- dev.cmd                      <- run the app in a sandbox (%LOCALAPPDATA%\AgentsToTabs_DEV)
+|-- dev_build.cmd                <- local build -> compiled\Agents_To_Tabs.msi
+|-- build.cmd                    <- official release (signed, tagged, GitHub release); ask the user first
+|-- build\                       <- Bootstrap.ps1, RepoBuild (shared, master copy in ..\Sanitization), app.json, BuildUi.ps1
+|-- version.txt                  <- current version (stamped by build.cmd)
+|-- build.ps1                    <- OLD pipeline, replaced by dev_build.cmd / build.cmd
+|-- .gitignore
+|
+|-- src\
+|   |-- AgentsToTabs.Core\       <- ALL logic; no UI dependency (class library)
+|   |   |-- Model\Models.cs           data model: Account, Project, Mission, QueueItem, Draft, Notice, Card, settings, enums, HoldKinds
+|   |   |-- Coordinator\              the single authoritative state owner (partial class, one lock)
+|   |   |     Coordinator.cs              lifecycle, load/save, recovery after restart, notices, settings, cleanup
+|   |   |     Coordinator.Workspace.cs    accounts, project claim/ownership check, sessions, tabs/views, close/reopen
+|   |   |     Coordinator.Runs.cs         start/stop Claude processes, terminal I/O, hook event handlers, change attribution
+|   |   |     Coordinator.Queue.cs        queue submit/edit/cancel, Stop & Edit, pause/resume, completion, usage holds, Tick dispatch
+|   |   |     Coordinator.Drafts.cs       prompt drafts, revisions, Notepad++ two-way sync and merge
+|   |   |     Coordinator.Coordination.cs peers, coordination cards, session finder search, external sessions, grants
+|   |   |     Coordinator.Ownership.cs    handover checkpoint, selective ownership transfer, reclaim
+|   |   |     Coordinator.Snapshot.cs     privacy-scoped state projection sent to the UI
+|   |   |     Coordinator.Data.cs         owner-initiated app-data removal (Settings › Data)
+|   |   |     Coordinator.Finder.cs       session list across all accounts (newest first), remove-from-list
+|   |   |     Run.cs                      live process record, write evidence, file reservations
+|   |   |-- Domain\                   pure rules (unit-tested): QueueMachine, Scheduler, Dependencies, UsageDecisions,
+|   |   |                             ControlLease, PathPolicy, HookPolicy, TitleDeriver, TabLabels
+|   |   |-- Terminal\                 ConPTY + Job Object process hosting (Native, ConPtyProcess, TerminalWorker)
+|   |   |-- Claude\                   CLI discovery (ClaudeLocator), launch args/env/settings (LaunchBuilder), ExternalSessions
+|   |   |-- Ipc\HookServer.cs         named-pipe server receiving hook/status-line events
+|   |   |-- Storage\                  AppPaths, Db (SQLite), Protector (DPAPI+AES-GCM), BlobStore, Json
+|   |   |-- History\                  ChangeCapture (file watcher), HistoryStore (diff/restore), Retention (expiry/budget)
+|   |   |-- Diff\                     LineDiff (Myers), Merge3 (diff3 merge/revert)
+|   |   `-- Handover\                 HandoverDocument (TASK-IN-PROGRESS.md builder) + HandoverPublisher
+|   |-- AgentsToTabs.App\         <- WPF host -> agentstotabs.exe
+|   |     App.xaml(.cs)               single instance, startup/Never veto, exit, HKCU Run, logging
+|   |     MainWindow.xaml(.cs)        window placement, close-to-tray, account switch, child windows
+|   |     WebHost.cs                  hardened WebView2 creation (virtual host https://agentstotabs.app)
+|   |     Bridge.cs                   typed request/response channel UI <-> Coordinator
+|   |     Tray.cs, DiffWindow.cs      system tray menu; separate file-review windows
+|   |     WindowTheme.cs              Windows 11 title bar colors/rounded corners following the app theme (DWM)
+|   |     wwwroot\                    GENERATED by web\build.mjs (do not edit)
+|   `-- AgentsToTabs.Hook\       <- agentstotabs-hook.exe: Claude Code hook + status-line bridge (fail-closed)
+|
+|-- web\                         <- TypeScript UI source (esbuild; xterm.js; CodeMirror 6)
+|     build.mjs, package.json, tsconfig.json
+|     src\main.ts  dialogs.ts  editor.ts  terminal.ts  diffpage.ts  bridge.ts  dom.ts  styles.css  index.html  diff.html
+|
+|-- tests\AgentsToTabs.Tests\    <- xUnit: DomainTests, InfraTests, CoordinatorTests, LiveTests (opt-in)
+|-- installer\                   <- WiX v5: AgentsToTabs.Installer.wixproj, Package.wxs
+|-- assets\                      <- agentstotabs.ico + PNGs (generated by tools\make_icon.py)
+|-- tools\make_icon.py           <- icon generator (Python + Pillow)
+`-- docs\                        <- topic documentation (section 2)
+
+
+2. DOCS INDEX
+-------------
+docs\01-architecture.md           Big picture: processes, data flow, threading, key invariants. Read for any cross-cutting change.
+docs\02-coordinator.md            Coordinator state, locking, holds, queue lifecycle, Tick/dispatch, recovery, notices.
+docs\03-terminal-and-launch.md    ConPTY, Job Objects, TerminalWorker, Claude discovery, launch args/env/settings, external sessions.
+docs\04-hooks-and-permissions.md  Hook exe, pipe protocol, nonce, permission modes, HookPolicy/PathPolicy rules, fail-closed.
+docs\05-storage-and-security.md   Data folders, SQLite schema/migrations, encryption, blobs, ACLs, secrets handling.
+docs\06-history-and-diff.md       File change capture, attribution, diff, restore, retention/storage budget.
+docs\07-usage-scheduling.md       Usage thresholds/decisions, scheduler, priorities, dependencies (Wait for tab).
+docs\08-handover-ownership.md     TASK-IN-PROGRESS.md, checkpoint vs transfer, ownership generation, reclaim, accounts.
+docs\09-drafts-editor.md          Prompt drafts, revisions, Notepad++ sync, merge/conflicts, Stop & Edit drafts.
+docs\10-web-ui.md                 UI modules, rendering model, bridge protocol (requests + events), shortcuts, styling.
+docs\11-desktop-host.md           WPF app: startup, single instance, tray, WebView2 hardening, Bridge.cs, diff windows.
+docs\12-build-test-install.md     Build pipeline, tests (incl. live), MSI, versioning, troubleshooting builds.
+docs\CAPABILITIES.md              What is verified vs implemented vs missing; validation gates G1-G5.
+docs\TRACEABILITY.md              Requirement (Q01-Q53) and acceptance (A01-A48) coverage status.
+docs\THREAT-MODEL.md              Security assets, threats, mitigations, residual risk.
+docs\RECOVERY.md                  Operator runbook: crashes, DB problems, failed handover/transfer, uninstall data.
+
+
+3. TASK -> WHAT TO READ
+-----------------------
+Changing / debugging ...                                   Read
+-------------------------------------------------------    ---------------------------------------------------------
+UI layout, buttons, dialogs, styling, shortcuts            10, (11 if new host request needed)
+A new UI action that changes state                         10 -> 11 (Bridge.cs) -> 02 (+ the area doc)
+Terminal rendering / input / resize / process kill         03, 10 (terminal.ts)
+How Claude Code is started, args, env, profiles            03, 04, 05
+Permission modes, blocked/allowed commands, paths          04, THREAT-MODEL
+Hook events not arriving / readiness / queue not sending   04, 02, 03
+Queue, Stop & Edit, priorities, dispatch                   02, 07
+Usage limits, 95%/98% decisions, reset handling            07, 02
+Dependencies / Wait for tab / Mark complete                07, 02
+Drafts, editor saving, Notepad++                           09, 10
+File history, diffs, restore, storage budget               06, 05
+Handover file, transfer between accounts, reclaim          08, 02
+Accounts, API keys, isolated profiles, account switching   08, 05, 03
+Database schema / migrations / encryption                  05
+Tray, startup with Windows, close/exit, windows            11
+Build, tests, installer, release                           12
+Security review                                            THREAT-MODEL, 04, 05, 01
+"Is feature X done / verified?"                            CAPABILITIES, TRACEABILITY
+Original intent of a feature                               01-Design-Plan.md (search the Q/A id from TRACEABILITY)
+
+
+4. GLOBAL RULES FOR ANY AGENT WORKING HERE
+------------------------------------------
+- All state mutation goes through the Coordinator under its single lock (_gate). UI and hook code never mutate state directly.
+- The renderer (web UI) has no authority; the host re-validates every request (lease generation, owner generation, account).
+- Never send input to Claude Code without hook evidence of readiness; never auto-resend after uncertain delivery.
+- Never write into the user's global Claude config (~/.claude) or into project folders, except TASK-IN-PROGRESS.md
+  (only after preview + explicit approval) and user-approved restores.
+- Project Mode is policy enforcement via a blocking PreToolUse hook, NOT an OS sandbox. Keep that wording in the UI/docs.
+- After changes: `dotnet build AgentsToTabs.sln`, `dotnet test tests/AgentsToTabs.Tests`, and for UI `cd web; npx tsc --noEmit; node build.mjs`.
+- Do not edit src\AgentsToTabs.App\wwwroot (generated). Do not commit compiled\, artifacts\, bin\, obj\, node_modules\.
+- Keep docs in sync: update the relevant docs\NN file and docs\TRACEABILITY.md when behavior changes.

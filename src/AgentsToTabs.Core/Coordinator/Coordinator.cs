@@ -1,0 +1,391 @@
+using System.Collections.Concurrent;
+using AgentsToTabs.Core.Claude;
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.History;
+using AgentsToTabs.Core.Ipc;
+using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Storage;
+using AgentsToTabs.Core.Terminal;
+
+namespace AgentsToTabs.Core.Coordinator;
+
+public sealed class CoordinatorOptions
+{
+    public AppPaths Paths { get; init; } = new();
+    public string HookExePath { get; init; } = "";
+    public bool StartTimers { get; init; } = true;
+    /// <summary>Test seam: replaces the Claude executable (for fixtures).</summary>
+    public string? ClaudeExeOverride { get; init; }
+    public Func<DateTimeOffset>? Clock { get; init; }
+    public bool HardenFolders { get; init; } = true;
+}
+
+/// <summary>
+/// Per-user coordinator: the single authoritative writer for state and scheduling. Owns the session registry,
+/// control leases, queues, holds, ownership, usage decisions, drafts, history capture and terminal workers.
+/// All mutations are serialized under one gate; the UI only sends narrow typed requests.
+/// </summary>
+public sealed partial class Coordinator : IDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly CoordinatorOptions _opt;
+    public AppPaths Paths => _opt.Paths;
+    public Db Db { get; }
+    public Protector Protector { get; }
+    public BlobStore Blobs { get; }
+    public HistoryStore History { get; }
+    public Retention Retention { get; }
+    public HookServer Hooks { get; }
+    public Scheduler Scheduler { get; } = new();
+
+    internal readonly Dictionary<string, Account> Accounts = new();
+    internal readonly Dictionary<string, Project> Projects = new();
+    internal readonly Dictionary<string, Mission> Missions = new();
+    internal readonly Dictionary<string, QueueItem> Queue = new();
+    internal readonly Dictionary<string, Draft> Drafts = new();
+    internal readonly Dictionary<string, Notice> Notices = new();
+    internal readonly Dictionary<string, Card> Cards = new();
+    internal readonly Dictionary<string, AccountWorkspace> Workspaces = new();
+    internal readonly List<UsageDecision> UsageDecisions = [];
+    internal readonly Dictionary<string, UsageObservation> LatestUsage = new();
+    internal readonly Dictionary<string, UsageEvaluation> UsageState = new();
+    internal readonly ConcurrentDictionary<string, Run> Runs = new(); // by RunId
+    internal readonly Dictionary<string, ChangeCapture> Captures = new();
+    internal readonly List<WriteEvidence> RecentWrites = [];
+    internal readonly Dictionary<string, FileReservation> Reservations = new(StringComparer.OrdinalIgnoreCase);
+    internal readonly Dictionary<string, long> PeerRevision = new();
+    internal readonly Dictionary<string, string> PeerDigest = new();
+    internal readonly Dictionary<string, ExternalWatch> ExternalWatches = new();
+
+    public AppSettings Settings { get; private set; } = new();
+    public string? ActiveAccountId { get; private set; }
+    public ClaudeInstall? Claude { get; private set; }
+    public List<Capability> Capabilities { get; private set; } = [];
+    public DateTimeOffset? LastStagger { get; private set; }
+    public bool ShuttingDown { get; private set; }
+    public RecoverySummary? Recovery { get; private set; }
+    public CleanupReport? LastCleanup { get; private set; }
+
+    private Timer? _tick;
+    private Timer? _cleanupTimer;
+    private int _stateVersion;
+    private int _ticking;
+
+    public event Action? StateChanged;
+    public event Action<string, OutputChunk>? TerminalOutput; // runId
+    public event Action<string, int?>? TerminalExited;
+    public event Action<Notice>? Toast;
+    public event Action<string, string>? NavigateSuggestion; // missionId, message
+
+    public DateTimeOffset Now => _opt.Clock?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    public IReadOnlyCollection<Run> LiveRuns => Runs.Values.ToList();
+    public Mission? GetMission(string id) { lock (_gate) return Missions.GetValueOrDefault(id); }
+    public Project? GetProject(string id) { lock (_gate) return Projects.GetValueOrDefault(id); }
+    public Account? GetAccount(string id) { lock (_gate) return Accounts.GetValueOrDefault(id); }
+
+    public Coordinator(CoordinatorOptions opt)
+    {
+        _opt = opt;
+        opt.Paths.EnsureCreated(opt.HardenFolders);
+        Db = new Db(opt.Paths.Database);
+        Protector = new Protector(opt.Paths.Keys);
+        Blobs = new BlobStore(opt.Paths, Db, Protector);
+        History = new HistoryStore(Db, Blobs);
+        Retention = new Retention(Db, Blobs, opt.Paths);
+        Hooks = new HookServer(HandleHookAsync);
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    public void Start()
+    {
+        lock (_gate)
+        {
+            Settings = Db.Get<AppSettings>("settings", "app") ?? new AppSettings();
+            foreach (var a in Db.All<Account>("account")) Accounts[a.Id] = a;
+            foreach (var p in Db.All<Project>("project")) Projects[p.Id] = p;
+            foreach (var m in Db.All<Mission>("mission")) Missions[m.Id] = m;
+            foreach (var q in Db.All<QueueItem>("queue")) Queue[q.Id] = q;
+            foreach (var d in Db.All<Draft>("draft")) Drafts[d.Id] = d;
+            foreach (var n in Db.All<Notice>("notice")) Notices[n.Id] = n;
+            foreach (var c in Db.All<Card>("card")) Cards[c.Id] = c;
+            foreach (var w in Db.All<AccountWorkspace>("workspace")) Workspaces[w.AccountId] = w;
+            UsageDecisions.AddRange(Db.All<UsageDecision>("usage-decision"));
+            ActiveAccountId = Db.Get<string[]>("ui", "active-account")?.FirstOrDefault();
+            if (ActiveAccountId is null || !Accounts.ContainsKey(ActiveAccountId)) ActiveAccountId = Accounts.Keys.FirstOrDefault();
+            RecoverAfterRestart();
+            ReconcileTransfers();
+            Scheduler.Stagger = TimeSpan.FromSeconds(Settings.StaggerSeconds);
+            Scheduler.MaxConcurrentStarts = Settings.MaxConcurrentStarts;
+        }
+        Hooks.Start();
+        _ = Task.Run(DetectClaude);
+        if (_opt.StartTimers)
+        {
+            _tick = new Timer(_ => Tick(), null, 1000, 500);
+            _cleanupTimer = new Timer(_ => RunCleanup(), null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(15));
+        }
+        Changed();
+    }
+
+    public void DetectClaude()
+    {
+        var best = _opt.ClaudeExeOverride is { } o
+            ? new ClaudeInstall(o, "Test override", "test", false, null)
+            : ClaudeLocator.Best(Settings.ClaudePath);
+        lock (_gate)
+        {
+            Claude = best;
+            Capabilities = ClaudeLocator.Capabilities(best?.Version);
+        }
+        Changed();
+    }
+
+    public List<ClaudeInstall> ListClaudeInstalls() => ClaudeLocator.FindAll(Settings.ClaudePath).Select(ClaudeLocator.Probe).ToList();
+
+    public sealed record RecoverySummary(int Unfinished, int Queued, int Uncertain, bool Unclean, List<string> Missions);
+
+    /// <summary>
+    /// After restart: nothing is dispatched by default. In-flight sends become "delivery uncertain", busy runs become
+    /// interrupted, pending queues get a restart hold unless auto-resume after restart is explicitly enabled.
+    /// </summary>
+    private void RecoverAfterRestart()
+    {
+        var clean = Db.Get<string[]>("ui", "clean-exit")?.FirstOrDefault() == "1";
+        Db.Put("ui", "clean-exit", null, new[] { "0" });
+        int unfinished = 0, queued = 0, uncertain = 0;
+        var names = new List<string>();
+        foreach (var q in Queue.Values)
+        {
+            if (q.State is QueueState.Reserved) { q.State = QueueState.Approved; SaveQueue(q); }
+            if (q.State is QueueState.DispatchAttempted) { q.State = QueueState.DeliveryUncertain; SaveQueue(q); uncertain++; Hold(q.MissionId, HoldKinds.DeliveryUncertain); }
+            if (q.State is QueueState.Submitted or QueueState.Processing)
+            {
+                q.State = QueueState.Interrupted;
+                q.Outcome = "Interrupted by app restart · outcome unknown";
+                q.FinishedAt = Now;
+                SaveQueue(q);
+            }
+        }
+        foreach (var m in Missions.Values)
+        {
+            if (m.LastRunState is "Busy" or "AwaitingInput" or "Stopping")
+            {
+                m.Interrupted = true;
+                m.InterruptedNote = clean ? "Stopped at exit while working" : "Workspace interrupted while working";
+                unfinished++;
+                names.Add(m.Title);
+            }
+            m.LastRunState = "Stopped";
+            m.TurboRunId = null; // a temporary Turbo grant never survives restart
+            var pending = Queue.Values.Count(q => q.MissionId == m.Id && QueueMachine.IsPending(q.State));
+            queued += pending;
+            if ((pending > 0 || m.Interrupted) && !Settings.AutoResumeAfterRestart) m.Holds.Add(HoldKinds.Restart);
+            SaveMission(m);
+        }
+        Recovery = new RecoverySummary(unfinished, queued, uncertain, !clean, names);
+        if (!clean && (unfinished > 0 || queued > 0 || uncertain > 0) && ActiveAccountId is { } acc)
+        {
+            AddNotice(new Notice
+            {
+                AccountId = acc, Kind = "safety", Actionable = true,
+                Headline = $"Workspace interrupted · {unfinished} unfinished · {queued} queued",
+                Sentence = "Nothing was sent after the restart. Review before resuming.",
+                ActionLabel = "Review & Resume", Action = "recovery", GroupKey = "recovery",
+            });
+        }
+    }
+
+    public async Task ShutdownAsync()
+    {
+        List<Run> runs;
+        lock (_gate)
+        {
+            ShuttingDown = true;
+            // Stop admissions and pause queues first.
+            foreach (var q in Queue.Values.Where(q => q.State == QueueState.Reserved)) { q.State = QueueState.Approved; SaveQueue(q); }
+            runs = Runs.Values.ToList();
+            foreach (var r in runs)
+            {
+                if (Missions.TryGetValue(r.MissionId, out var m))
+                {
+                    m.LastRunState = r.State.ToString();
+                    SaveMission(m);
+                }
+            }
+        }
+        _tick?.Dispose();
+        _cleanupTimer?.Dispose();
+        await Task.WhenAll(runs.Select(r => StopRunAsync(r, "Explicit exit")));
+        // Exit callbacks run on worker threads: wait for them so no run outlives shutdown, then force what remains.
+        for (var i = 0; i < 40 && !Runs.IsEmpty; i++) await Task.Delay(75);
+        foreach (var r in Runs.Values.ToList())
+        {
+            try { r.Worker?.Kill(); } catch { }
+            Runs.TryRemove(r.RunId, out _);
+        }
+        lock (_gate)
+        {
+            foreach (var c in Captures.Values) c.Dispose();
+            Captures.Clear();
+            foreach (var w in ExternalWatches.Values) w.Dispose();
+            ExternalWatches.Clear();
+            Db.Put("ui", "clean-exit", null, new[] { "1" });
+        }
+        Hooks.Dispose();
+    }
+
+    public void Dispose()
+    {
+        try { ShutdownAsync().Wait(TimeSpan.FromSeconds(15)); } catch { }
+        Db.Dispose();
+    }
+
+    // ------------------------------------------------------------------ persistence helpers
+
+    internal void SaveMission(Mission m) { Missions[m.Id] = m; Db.Put("mission", m.Id, m.AccountId, m); }
+    internal void SaveQueue(QueueItem q) => Db.Put("queue", q.Id, MissionAccount(q.MissionId), q);
+    internal void SaveDraft(Draft d) { Drafts[d.Id] = d; Db.Put("draft", d.Id, d.AccountId, d); }
+    internal void SaveProject(Project p) { Projects[p.Id] = p; Db.Put("project", p.Id, p.OwnerAccountId, p); }
+    internal void SaveAccount(Account a) { Accounts[a.Id] = a; Db.Put("account", a.Id, a.Id, a); }
+    internal void SaveWorkspace(AccountWorkspace w) { Workspaces[w.AccountId] = w; Db.Put("workspace", w.AccountId, w.AccountId, w); }
+    internal void SaveNotice(Notice n) { Notices[n.Id] = n; Db.Put("notice", n.Id, n.AccountId, n); }
+    internal void SaveCard(Card c) { Cards[c.Id] = c; Db.Put("card", c.Id, c.AccountId, c); }
+    internal void SaveDecision(UsageDecision d) => Db.Put("usage-decision", d.Id, d.AccountId, d);
+    internal string? MissionAccount(string missionId) => Missions.TryGetValue(missionId, out var m) ? m.AccountId : null;
+
+    public void Changed()
+    {
+        Interlocked.Increment(ref _stateVersion);
+        try { StateChanged?.Invoke(); } catch { }
+    }
+
+    public int StateVersion => _stateVersion;
+
+    internal void Hold(string missionId, string hold)
+    {
+        if (Missions.TryGetValue(missionId, out var m) && m.Holds.Add(hold)) SaveMission(m);
+    }
+
+    internal void Release(string missionId, string hold)
+    {
+        if (Missions.TryGetValue(missionId, out var m) && m.Holds.Remove(hold)) SaveMission(m);
+    }
+
+    internal void LogEvent(string kind, string? accountId, string? missionId, string? runId, object data)
+    {
+        try
+        {
+            Db.Exec("INSERT INTO events(at,account_id,mission_id,run_id,kind,json,expires) VALUES($a,$acc,$m,$r,$k,$j,$x)",
+                ("$a", Now.ToUnixTimeMilliseconds()), ("$acc", accountId), ("$m", missionId), ("$r", runId), ("$k", kind),
+                ("$j", Json.Serialize(data)), ("$x", Now.AddHours(Settings.RetentionHours).ToUnixTimeMilliseconds()));
+        }
+        catch { }
+    }
+
+    // ------------------------------------------------------------------ notices (bell)
+
+    internal Notice AddNotice(Notice n, bool toast = true)
+    {
+        // Coalesce repeated notices by group key.
+        if (n.GroupKey is not null)
+        {
+            var existing = Notices.Values.FirstOrDefault(x => x.GroupKey == n.GroupKey && x.AccountId == n.AccountId && !x.Resolved);
+            if (existing is not null)
+            {
+                existing.Count++;
+                existing.Created = Now;
+                existing.Read = false;
+                existing.Detail = n.Detail ?? existing.Detail;
+                existing.Sentence = n.Sentence;
+                SaveNotice(existing);
+                return existing;
+            }
+        }
+        n.Created = Now;
+        SaveNotice(n);
+        if (toast) try { Toast?.Invoke(n); } catch { }
+        return n;
+    }
+
+    public void MarkNoticesRead(string accountId)
+    {
+        lock (_gate)
+            foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && !n.Read)) { n.Read = true; SaveNotice(n); }
+        Changed();
+    }
+
+    public void ResolveNotice(string id)
+    {
+        lock (_gate)
+            if (Notices.TryGetValue(id, out var n)) { n.Resolved = true; n.Read = true; SaveNotice(n); }
+        Changed();
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    public void UpdateSettings(Action<AppSettings> change)
+    {
+        lock (_gate)
+        {
+            var copy = Json.Clone(Settings);
+            change(copy);
+            // The Never veto disables automatic launch registrations.
+            if (copy.NeverStartAutomatically) copy.StartWithWindows = false;
+            copy.RetentionHours = Math.Clamp(copy.RetentionHours, 1, 168);
+            copy.StorageBudgetBytes = Math.Max(64L * 1024 * 1024, copy.StorageBudgetBytes);
+            copy.UsageRefreshSeconds = Math.Clamp(copy.UsageRefreshSeconds, 5, 600);
+            Settings = copy;
+            Db.Put("settings", "app", null, copy);
+            Scheduler.Stagger = TimeSpan.FromSeconds(copy.StaggerSeconds);
+            Scheduler.MaxConcurrentStarts = copy.MaxConcurrentStarts;
+        }
+        Changed();
+    }
+
+    /// <summary>Resets one setting to its default. The UI sends camelCase names, so the match ignores case. Returns the default.</summary>
+    public object? ResetSetting(string name)
+    {
+        var defaults = new AppSettings();
+        var prop = typeof(AppSettings).GetProperties().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (prop is null || !prop.CanWrite) return null;
+        var value = prop.GetValue(defaults);
+        UpdateSettings(s => prop.SetValue(s, value));
+        return value;
+    }
+
+    // ------------------------------------------------------------------ cleanup
+
+    public CleanupReport RunCleanup()
+    {
+        CleanupReport report;
+        try { report = Retention.Run(Settings, Now); }
+        catch (Exception e)
+        {
+            report = new(0, 0, 0, 0, 0, 0, false, "Cleanup failed: " + e.Message, null, null, false);
+        }
+        lock (_gate)
+        {
+            LastCleanup = report;
+            if (report.EarlyExpiration && ActiveAccountId is { } acc)
+            {
+                AddNotice(new Notice
+                {
+                    AccountId = acc, Kind = "info", GroupKey = "cleanup-" + Now.ToString("yyyyMMddHH"),
+                    Headline = "History expired early",
+                    Sentence = $"Removed {report.EvictedChanges} older saves through {report.EvictedThrough?.ToLocalTime():g} because of {report.Cause}.",
+                    ActionLabel = "Storage settings", Action = "settings:storage",
+                });
+            }
+            // Expired notices and stale cards.
+            foreach (var n in Notices.Values.Where(n => n.Resolved && Now - n.Created > TimeSpan.FromHours(Settings.RetentionHours)).ToList())
+            {
+                Notices.Remove(n.Id);
+                Db.Delete("notice", n.Id);
+            }
+        }
+        Changed();
+        return report;
+    }
+}

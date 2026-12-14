@@ -1,0 +1,206 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Windows;
+using AgentsToTabs.Core.Coordinator;
+using Microsoft.Win32;
+
+namespace AgentsToTabs.App;
+
+public partial class App : Application
+{
+    public const string AppUserModelId = "AgentsToTabs.Workspace";
+    private Mutex? _single;
+    private CancellationTokenSource? _activationCts;
+    public Coordinator Coordinator { get; private set; } = null!;
+    public Tray? Tray { get; private set; }
+    public MainWindow? MainWin { get; private set; }
+    public bool ExitRequested { get; private set; }
+
+    public static new App Current => (App)Application.Current;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    private static readonly string? DataRootOverride =
+        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AGENTSTOTABS_DATA")) ? null : Environment.GetEnvironmentVariable("AGENTSTOTABS_DATA");
+
+    private static string UserScope => (WindowsIdentity.GetCurrent().User?.Value ?? "user") + (DataRootOverride is null ? "" :
+        "-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(DataRootOverride).ToUpperInvariant())))[..12]);
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
+        var startup = e.Args.Contains("--startup");
+        var minimized = e.Args.Contains("--minimized");
+
+        _single = new Mutex(true, $"Local\\AgentsToTabs-{UserScope}", out var first);
+        if (!first)
+        {
+            // Duplicate launch: restore the existing window and account; never create another runtime.
+            SignalPrimary(startup ? "startup" : "activate");
+            Shutdown();
+            return;
+        }
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log("ui", args.Exception);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log("domain", args.ExceptionObject as Exception);
+
+        // AGENTSTOTABS_DATA: optional alternate data root (isolated test runs). Default: %LOCALAPPDATA%\AgentsToTabs.
+        Coordinator = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new AgentsToTabs.Core.Storage.AppPaths(DataRootOverride),
+            HookExePath = Path.Combine(AppContext.BaseDirectory, "agentstotabs-hook.exe"),
+        });
+        // Honor the Never veto even if Windows or an old registration launched us at sign-in.
+        if (startup)
+        {
+            var settings = LoadSettingsQuick();
+            if (settings.never || !settings.startWithWindows)
+            {
+                Shutdown();
+                return;
+            }
+        }
+        Coordinator.Start();
+        StartActivationListener();
+
+        Tray = Tray.TryCreate(Coordinator);
+        MainWin = new MainWindow(Coordinator);
+        var startHidden = (minimized || (startup && Coordinator.Settings.StartMinimized)) && Tray is not null;
+        if (!startHidden) MainWin.Show();
+        MainWin.TrayAvailable = Tray is not null;
+        ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
+        Coordinator.StateChanged += () => Dispatcher.BeginInvoke(() =>
+        {
+            ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
+            Tray?.Update();
+        });
+    }
+
+    private (bool never, bool startWithWindows) LoadSettingsQuick()
+    {
+        var s = Coordinator.Db.Get<AgentsToTabs.Core.Model.AppSettings>("settings", "app");
+        return (s?.NeverStartAutomatically ?? false, s?.StartWithWindows ?? false);
+    }
+
+    public void ShowMain()
+    {
+        if (MainWin is null) return;
+        if (!MainWin.IsVisible) MainWin.Show();
+        if (MainWin.WindowState == WindowState.Minimized) MainWin.WindowState = WindowState.Normal;
+        MainWin.Activate();
+        MainWin.RestoreChildWindows();
+    }
+
+    /// <summary>Explicit complete exit: stop admissions, pause queues, checkpoint, graceful shutdown, then release everything.</summary>
+    public async Task ExitCompletely()
+    {
+        if (ExitRequested) return;
+        ExitRequested = true;
+        MainWin?.ShowExiting();
+        try { await Coordinator.ShutdownAsync(); } catch (Exception ex) { Log("exit", ex); }
+        _activationCts?.Cancel();
+        Tray?.Dispose();
+        MainWin?.CloseForExit();
+        Coordinator.Db.Dispose();
+        if (Coordinator.FullRemovalScheduled) ScheduleDataFolderRemoval();
+        Shutdown();
+    }
+
+    /// <summary>
+    /// Owner-confirmed "remove all app data": unregisters startup and deletes the app data folder once this process
+    /// (and its WebView2 children, which lock renderer files) has exited. Only a recognized app data root is removed.
+    /// </summary>
+    private void ScheduleDataFolderRemoval()
+    {
+        try
+        {
+            ApplyStartupRegistration(false);
+            var root = Coordinator.Paths.Root;
+            if (!AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(root)) return;
+            var script = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; " +
+                         $"Remove-Item -LiteralPath '{root.Replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue";
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe")
+            {
+                ArgumentList = { "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded },
+                UseShellExecute = false, CreateNoWindow = true,
+            });
+        }
+        catch (Exception ex) { Log("remove-data", ex); }
+    }
+
+    private static void SignalPrimary(string message)
+    {
+        try
+        {
+            using var c = new NamedPipeClientStream(".", $"agentstotabs-activate-{UserScope}", PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            c.Connect(2000);
+            using var w = new StreamWriter(c);
+            w.WriteLine(message);
+        }
+        catch { }
+    }
+
+    private void StartActivationListener()
+    {
+        _activationCts = new CancellationTokenSource();
+        var ct = _activationCts.Token;
+        Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await using var s = new NamedPipeServerStream($"agentstotabs-activate-{UserScope}", PipeDirection.In, 1,
+                        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    await s.WaitForConnectionAsync(ct);
+                    using var r = new StreamReader(s);
+                    var msg = await r.ReadLineAsync(ct);
+                    if (msg == "activate") await Dispatcher.InvokeAsync(ShowMain);
+                }
+                catch (OperationCanceledException) { break; }
+                catch { await Task.Delay(500, CancellationToken.None); }
+            }
+        }, ct);
+    }
+
+    /// <summary>Per-user sign-in launch (HKCU Run). Removed whenever the setting or the Never veto turns it off.</summary>
+    public static void ApplyStartupRegistration(bool enabled)
+    {
+        if (DataRootOverride is not null) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            if (key is null) return;
+            var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "agentstotabs.exe");
+            var current = key.GetValue("AgentsToTabs") as string;
+            if (enabled)
+            {
+                var value = $"\"{exe}\" --startup";
+                if (current != value) key.SetValue("AgentsToTabs", value);
+            }
+            else if (current is not null) key.DeleteValue("AgentsToTabs", false);
+        }
+        catch { }
+    }
+
+    public static void Log(string area, Exception? ex)
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentsToTabs", "diagnostics");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "app.log"), $"{DateTimeOffset.Now:O} [{area}] {ex}\n");
+        }
+        catch { }
+    }
+}
+

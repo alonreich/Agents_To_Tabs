@@ -1,0 +1,144 @@
+// Minimal DOM helpers. All text goes through textContent: renderer never interprets data as HTML.
+
+type Child = Node | string | number | null | undefined | false | Child[];
+type Attrs = Record<string, any> & { class?: string; style?: string | Record<string, string> };
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | null = null, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === "class") el.className = v;
+      else if (k === "style" && typeof v === "object") {
+        for (const [p, pv] of Object.entries(v as Record<string, string>))
+          if (p.startsWith("--")) el.style.setProperty(p, pv); else (el.style as any)[p] = pv;
+      }
+      else if (k === "dataset") Object.assign(el.dataset, v);
+      else if (k in el && typeof v !== "string") (el as any)[k] = v;
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+  }
+  append(el, children);
+  return el;
+}
+
+function append(el: Node, children: Child[]) {
+  for (const c of children) {
+    if (c === null || c === undefined || c === false) continue;
+    if (Array.isArray(c)) append(el, c);
+    else if (c instanceof Node) el.appendChild(c);
+    else el.appendChild(document.createTextNode(String(c)));
+  }
+}
+
+export function clear(el: Element) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+  return el;
+}
+
+export function relTime(iso?: string | null): string {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  const d = (Date.now() - t) / 1000;
+  const abs = Math.abs(d);
+  const fmt = (n: number, u: string) => `${Math.round(n)} ${u}${Math.round(n) === 1 ? "" : "s"}`;
+  const s = abs < 60 ? "just now" : abs < 3600 ? fmt(abs / 60, "min") : abs < 86400 ? fmt(abs / 3600, "hour") : fmt(abs / 86400, "day");
+  if (s === "just now") return s;
+  return d >= 0 ? `${s} ago` : `in ${s}`;
+}
+
+export function until(iso?: string | null): string {
+  if (!iso) return "unknown";
+  const d = (new Date(iso).getTime() - Date.now()) / 1000;
+  if (d <= 0) return "now";
+  const hrs = Math.floor(d / 3600);
+  const mins = Math.floor((d % 3600) / 60);
+  if (hrs >= 24) return `${Math.floor(hrs / 24)}d ${hrs % 24}h`;
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
+export function localTime(iso?: string | null): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export function bytes(n?: number | null): string {
+  if (n === undefined || n === null) return "—";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+export function debounce<T extends (...a: any[]) => void>(fn: T, ms: number): T & { flush(): void; cancel(): void } {
+  let timer: number | undefined;
+  let lastArgs: any[] | null = null;
+  const wrapped: any = (...a: any[]) => {
+    lastArgs = a;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => { const args = lastArgs; lastArgs = null; if (args) fn(...args); }, ms);
+  };
+  wrapped.flush = () => { clearTimeout(timer); const args = lastArgs; lastArgs = null; if (args) fn(...args); };
+  wrapped.cancel = () => { clearTimeout(timer); lastArgs = null; };
+  return wrapped;
+}
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+export function put(el: Element, ...children: Child[]) { append(el, children); return el; }
+
+// ------------------------------------------------------------------ action menu
+
+export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean } | { heading: string } | "sep" | null | false | undefined;
+
+let openMenuEl: HTMLElement | null = null;
+
+/** Closes the open action menu, if any. */
+export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
+
+/**
+ * Popup action menu under `anchor`. Nothing runs until an item is chosen (unlike a <select>, arrow keys never act).
+ * Arrow keys move, Enter/Space choose, Esc closes and returns focus to the anchor.
+ */
+export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
+  closeMenu();
+  const items: HTMLButtonElement[] = [];
+  const menu = h("div", { class: "ctx-menu", role: "menu" });
+  for (const e of entries) {
+    if (!e) continue;
+    if (e === "sep") { menu.appendChild(h("div", { class: "sep", role: "separator" })); continue; }
+    if ("heading" in e) { menu.appendChild(h("div", { class: "menu-note" }, e.heading)); continue; }
+    const b = h("button", {
+      class: "menu-btn" + (e.danger ? " danger-text" : ""), role: e.checked === undefined ? "menuitem" : "menuitemradio",
+      "aria-checked": e.checked === undefined ? undefined : String(e.checked), tabindex: -1,
+      onclick: () => { closeMenu(); anchor.focus(); e.onClick(); },
+    }, (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label) as HTMLButtonElement;
+    items.push(b);
+    menu.appendChild(b);
+  }
+  menu.addEventListener("keydown", (ev) => {
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (ev.key === "ArrowDown") { items[(i + 1) % items.length]?.focus(); ev.preventDefault(); }
+    else if (ev.key === "ArrowUp") { items[(i - 1 + items.length) % items.length]?.focus(); ev.preventDefault(); }
+    else if (ev.key === "Home") { items[0]?.focus(); ev.preventDefault(); }
+    else if (ev.key === "End") { items[items.length - 1]?.focus(); ev.preventDefault(); }
+    else if (ev.key === "Escape" || ev.key === "Tab") { closeMenu(); anchor.focus(); ev.preventDefault(); ev.stopPropagation(); }
+  });
+  document.body.appendChild(menu);
+  openMenuEl = menu;
+  const r = anchor.getBoundingClientRect();
+  const m = menu.getBoundingClientRect();
+  menu.style.top = `${r.bottom + m.height > innerHeight ? Math.max(4, r.top - m.height) : r.bottom + 2}px`;
+  menu.style.left = `${Math.max(4, Math.min(innerWidth - m.width - 4, r.right - m.width))}px`;
+  anchor.setAttribute("aria-expanded", "true");
+  items[0]?.focus();
+  const off = (ev: MouseEvent) => {
+    if (openMenuEl !== menu) { document.removeEventListener("mousedown", off, true); return; }
+    if (!menu.contains(ev.target as Node) && ev.target !== anchor) { closeMenu(); document.removeEventListener("mousedown", off, true); }
+  };
+  setTimeout(() => document.addEventListener("mousedown", off, true));
+  new MutationObserver((_, obs) => { if (!menu.isConnected) { anchor.setAttribute("aria-expanded", "false"); obs.disconnect(); } }).observe(document.body, { childList: true });
+}

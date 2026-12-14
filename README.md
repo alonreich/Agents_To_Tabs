@@ -1,0 +1,79 @@
+# Agents To Tabs
+
+**Run several Claude Code sessions side by side on Windows — one tab each, with queues, usage-limit awareness, full change history and safe handover.**
+
+Agents To Tabs is a personal, local Windows 11 desktop app. It hosts the genuine, unmodified Claude Code CLI in real terminals (ConPTY) and adds a workspace around it:
+
+- **Tabs per mission**: stable tab numbers, folder labels, editable titles, smart close, Ctrl+Shift+T reopen, session finder (Ctrl+T) including sessions started outside the app.
+- **Prompt editor + queue**: Enter = new line, **Ctrl+Enter** = send or queue, **Ctrl+S** = save; priorities (Critical / Normal / Low); Stop & Edit; explicit handling of uncertain delivery; optional two-way Notepad++ sync.
+- **Permission modes**: Restricted (Claude asks), **Project** (default; risky or out-of-project actions are denied quietly by a blocking hook; policy-enforced, *not* an OS sandbox), Turbo (no prompts, session-only).
+- **Usage awareness**: 5-hour and weekly windows from Claude Code's status line; pauses for a decision at 95 % (with ≥ 2 h left) and 98 % weekly; resumes after reset if you allow it.
+- **Change history**: every observed file version, attributed to the session that wrote it; diff windows with Earlier/Later; revert a block or undo a change with preview.
+- **Coordination**: peers in the same folder, review-before-send notes between sessions, Wait for tab dependencies, Mark Complete.
+- **Accounts and ownership**: your regular login, extra subscriptions (isolated profiles) or API keys; one owning account per project; verified `TASK-IN-PROGRESS.md` handover; selective ownership transfer and reclaim.
+- **Tray app**: close to tray, Exit Completely, optional start with Windows (with a *Never* veto).
+
+## Install
+
+Download/build `Agents_To_Tabs.msi` and run it. It installs per user to `%LOCALAPPDATA%\Programs\AgentsToTabs` without admin rights, and adds Start menu and desktop shortcuts.
+
+Requirements: Windows 11 x64, WebView2 Runtime (built in), Node.js and Claude Code (`npm install -g @anthropic-ai/claude-code`). Notepad++ is optional.
+
+User data lives in `%LOCALAPPDATA%\AgentsToTabs` and is kept on uninstall. Your projects are never modified except for `TASK-IN-PROGRESS.md` (only after you preview and approve it) and restores you approve.
+
+## Build from source
+
+```powershell
+git clone <repo-url> Agents_to_Tabs
+cd Agents_to_Tabs
+.\dev.cmd                        # run the app in a sandbox (%LOCALAPPDATA%\AgentsToTabs_DEV)
+.\dev_build.cmd                  # UI bundle → tests → publish → compiled\Agents_To_Tabs.msi (local, unsigned OK)
+.\build.cmd                      # official release: signed, versioned, tagged, published to GitHub
+```
+
+Development loop:
+
+```powershell
+cd web; npm ci; node build.mjs; cd ..            # UI → src/AgentsToTabs.App/wwwroot (generated)
+dotnet build AgentsToTabs.sln
+dotnet test tests/AgentsToTabs.Tests
+src/AgentsToTabs.App/bin/Debug/net11.0-windows/agentstotabs.exe
+```
+
+Optional live smoke test (launches the real `claude` in a throwaway folder with an isolated profile; sends nothing): `$env:AGENTSTOTABS_LIVE=1; dotnet test tests/AgentsToTabs.Tests --filter LiveTests`.
+Run the app against an isolated data folder: set `AGENTSTOTABS_DATA=<folder>`.
+
+Tooling: .NET SDK 11, Node.js/npm, WiX v5 (restored from NuGet automatically), Python + Pillow only for regenerating the icon.
+
+## Repository layout
+
+```
+src/AgentsToTabs.Core    coordinator, domain rules, terminal hosting, hooks IPC, storage, history, handover
+src/AgentsToTabs.App     WPF + WebView2 host (agentstotabs.exe), tray, bridge
+src/AgentsToTabs.Hook    agentstotabs-hook.exe (Claude Code hook + status-line bridge, fail-closed)
+web/                     TypeScript UI (xterm.js, CodeMirror 6, esbuild)
+tests/                   xUnit tests
+installer/               WiX v5 MSI
+docs/                    topic documentation
+```
+
+**Documentation starts at [`project_structure.txt`](project_structure.txt)** — it maps every folder and tells you which `docs/` file to read for a given task. Status of features: [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md). Security: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md). Operations: [`docs/RECOVERY.md`](docs/RECOVERY.md).
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| Ctrl+Enter | Send or queue (editor only) |
+| Ctrl+S | Save draft (never sends) |
+| F6 | Editor ↔ terminal |
+| Ctrl+T / Ctrl+K | Open or start a session |
+| Ctrl+W / Ctrl+Shift+T | Smart close / reopen closed tab |
+| Ctrl+Tab, Ctrl+1…9 | Switch tabs |
+
+## Status
+
+Version 0.1.2, personal/local use. Dark (slate) and light themes, themed Windows 11 title bar. 104 automated tests pass; several flows still need interactive verification. See [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) for what is verified and the known limitations. Binaries are unsigned.
+
+## Contributing
+
+Read `project_structure.txt` first. Keep all state changes inside the Coordinator, add tests for new rules, keep `docs/` and `docs/TRACEABILITY.md` in sync, and never commit `compiled/`, `artifacts/`, `bin/`, `obj/`, `node_modules/` or the generated `wwwroot/`.

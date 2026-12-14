@@ -1,0 +1,307 @@
+using AgentsToTabs.Core.Coordinator;
+using AgentsToTabs.Core.Handover;
+using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Storage;
+using Xunit;
+
+namespace AgentsToTabs.Tests;
+
+/// <summary>
+/// Coordinator integration without launching Claude: sessions are created with start=false, so nothing is spent.
+/// Uses a private temporary data root and project folders.
+/// </summary>
+public sealed class CoordinatorFixture : IDisposable
+{
+    public TempDir Data { get; } = new();
+    public TempDir ProjectA { get; } = new();
+    public TempDir ProjectB { get; } = new();
+    public Coordinator C { get; }
+    public DateTimeOffset Clock = new(2026, 5, 4, 9, 0, 0, TimeSpan.Zero);
+
+    public CoordinatorFixture()
+    {
+        C = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new AppPaths(Data.Path), StartTimers = false, HardenFolders = false,
+            ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Clock = () => Clock,
+        });
+        C.Start();
+    }
+
+    public string NewMission(string accountId, string folder)
+    {
+        var r = C.NewSession(accountId, folder, Priority.Normal, PermissionMode.Project, "Test", start: false);
+        Assert.True(r.Ok, r.Message);
+        return r.Id!;
+    }
+
+    public void Dispose()
+    {
+        try { C.ShutdownAsync().Wait(5000); } catch { }
+        C.Dispose();
+        ProjectA.Dispose();
+        ProjectB.Dispose();
+        Data.Dispose();
+    }
+}
+
+public class CoordinatorTests
+{
+    [Fact]
+    public void AccountsRequireDistinctAliases()
+    {
+        using var f = new CoordinatorFixture();
+        Assert.True(f.C.AddAccount(AccountKind.Subscription, "Personal").Ok);
+        Assert.False(f.C.AddAccount(AccountKind.Subscription, "personal").Ok);
+        Assert.False(f.C.AddAccount(AccountKind.ApiKey, "Api", null).Ok);
+    }
+
+    [Fact]
+    public void AccountsShowFullEmailAndDistinctColors()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
+        var accA = f.C.Accounts[a]; var accB = f.C.Accounts[b];
+        Assert.NotEqual(accA.Color, accB.Color);
+        Assert.Null(accA.Email); // not signed in yet
+        foreach (var (acc, mail) in new[] { (accA, "alpha@example.com"), (accB, "beta@example.com") })
+        {
+            Directory.CreateDirectory(acc.ConfigDir!);
+            File.WriteAllText(Path.Combine(acc.ConfigDir!, ".claude.json"), "{\"oauthAccount\":{\"accountUuid\":\"" + Guid.NewGuid() + "\",\"emailAddress\":\"" + mail + "\"}}");
+            Assert.True(f.C.RefreshEmailLocked(acc));
+        }
+        var json = System.Text.Json.JsonSerializer.Serialize(f.C.Snapshot(), Json.Options);
+        Assert.Contains("alpha@example.com", json);
+        Assert.Contains("beta@example.com", json);
+    }
+
+    [Fact]
+    public void SessionQueueAndPause()
+    {
+        using var f = new CoordinatorFixture();
+        var acc = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
+        f.C.SwitchAccount(acc);
+        var mid = f.NewMission(acc, f.ProjectA.Path);
+        var view = f.C.Workspace(acc).Tabs.Single(t => t.MissionId == mid).ViewId;
+        var r1 = f.C.Submit(view, 0, "Fix the playback timeline", null);
+        Assert.True(r1.Ok, r1.Message);
+        Assert.Contains("Queued", r1.Message);
+        Assert.Single(f.C.Queue.Values, q => q.MissionId == mid && q.State == QueueState.Approved);
+        // Queued text is stored encrypted.
+        Assert.DoesNotContain("playback", f.C.Queue.Values.First().ProtectedText);
+        f.C.PauseAll(acc);
+        Assert.Contains(HoldKinds.ManualPause, f.C.GetMission(mid)!.Holds);
+        f.C.ResumeEligible(acc);
+        Assert.DoesNotContain(HoldKinds.ManualPause, f.C.GetMission(mid)!.Holds);
+        var q = f.C.Queue.Values.First(x => x.MissionId == mid);
+        Assert.True(f.C.EditQueued(q.Id, "Fix the playback timeline and tests").Ok);
+        Assert.True(f.C.CancelQueued(q.Id).Ok);
+    }
+
+    [Fact]
+    public void SecondAccountCannotClaimOwnedProject()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
+        f.NewMission(a, f.ProjectA.Path);
+        var r = f.C.NewSession(b, f.ProjectA.Path, Priority.Normal, PermissionMode.Project, null, start: false);
+        Assert.False(r.Ok);
+    }
+
+    [Fact]
+    public void UsageThresholdHoldsAndAnswerContinues()
+    {
+        using var f = new CoordinatorFixture();
+        var acc = f.C.AddAccount(AccountKind.Subscription, "U").Id!;
+        f.C.SwitchAccount(acc);
+        var mid = f.NewMission(acc, f.ProjectA.Path);
+        f.C.RecordUsage(new UsageObservation { AccountId = acc, ObservedAt = f.Clock, FiveHourPct = 96, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 20, WeeklyReset = f.Clock.AddDays(3) });
+        Assert.Contains(HoldKinds.UsageFiveHour, f.C.GetMission(mid)!.Holds);
+        Assert.True(f.C.AnswerUsage(acc, "continue", true).Ok);
+        Assert.DoesNotContain(HoldKinds.UsageFiveHour, f.C.GetMission(mid)!.Holds);
+        // Exhaustion cannot be continued.
+        f.C.RecordUsage(new UsageObservation { AccountId = acc, ObservedAt = f.Clock.AddMinutes(1), FiveHourPct = 100, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 20, WeeklyReset = f.Clock.AddDays(3) });
+        Assert.Contains(HoldKinds.UsageExhausted, f.C.GetMission(mid)!.Holds);
+    }
+
+    [Fact]
+    public void DependencyHoldReleasedOnComplete()
+    {
+        using var f = new CoordinatorFixture();
+        var acc = f.C.AddAccount(AccountKind.Subscription, "D").Id!;
+        var m1 = f.NewMission(acc, f.ProjectA.Path);
+        var m2 = f.NewMission(acc, f.ProjectA.Path);
+        Assert.True(f.C.WaitFor(m2, m1).Ok);
+        Assert.False(f.C.WaitFor(m1, m2).Ok); // cycle
+        Assert.Contains(HoldKinds.Dependency, f.C.GetMission(m2)!.Holds);
+        Assert.True(f.C.MarkComplete(m1, null).Ok);
+        Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(m2)!.Holds);
+    }
+
+    [Fact]
+    public void HandoverCheckpointPublishesVerifiedFile()
+    {
+        using var f = new CoordinatorFixture();
+        var acc = f.C.AddAccount(AccountKind.Subscription, "H").Id!;
+        var mid = f.NewMission(acc, f.ProjectA.Path);
+        var plan = f.C.PrepareHandover(f.C.GetMission(mid)!.ProjectId, [mid]);
+        Assert.False(plan.Blocked);
+        Assert.True(f.C.PublishHandover(plan.Id, plan.Hash).Ok);
+        var text = File.ReadAllText(Path.Combine(f.ProjectA.Path, HandoverDocument.FileName));
+        Assert.Contains("Test", text);
+        // Approval is bound to the preview hash.
+        var plan2 = f.C.PrepareHandover(f.C.GetMission(mid)!.ProjectId, [mid]);
+        Assert.False(f.C.PublishHandover(plan2.Id, "wrong-hash").Ok);
+    }
+
+    [Fact]
+    public async Task SelectiveTransferMovesOnlySelectedMissions()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Src").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Dst").Id!;
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        var m2 = f.NewMission(a, f.ProjectA.Path);
+        var pid = f.C.GetMission(m1)!.ProjectId;
+        var plan = f.C.PrepareTransfer(pid, b, [m1], userContentReviewed: true);
+        Assert.False(plan.Blocked, plan.BlockReason);
+        Assert.Contains(HoldKinds.Transfer, f.C.GetMission(m2)!.Holds);
+        var r = await f.C.CommitTransfer(plan.Id, plan.Hash, resumeSelected: false, resumeRemainingOnReturn: false);
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal(b, f.C.GetProject(pid)!.OwnerAccountId);
+        Assert.Equal(MissionStatus.Transferred, f.C.GetMission(m1)!.Status);
+        Assert.Contains(HoldKinds.Ownership, f.C.GetMission(m2)!.Holds);
+        var received = f.C.Missions.Values.Single(m => m.AccountId == b && m.TransferredFromMissionId == m1);
+        Assert.Contains(HoldKinds.ManualPause, received.Holds);
+        // Reclaim returns ownership and never restarts the old copy.
+        var back = await f.C.Reclaim(pid, a);
+        Assert.True(back.Ok, back.Message);
+        Assert.Equal(a, f.C.GetProject(pid)!.OwnerAccountId);
+        Assert.Contains(HoldKinds.Ownership, f.C.GetMission(m1)!.Holds);
+        Assert.Contains(HoldKinds.Ownership, received.Holds);
+    }
+
+    [Fact]
+    public void CancelTransferReleasesPause()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Src").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Dst").Id!;
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        var plan = f.C.PrepareTransfer(f.C.GetMission(m1)!.ProjectId, b, [m1], true);
+        f.C.CancelTransfer(plan.Id);
+        Assert.DoesNotContain(HoldKinds.Transfer, f.C.GetMission(m1)!.Holds);
+        Assert.Equal(a, f.C.GetProject(f.C.GetMission(m1)!.ProjectId)!.OwnerAccountId);
+    }
+
+    [Fact]
+    public void StateSurvivesRestartAndQueuesWait()
+    {
+        using var data = new TempDir();
+        using var proj = new TempDir();
+        string mid, acc;
+        var paths = new AppPaths(data.Path);
+        var opts = new CoordinatorOptions { Paths = paths, StartTimers = false, HardenFolders = false, ClaudeExeOverride = "cmd.exe" };
+        using (var c = new Coordinator(opts))
+        {
+            c.Start();
+            acc = c.AddAccount(AccountKind.Subscription, "R").Id!;
+            mid = c.NewSession(acc, proj.Path, Priority.Critical, PermissionMode.Project, "Persist", start: false).Id!;
+            var view = c.Workspace(acc).Tabs.Single().ViewId;
+            c.Submit(view, 0, "Keep this queued", null);
+            // simulate crash: no ShutdownAsync
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        using (var c2 = new Coordinator(opts))
+        {
+            c2.Start();
+            var m = c2.GetMission(mid)!;
+            Assert.Equal("Persist", m.Title);
+            Assert.Equal(Priority.Critical, m.Priority);
+            Assert.Single(c2.Queue.Values, q => q.MissionId == mid && q.State == QueueState.Approved);
+            Assert.NotNull(c2.Recovery);
+        }
+    }
+
+    [Fact]
+    public void SnapshotHidesOtherAccountDetails()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Mine").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Other").Id!;
+        f.NewMission(b, f.ProjectB.Path);
+        f.C.SwitchAccount(a);
+        var json = System.Text.Json.JsonSerializer.Serialize(f.C.Snapshot(), Json.Options);
+        Assert.DoesNotContain(f.ProjectB.Path.Replace("\\", "\\\\"), json);
+        Assert.Contains("Other", json);
+    }
+}
+
+public class DataRemovalTests
+{
+    [Fact]
+    public void RemoveSelectedCategoriesKeepsActionableNotices()
+    {
+        using var f = new CoordinatorFixture();
+        var acc = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        f.C.AddNotice(new Notice { AccountId = acc, Kind = "info", Headline = "fyi", Sentence = "x" });
+        f.C.AddNotice(new Notice { AccountId = acc, Kind = "safety", Headline = "decide", Sentence = "y", Actionable = true, Action = "accounts" });
+        f.C.Db.Exec("INSERT INTO usage_obs(account_id, at, json) VALUES('a', 1, '{}')");
+        Assert.False(f.C.RemoveAppData(["bogus"]).Ok);
+        var r = f.C.RemoveAppData(["notices", "usage", "draftRevisions", "history"]);
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal(0L, Convert.ToInt64(f.C.Db.Scalar("SELECT COUNT(*) FROM usage_obs")));
+        Assert.Contains(f.C.Notices.Values, n => n.Headline == "decide");
+        Assert.DoesNotContain(f.C.Notices.Values, n => n.Headline == "fyi");
+    }
+}
+
+public class FinderTests
+{
+    [Fact]
+    public void ListsSessionsOfAllAccountsAndCanRemoveThem()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
+        f.C.SwitchAccount(a);
+        var m1 = f.NewMission(a, f.ProjectA.Path);
+        f.C.SwitchAccount(b);
+        var m2 = f.NewMission(b, f.ProjectB.Path);
+        f.C.Missions[m1].LastActive = f.Clock.AddHours(-2);
+        f.C.Missions[m2].LastActive = f.Clock.AddHours(-1);
+        var list = f.C.Search(a, "", "all", out _).Where(r => r.Kind == "mission").ToList();
+        Assert.Equal([m2, m1], list.Select(r => r.Id).ToList()); // newest first, both accounts
+        Assert.Equal("Work", list[0].AccountAlias);
+        Assert.True(f.C.RemoveFromList("mission", m1).Ok);
+        Assert.DoesNotContain(f.C.Search(a, "", "all", out _), r => r.Id == m1);
+        Assert.Contains(f.C.Missions[m1].ConversationId, f.C.Settings.HiddenSessionIds);
+    }
+
+    [Fact]
+    public void RemovedSessionsAreListedAndReopenRestoresThem()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        f.C.SwitchAccount(a);
+        var m = f.NewMission(a, f.ProjectA.Path);
+        Assert.True(f.C.RemoveFromList("mission", m).Ok);
+        Assert.Contains(f.C.Search(a, "", "archived", out _), r => r.Id == m);
+        Assert.True(f.C.Reopen(m).Ok);
+        Assert.Equal(MissionStatus.Open, f.C.Missions[m].Status);
+        Assert.DoesNotContain(f.C.Missions[m].ConversationId, f.C.Settings.HiddenSessionIds);
+        Assert.Contains(f.C.Search(a, "", "all", out _), r => r.Id == m);
+        Assert.DoesNotContain(f.C.Search(a, "", "archived", out _), r => r.Id == m);
+    }
+
+    [Fact]
+    public void ResetSettingAcceptsCamelCaseAndReturnsDefault()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => s.StaggerSeconds = 30);
+        Assert.Equal(new AppSettings().StaggerSeconds, f.C.ResetSetting("staggerSeconds"));
+        Assert.Equal(new AppSettings().StaggerSeconds, f.C.Settings.StaggerSeconds);
+    }
+}

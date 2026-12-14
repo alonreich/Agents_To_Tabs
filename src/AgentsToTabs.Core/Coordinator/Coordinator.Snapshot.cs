@@ -1,0 +1,145 @@
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.Model;
+
+namespace AgentsToTabs.Core.Coordinator;
+
+/// <summary>Privacy-scoped projection of coordinator state for the active account's window. No secrets, no raw keys.</summary>
+public sealed partial class Coordinator
+{
+    public object Snapshot()
+    {
+        lock (_gate)
+        {
+            var accId = ActiveAccountId;
+            var accounts = Accounts.Values.OrderBy(a => a.Created).Select(a =>
+            {
+                var runs = Runs.Values.Where(r => r.AccountId == a.Id).ToList();
+                LatestUsage.TryGetValue(a.Id, out var au);
+                UsageState.TryGetValue(a.Id, out var ev);
+                return new
+                {
+                    a.Id, a.Alias, a.Color, kind = a.Kind.ToString(), billing = a.BillingKind, email = a.Email,
+                    running = runs.Count(r => r.Busy), waiting = runs.Count(r => r.State == RunState.AwaitingInput),
+                    attention = Notices.Values.Count(n => n.AccountId == a.Id && n.Actionable && !n.Resolved),
+                    limitHeld = ev is not null && ev.Holds.Count > 0,
+                    live = runs.Count,
+                    weeklyPct = au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
+                    costUsd = au?.CostUsd, usageAt = au?.ObservedAt, usageStale = ev?.Stale ?? true,
+                    bandW = ev?.WeeklyBand ?? "unknown", band5 = ev?.FiveHourBand ?? "unknown", exhausted = ev?.Exhausted ?? false,
+                };
+            }).ToList();
+            if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, claude = ClaudeDto() };
+
+            var ws = Workspace(accId);
+            var tabMissions = ws.Tabs.Select(t => Missions.GetValueOrDefault(t.MissionId)).Where(m => m is not null).ToList();
+            var labels = TabLabels.Compute(tabMissions.Select(m => Projects[m!.ProjectId].Path).Distinct().ToList());
+            var tabs = ws.Tabs.Where(t => Missions.ContainsKey(t.MissionId)).Select(t =>
+            {
+                var m = Missions[t.MissionId];
+                var p = Projects[m.ProjectId];
+                var run = RunFor(m.Id);
+                var role = run is null ? ViewRole.Controller : run.Lease.IsController(t.ViewId) ? ViewRole.Controller : ViewRole.Mirror;
+                var queue = Queue.Values.Where(q => q.MissionId == m.Id && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State) || q.State == QueueState.DeliveryUncertain))
+                    .OrderBy(q => q.Order).Select(q => new { q.Id, preview = Preview(QueueText(q)), state = q.State.ToString(), q.Revision, q.Priority, q.Origin }).ToList();
+                var recent = Queue.Values.Where(q => q.MissionId == m.Id && QueueMachine.IsTerminal(q.State)).OrderByDescending(q => q.FinishedAt).Take(8)
+                    .Select(q => new { q.Id, preview = Preview(QueueText(q)), state = q.State.ToString(), q.Outcome, at = q.FinishedAt }).ToList();
+                RunContext.TryGetValue(m.Id, out var ctx);
+                return new
+                {
+                    t.ViewId, missionId = m.Id, number = m.TabNumber, label = labels.GetValueOrDefault(p.Path) ?? p.Path, fullPath = p.Path, projectId = p.Id,
+                    m.Title, m.TitleManual, m.Activity, role = role.ToString(), runId = run?.RunId, leaseGen = run?.Lease.Generation ?? 0,
+                    runState = run?.State.ToString() ?? (m.Interrupted ? "Interrupted" : "Stopped"), state = StateLabel(m, run),
+                    mode = (run?.Mode ?? m.Mode).ToString(), turbo = (run?.Mode ?? m.Mode) == PermissionMode.Turbo,
+                    priority = m.Priority.ToString(), priorityTip = Scheduler.Tooltip(m.Priority),
+                    holds = HoldKinds.DisplayOrder.Where(m.Holds.Contains).Select(h => new { kind = h, text = HoldKinds.Describe(h) }).ToList(),
+                    waitReason = WaitReason(m, run), queue, recent,
+                    waitFor = m.DependsOn.Select(d => new { d.OnMissionId, tab = Missions.GetValueOrDefault(d.OnMissionId)?.TabNumber, d.Satisfied, d.Reason }).ToList(),
+                    status = m.Status.ToString(), m.Pinned, m.Interrupted, m.InterruptedNote, m.External, m.AutoResumeOnReset,
+                    pendingQuestion = run?.PendingQuestion, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false,
+                    terminalDirty = run?.Worker?.TerminalLineDirty ?? false,
+                    editorHeight = t.EditorHeight, changesOpen = t.ChangesOpen, changesWidth = t.ChangesWidth, focus = t.Focus,
+                    instructions = run?.Instructions.Select(i => new { path = i.Path, scope = i.Scope, reason = i.Reason }).ToList(),
+                    context = ctx.Context, cost = ctx.Cost,
+                    peers = PeerRows(m.ProjectId, m.Id),
+                    suggestions = Dependencies.Suggest(m, Missions.Values).Select(s => new { missionId = s.Other.Id, tab = s.Other.TabNumber, s.Reason }).Take(3).ToList(),
+                    owner = Accounts.GetValueOrDefault(p.OwnerAccountId ?? "")?.Alias, transferState = p.TransferState,
+                    grants = p.Grants.Select(g => new { g.Id, g.Kind, g.Target, g.Write, g.Scope, g.Direction, g.Expires }).ToList(),
+                };
+            }).ToList();
+
+            LatestUsage.TryGetValue(accId, out var u);
+            UsageState.TryGetValue(accId, out var uev);
+            var acc = Accounts[accId];
+            var usage = new
+            {
+                kind = acc.Kind == AccountKind.ApiKey ? "api" : "subscription",
+                fiveHourPct = u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
+                costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
+                stale = uev?.Stale ?? true, band5 = uev?.FiveHourBand ?? "unknown", bandW = uev?.WeeklyBand ?? "unknown", hint90 = uev?.Hint90 ?? false,
+                exhausted = uev?.Exhausted ?? false, explanations = uev?.Explanations ?? [],
+                needsDecision = (uev?.NeedsAnswer ?? []).Select(d => new { d.Id, d.Kind, d.ResetAt, d.TriggerPct }).ToList(),
+                affected = Missions.Values.Count(m => m.AccountId == accId && m.Status == MissionStatus.Open && m.Holds.Any(h => h.StartsWith("usage"))),
+            };
+            var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.bandW }).ToList();
+            var notices = Notices.Values.Where(n => n.AccountId == accId && !(n.Resolved && Now - n.Created > TimeSpan.FromDays(2)))
+                .OrderByDescending(n => n.Created).Take(150).ToList();
+            var cards = Cards.Values.Where(c => c.AccountId == accId && c.State == "proposed").Select(c => new
+            {
+                c.Id, c.Type, c.Text, from = Missions.GetValueOrDefault(c.FromMissionId)?.TabNumber, fromTitle = Missions.GetValueOrDefault(c.FromMissionId)?.Title,
+                to = Missions.GetValueOrDefault(c.ToMissionId)?.TabNumber, toTitle = Missions.GetValueOrDefault(c.ToMissionId)?.Title, c.ToMissionId, c.FromMissionId,
+            }).ToList();
+            return new
+            {
+                accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
+                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(),
+                onboarding = !Settings.OnboardingComplete, recovery = Recovery,
+                storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
+                version = StateVersion,
+            };
+        }
+    }
+
+    private object ClaudeDto() => new
+    {
+        path = Claude?.Path, version = Claude?.Version, source = Claude?.Source, npm = Claude?.IsNpm, problem = Claude?.Problem,
+        capabilities = Capabilities.Select(c => new { c.Name, c.Available, c.Evidence }).ToList(),
+    };
+
+    /// <summary>First line of the prompt that produced a group of changes, if it is still known.</summary>
+    public string? PromptPreview(string promptId)
+    {
+        lock (_gate)
+        {
+            var q = Queue.Values.FirstOrDefault(x => x.HookPromptId == promptId || x.Id == promptId);
+            if (q is null) return null;
+            try { return Preview(QueueText(q)); } catch { return null; }
+        }
+    }
+
+    private static string Preview(string s)
+    {
+        var line = s.Replace("\r", "").Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
+        return line.Length > 90 ? line[..90] + "…" : line;
+    }
+
+    public object? MissionDetails(string missionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return null;
+            var p = Projects[m.ProjectId];
+            return new
+            {
+                m.Id, m.Title, m.ConversationId, project = p.Path, account = Accounts[m.AccountId].Alias, created = m.Created, m.LastActive,
+                files = m.KnownFiles, queue = Queue.Values.Where(q => q.MissionId == m.Id).OrderBy(q => q.Order).Select(q => new { q.Id, text = QueueText(q), state = q.State.ToString(), q.Outcome }).ToList(),
+            };
+        }
+    }
+
+    public List<object> ProjectMissions(string projectId)
+    {
+        lock (_gate)
+            return Missions.Values.Where(m => m.ProjectId == projectId && m.Status == MissionStatus.Open)
+                .Select(m => (object)new { m.Id, m.Title, number = m.TabNumber, state = StateLabel(m, RunFor(m.Id)), account = Accounts[m.AccountId].Alias, m.AccountId }).ToList();
+    }
+}

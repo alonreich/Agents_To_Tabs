@@ -1,0 +1,525 @@
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.Model;
+
+namespace AgentsToTabs.Core.Coordinator;
+
+public sealed partial class Coordinator
+{
+    public static readonly TimeSpan DeliveryTimeout = TimeSpan.FromSeconds(25);
+
+    internal double NextOrder(string missionId) =>
+        Queue.Values.Where(q => q.MissionId == missionId).Select(q => q.Order).DefaultIfEmpty(0).Max() + 1;
+
+    internal string DraftScope(string accountId) => "draft-" + accountId;
+
+    /// <summary>
+    /// Send / Queue (Ctrl+Enter): commits the approved content and target. Sends immediately when the run is ready
+    /// and no hold applies; otherwise stays queued and is delivered at the next verified opportunity.
+    /// </summary>
+    public OpResult Submit(string viewId, long leaseGen, string text, string? draftId, bool correction = false)
+    {
+        lock (_gate)
+        {
+            var (_, v) = FindView(viewId);
+            if (v is null) return OpResult.Fail("Unknown view.");
+            var m = Missions[v.MissionId];
+            var run = RunFor(m.Id);
+            if (run is not null && (!run.Lease.IsController(viewId) || run.Lease.Generation != leaseGen))
+                return OpResult.Fail("This view is a live mirror. Take Control first.");
+            if (string.IsNullOrWhiteSpace(text)) return OpResult.Fail("Nothing to send.");
+            if (m.Status != MissionStatus.Open) return OpResult.Fail("This mission is " + m.Status.ToString().ToLowerInvariant() + ".");
+            if (Projects[m.ProjectId].OwnerAccountId != m.AccountId) return OpResult.Fail("Project owned by another account.");
+            var item = new QueueItem
+            {
+                MissionId = m.Id, ProtectedText = Protector.ProtectString(DraftScope(m.AccountId), text.TrimEnd()),
+                TextHash = Hash(text), Order = NextOrder(m.Id), Origin = "editor", State = QueueState.Approved,
+                Priority = correction && m.Holds.Contains(HoldKinds.StopEdit),
+                PeerRevision = PeerRevision.GetValueOrDefault(m.ProjectId),
+            };
+            if (item.Priority) item.Order = Queue.Values.Where(q => q.MissionId == m.Id).Select(q => q.Order).DefaultIfEmpty(1).Min() - 1;
+            Queue[item.Id] = item;
+            SaveQueue(item);
+            // Freeze the submitted revision; the next draft is allocated separately.
+            if (draftId is not null && Drafts.TryGetValue(draftId, out var d)) FreezeDraftAfterSend(d);
+            if (run is null && m.Started == false && !m.Holds.Any()) { /* starts below */ }
+            var ahead = Queue.Values.Count(q => q.MissionId == m.Id && q.Id != item.Id && (QueueMachine.IsPending(q.State) || QueueMachine.IsInFlight(q.State)));
+            Changed();
+            var reason = WaitReason(m, run);
+            return OpResult.Success(item.Id, reason is null && ahead == 0 ? "Sending" : $"Queued · {ahead} ahead{(reason is null ? "" : " · " + reason)}");
+        }
+    }
+
+    internal string? WaitReason(Mission m, Run? run)
+    {
+        var hold = HoldKinds.DisplayOrder.FirstOrDefault(m.Holds.Contains);
+        if (hold is not null) return HoldKinds.Describe(hold);
+        if (run is null) return "Session not running";
+        if (run.State == RunState.AwaitingInput) return "Claude needs your answer first";
+        if (run.State == RunState.Opening) return run.HooksObserved ? "Starting" : "Waiting for Claude Code to be ready";
+        if (run.Busy) return "Claude is working";
+        if (run.Worker?.TerminalLineDirty == true) return "Unsent text in the terminal";
+        if (run.IdentityProblem is not null) return run.IdentityProblem;
+        return null;
+    }
+
+    public OpResult EditQueued(string queueId, string newText)
+    {
+        lock (_gate)
+        {
+            if (!Queue.TryGetValue(queueId, out var q)) return OpResult.Fail("Unknown item.");
+            var acc = MissionAccount(q.MissionId)!;
+            try { QueueMachine.Revise(q, Protector.ProtectString(DraftScope(acc), newText), Hash(newText)); }
+            catch (InvalidOperationException e) { return OpResult.Fail(e.Message); }
+            SaveQueue(q);
+        }
+        Changed();
+        return OpResult.Success(queueId, "Saved queued change");
+    }
+
+    public OpResult CancelQueued(string queueId)
+    {
+        lock (_gate)
+        {
+            if (!Queue.TryGetValue(queueId, out var q)) return OpResult.Fail("Unknown item.");
+            if (!QueueMachine.CanTransition(q.State, QueueState.Canceled, Actor.User))
+                return OpResult.Fail(QueueMachine.IsInFlight(q.State) ? "Already dispatched. Use Stop or Stop & Edit." : "Cannot cancel in this state.");
+            QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Canceled by you");
+            SaveQueue(q);
+            ReleaseDeliveryHoldIfResolved(q.MissionId);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult ReorderQueue(string missionId, List<string> ids)
+    {
+        lock (_gate)
+        {
+            var n = 1.0;
+            foreach (var id in ids)
+                if (Queue.TryGetValue(id, out var q) && q.MissionId == missionId && QueueMachine.IsPending(q.State)) { q.Order = n++; SaveQueue(q); }
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    /// <summary>Resolves an ambiguous delivery: mark sent, discard, or deliberately resend as a new item.</summary>
+    public OpResult ResolveDelivery(string queueId, string choice)
+    {
+        lock (_gate)
+        {
+            if (!Queue.TryGetValue(queueId, out var q) || q.State != QueueState.DeliveryUncertain) return OpResult.Fail("Nothing to resolve.");
+            switch (choice)
+            {
+                case "sent":
+                    QueueMachine.Transition(q, QueueState.Submitted, Actor.User, "Marked as sent by you");
+                    q.State = QueueState.Finished;
+                    q.FinishedAt = Now;
+                    break;
+                case "discard":
+                    QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Discarded by you");
+                    break;
+                case "resend":
+                    QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Replaced by a deliberate resend");
+                    var copy = new QueueItem
+                    {
+                        MissionId = q.MissionId, ProtectedText = q.ProtectedText, TextHash = q.TextHash, Order = q.Order,
+                        Origin = "resend", SupersedesId = q.Id, State = QueueState.Approved,
+                    };
+                    Queue[copy.Id] = copy;
+                    SaveQueue(copy);
+                    break;
+                default: return OpResult.Fail("Unknown choice.");
+            }
+            SaveQueue(q);
+            ReleaseDeliveryHoldIfResolved(q.MissionId);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    private void ReleaseDeliveryHoldIfResolved(string missionId)
+    {
+        if (!Queue.Values.Any(q => q.MissionId == missionId && q.State == QueueState.DeliveryUncertain))
+            Release(missionId, HoldKinds.DeliveryUncertain);
+    }
+
+    public string QueueText(QueueItem q) => Protector.UnprotectString(DraftScope(MissionAccount(q.MissionId)!), q.ProtectedText);
+
+    // ------------------------------------------------------------------ stop
+
+    /// <summary>
+    /// Stop freezes later dispatch first, requests the supported interrupt and keeps a visible Stopping state until
+    /// confirmed. Stop & Edit also restores the original prompt into a separate correction draft.
+    /// </summary>
+    public OpResult Stop(string missionId, bool andEdit)
+    {
+        Run? run;
+        string? draftId = null;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            run = RunFor(missionId);
+            Hold(missionId, andEdit ? HoldKinds.StopEdit : HoldKinds.ManualPause);
+            if (andEdit && run?.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q))
+            {
+                var original = QueueText(q);
+                var d = new Draft
+                {
+                    MissionId = missionId, AccountId = m.AccountId, Kind = "correction", Label = $"Revision of the stopped request ({q.Created.ToLocalTime():HH:mm})",
+                    ProtectedText = Protector.ProtectString(DraftScope(m.AccountId), original), Revision = 1,
+                };
+                d.ProtectedSavedText = d.ProtectedText;
+                SaveDraft(d);
+                draftId = d.Id;
+            }
+            if (run is not null)
+            {
+                run.StopRequestedAt = Now;
+                SetRunState(run, RunState.Stopping);
+            }
+        }
+        try { run?.Worker?.Interrupt(); } catch { }
+        // Confirm via Interrupt/Stop hook; otherwise settle after output goes quiet (shown as unconfirmed).
+        if (run is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(6));
+                lock (_gate)
+                {
+                    if (run.State == RunState.Stopping && !run.StopRequested)
+                    {
+                        if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
+                        {
+                            if (q.State == QueueState.DispatchAttempted) q.State = QueueState.Submitted;
+                            QueueMachine.Transition(q, QueueState.Interrupted, Actor.User, "Stopped by you · interruption not confirmed by Claude");
+                            SaveQueue(q);
+                            run.OutstandingOpId = null;
+                        }
+                        SetRunState(run, RunState.Ready);
+                    }
+                }
+                Changed();
+            });
+        }
+        Changed();
+        return OpResult.Success(draftId, andEdit ? "Stopped. Edit the request and send the revision; the rest of the queue stays paused." : "Stopping · queue paused");
+    }
+
+    public OpResult ResumeQueue(string missionId)
+    {
+        lock (_gate)
+        {
+            Release(missionId, HoldKinds.ManualPause);
+            Release(missionId, HoldKinds.StopEdit);
+            Release(missionId, HoldKinds.Restart);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult PauseAll(string accountId)
+    {
+        lock (_gate)
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open)) Hold(m.Id, HoldKinds.ManualPause);
+        Changed();
+        return OpResult.Success();
+    }
+
+    /// <summary>Resume Eligible releases only the holds it is authorized to clear (manual pause and restart).</summary>
+    public OpResult ResumeEligible(string accountId)
+    {
+        lock (_gate)
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId))
+            {
+                Release(m.Id, HoldKinds.ManualPause);
+                Release(m.Id, HoldKinds.Restart);
+            }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult ClearReviewHold(string missionId)
+    {
+        lock (_gate)
+        {
+            Release(missionId, HoldKinds.Review);
+            if (RunFor(missionId) is { } r) r.IdentityProblem = null;
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    // ------------------------------------------------------------------ dependencies and completion
+
+    public OpResult WaitFor(string missionId, string onMissionId)
+    {
+        lock (_gate)
+        {
+            var err = Dependencies.ValidateLink(Missions, missionId, onMissionId);
+            if (err is not null) return OpResult.Fail(err);
+            Dependencies.Link(Missions[missionId], Missions[onMissionId]);
+            SaveMission(Missions[missionId]);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    public OpResult RemoveWait(string missionId, string onMissionId)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            m.DependsOn.RemoveAll(d => d.OnMissionId == onMissionId);
+            Dependencies.Reevaluate(m, Missions);
+            SaveMission(m);
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    /// <summary>Mark Mission Complete: a user override is recorded; it never releases file operations or other holds.</summary>
+    public OpResult MarkComplete(string missionId, string? note)
+    {
+        var released = new List<Mission>();
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            var run = RunFor(missionId);
+            var warn = run is { Busy: true } || Queue.Values.Any(q => q.MissionId == missionId && QueueMachine.IsPending(q.State));
+            Dependencies.Complete(m, note ?? (warn ? "Completed by you while activity or queued work remained" : "Completed by you"));
+            SaveMission(m);
+            foreach (var dep in Missions.Values.Where(x => x.DependsOn.Any(d => d.OnMissionId == missionId)))
+            {
+                var had = dep.Holds.Contains(HoldKinds.Dependency);
+                Dependencies.Reevaluate(dep, Missions, HashProjectFile(dep.ProjectId));
+                SaveMission(dep);
+                if (had && !dep.Holds.Contains(HoldKinds.Dependency)) released.Add(dep);
+            }
+            BumpPeers(m.ProjectId);
+            foreach (var r in released.OrderBy(r => r.Priority))
+            {
+                AddNotice(new Notice
+                {
+                    AccountId = r.AccountId, MissionId = r.Id, Kind = "success", GroupKey = "released-" + r.Id,
+                    Headline = $"Tab {r.TabNumber} resumed · Tab {m.TabNumber} completed",
+                    Sentence = r.Holds.Count == 0 ? "Its queued work can now run." : "Still held: " + HoldKinds.Describe(HoldKinds.DisplayOrder.First(r.Holds.Contains)),
+                    ActionLabel = "Go Now", Action = "open:" + r.Id,
+                }, toast: false);
+            }
+        }
+        // Navigation is a suggestion; the UI applies the focus rules (idle, no modal, same account).
+        var first = released.OrderBy(r => r.Priority).FirstOrDefault();
+        if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"Tab {first.TabNumber} resumed"); } catch { }
+        Changed();
+        return OpResult.Success(message: released.Count > 0 ? $"{released.Count} waiting tab(s) released" : null);
+    }
+
+    public OpResult Reopen(string missionId)
+    {
+        string conversationId;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("Unknown mission.");
+            if (m.Status is MissionStatus.Completed or MissionStatus.Archived) { m.Status = MissionStatus.Open; SaveMission(m); }
+            conversationId = m.ConversationId;
+        }
+        // Reopening a session removed from the list also brings it back to the list.
+        if (Settings.HiddenSessionIds.Contains(conversationId)) UpdateSettings(s => s.HiddenSessionIds.Remove(conversationId));
+        Changed();
+        return OpResult.Success();
+    }
+
+    private Func<string, string?> HashProjectFile(string projectId) => rel =>
+    {
+        var p = Projects[projectId];
+        var full = Path.Combine(p.Path, rel);
+        return File.Exists(full) ? Storage.BlobStore.Hash(File.ReadAllBytes(full)) : null;
+    };
+
+    // ------------------------------------------------------------------ usage
+
+    internal void RecordUsage(UsageObservation obs)
+    {
+        // Deduplicate delayed samples: never let an older reading replace a newer one.
+        if (LatestUsage.TryGetValue(obs.AccountId, out var prev) && prev.ObservedAt > obs.ObservedAt) return;
+        if (prev is not null && !obs.ProviderRefused)
+        {
+            obs.FiveHourPct ??= prev.FiveHourReset > Now ? prev.FiveHourPct : null;
+            obs.FiveHourReset ??= prev.FiveHourReset > Now ? prev.FiveHourReset : null;
+            obs.WeeklyPct ??= prev.WeeklyReset > Now ? prev.WeeklyPct : null;
+            obs.WeeklyReset ??= prev.WeeklyReset > Now ? prev.WeeklyReset : null;
+        }
+        LatestUsage[obs.AccountId] = obs;
+        Db.Exec("INSERT INTO usage_obs(account_id, at, json) VALUES($a,$t,$j)", ("$a", obs.AccountId), ("$t", obs.ObservedAt.ToUnixTimeMilliseconds()), ("$j", Storage.Json.Serialize(obs)));
+        EvaluateUsageLocked(obs.AccountId);
+    }
+
+    internal void EvaluateUsageLocked(string accountId)
+    {
+        LatestUsage.TryGetValue(accountId, out var obs);
+        var before = UsageDecisions.Count;
+        var ev = UsageEvaluator.Evaluate(accountId, obs, Now, Settings, UsageDecisions);
+        UsageState[accountId] = ev;
+        foreach (var d in UsageDecisions.Skip(before)) SaveDecision(d);
+        foreach (var d in ev.Cleared) SaveDecision(d);
+        var usageHolds = new[] { HoldKinds.UsageFiveHour, HoldKinds.UsageWeekly, HoldKinds.UsageExhausted };
+        foreach (var m in Missions.Values.Where(m => m.AccountId == accountId && m.Status == MissionStatus.Open))
+        {
+            foreach (var h in usageHolds)
+            {
+                if (ev.Holds.Contains(h)) Hold(m.Id, h);
+                else if (m.Holds.Contains(h))
+                {
+                    // A reset clears only its own hold. With auto-resume off, the mission becomes Ready · Resume.
+                    Release(m.Id, h);
+                    if (!m.AutoResumeOnReset || ev.Cleared.Any(c => !c.AutoResume)) Hold(m.Id, HoldKinds.ManualPause);
+                }
+            }
+        }
+        if (before != UsageDecisions.Count && ev.NeedsAnswer.Count > 0)
+        {
+            AddNotice(new Notice
+            {
+                AccountId = accountId, Kind = "usage", Actionable = true, GroupKey = "usage-decision-" + string.Join(",", ev.NeedsAnswer.Select(d => d.Key)),
+                Headline = "Usage threshold reached · work paused safely",
+                Sentence = "Continue to the limit, or prepare a Smart Handover and pause.", ActionLabel = "Decide", Action = "usage-decision",
+            });
+        }
+        if (ev.Cleared.Count > 0)
+        {
+            AddNotice(new Notice
+            {
+                AccountId = accountId, Kind = "success", GroupKey = "usage-reset-" + Now.ToString("yyyyMMddHHmm"),
+                Headline = "Usage reset confirmed", Sentence = "Eligible paused work resumes in priority order. Other holds remain.",
+            });
+        }
+    }
+
+    public OpResult AnswerUsage(string accountId, string answer, bool autoResume)
+    {
+        lock (_gate)
+        {
+            if (!UsageState.TryGetValue(accountId, out var ev) || ev.NeedsAnswer.Count == 0) return OpResult.Fail("No pending usage decision.");
+            if (ev.Exhausted && answer == "continue") return OpResult.Fail("The limit is reached. Continue is unavailable until reset.");
+            var windows = ev.NeedsAnswer.ToList();
+            UsageEvaluator.Answer(windows, answer == "continue" ? UsageDecisionState.Continue : UsageDecisionState.Handover, autoResume);
+            foreach (var d in windows) SaveDecision(d);
+            foreach (var m in Missions.Values.Where(m => m.AccountId == accountId)) { m.AutoResumeOnReset = autoResume && m.AutoResumeOnReset; SaveMission(m); }
+            EvaluateUsageLocked(accountId);
+            foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && n.Action == "usage-decision" && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
+    // ------------------------------------------------------------------ the scheduler tick
+
+    private void Tick()
+    {
+        if (Interlocked.Exchange(ref _ticking, 1) == 1) return;
+        try
+        {
+            var dispatch = new List<(Run Run, QueueItem Item, string Text)>();
+            var changed = false;
+            lock (_gate)
+            {
+                if (ShuttingDown) return;
+                TrimEvidence();
+                if (RefreshEmailsLocked()) changed = true;
+                foreach (var accId in Accounts.Keys) EvaluateUsageLocked(accId);
+
+                // Lease heartbeat expiry.
+                foreach (var r in Runs.Values) if (r.Lease.ExpireIfSilent(Now)) changed = true;
+
+                // Ambiguous deliveries: no evidence within the timeout.
+                foreach (var q in Queue.Values.Where(q => q.State == QueueState.DispatchAttempted && q.DispatchAttemptAt is { } t && Now - t > DeliveryTimeout).ToList())
+                {
+                    QueueMachine.Transition(q, QueueState.DeliveryUncertain, Actor.Scheduler);
+                    SaveQueue(q);
+                    Hold(q.MissionId, HoldKinds.DeliveryUncertain);
+                    if (RunFor(q.MissionId) is { } r && r.OutstandingOpId == q.Id) r.OutstandingOpId = null;
+                    var m = Missions[q.MissionId];
+                    AddNotice(new Notice
+                    {
+                        AccountId = m.AccountId, MissionId = m.Id, Kind = "unknown", Actionable = true, GroupKey = "delivery-" + q.Id,
+                        Headline = $"Check delivery · Tab {m.TabNumber}", Sentence = "Delivery could not be confirmed. Mark sent, resend or discard.",
+                        ActionLabel = "Check delivery", Action = "delivery:" + q.Id,
+                    });
+                    changed = true;
+                }
+
+                // Opening runs without hooks: Claude may be on a login or trust screen. Never type into it.
+                foreach (var r in Runs.Values.Where(r => r.State == RunState.Opening && Now - r.StartedAt > TimeSpan.FromSeconds(45) && !r.HooksObserved))
+                    r.PendingQuestion ??= "Claude Code is waiting in the terminal (sign-in or folder trust). Answer it there.";
+
+                // Candidates: eligible missions with approved queue heads and a ready run.
+                var candidates = new List<Candidate>();
+                foreach (var m in Missions.Values.Where(m => m.Status == MissionStatus.Open))
+                {
+                    var head = Queue.Values.Where(q => q.MissionId == m.Id && q.State == QueueState.Approved).OrderBy(q => q.Order).FirstOrDefault();
+                    if (head is null) continue;
+                    var run = RunFor(m.Id);
+                    var ready = run is { State: RunState.Ready, OutstandingOpId: null, IdentityProblem: null } && run.Worker is { TerminalLineDirty: false }
+                                && run.OwnerGeneration == Projects[m.ProjectId].OwnerGeneration;
+                    var holds = m.Holds.ToList();
+                    // After Stop & Edit only the reviewed correction may go ahead.
+                    if (holds.Contains(HoldKinds.StopEdit) && head.Priority) holds.Remove(HoldKinds.StopEdit);
+                    candidates.Add(new Candidate(m.Id, m.ProjectId, m.Priority, head.Created, holds, ready));
+                    if (run is null && holds.Count == 0 && !m.Holds.Contains(HoldKinds.Restart) && Workspaces.Values.SelectMany(w => w.Tabs).Any(t => t.MissionId == m.Id))
+                    {
+                        // A queued item for a stopped-but-open tab needs the process; start it (no prompt is typed until ready).
+                    }
+                }
+                var plan = Scheduler.Plan(candidates, Now);
+                foreach (var decision in plan)
+                {
+                    if (decision.NotBefore > Now) continue;
+                    if (LastStagger is { } last && Now - last < Scheduler.Stagger) break;
+                    var m = Missions[decision.MissionId];
+                    var run = RunFor(m.Id)!;
+                    var head = Queue.Values.Where(q => q.MissionId == m.Id && q.State == QueueState.Approved).OrderBy(q => q.Order).First();
+                    // Final recheck at the last safe point under the current generation.
+                    if (Projects[m.ProjectId].OwnerAccountId != m.AccountId) continue;
+                    QueueMachine.Transition(head, QueueState.Reserved, Actor.Scheduler);
+                    QueueMachine.Transition(head, QueueState.DispatchAttempted, Actor.Scheduler); // recorded durably before the write
+                    head.RunId = run.RunId;
+                    SaveQueue(head);
+                    run.OutstandingOpId = head.Id;
+                    dispatch.Add((run, head, QueueText(head)));
+                    Scheduler.RecordStart(m.Priority);
+                    LastStagger = Now;
+                    changed = true;
+                }
+            }
+            foreach (var (run, item, text) in dispatch)
+            {
+                try { run.Worker!.SubmitPrompt(text); }
+                catch (Exception e)
+                {
+                    lock (_gate)
+                    {
+                        item.State = QueueState.DeliveryUncertain;
+                        item.Outcome = "Write failed: " + e.Message;
+                        SaveQueue(item);
+                        Hold(item.MissionId, HoldKinds.DeliveryUncertain);
+                        run.OutstandingOpId = null;
+                    }
+                }
+            }
+            if (changed || dispatch.Count > 0) Changed();
+        }
+        catch (Exception e)
+        {
+            try { File.AppendAllText(Path.Combine(Paths.Diagnostics, "tick-errors.log"), $"{DateTimeOffset.Now:O} {e}\n"); } catch { }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _ticking, 0);
+        }
+    }
+
+    /// <summary>Test seam: run one scheduler pass synchronously.</summary>
+    internal void TickForTests() => Tick();
+}

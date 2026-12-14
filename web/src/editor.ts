@@ -1,0 +1,275 @@
+import { EditorState, Compartment } from "@codemirror/state";
+import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { markdown } from "@codemirror/lang-markdown";
+import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
+import { call, on } from "./bridge";
+import { debounce, h, clear } from "./dom";
+
+export interface DraftView {
+  id: string; missionId: string; text: string; revision: number; savedRevision: number; savedText: string;
+  caret: number; selectionEnd: number; scroll: number; externalState: string; backedUpUnsaved: boolean;
+  kind: string; label?: string | null; externalPath?: string | null;
+}
+
+export interface EditorHost {
+  submit(text: string, draftId: string, correction: boolean): Promise<boolean>;
+  canSend(): { ok: boolean; reason?: string; label: string };
+  focusTerminal(): void;
+  toast(text: string, kind?: string): void;
+  /** Toast with one action button, e.g. Undo. */
+  toastAction(text: string, label: string, fn: () => void): void;
+}
+
+/** Bottom prompt editor for one mission. Enter adds a line, Ctrl+Enter sends or queues, Ctrl+S saves. */
+export class PromptEditor {
+  readonly el: HTMLDivElement;
+  private view: EditorView;
+  private draft: DraftView | null = null;
+  private drafts: DraftView[] = [];
+  private status = h("span", { class: "ed-status" }, "");
+  private pos = h("span", { class: "ed-pos" }, "");
+  private sendBtn: HTMLButtonElement;
+  private draftTabs = h("div", { class: "ed-drafts" });
+  private wrap = new Compartment();
+  private applying = false;
+  private lastSendKey = 0;
+  private offDraft: () => void;
+
+  constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
+    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(false), title: "Send or queue (Ctrl+Enter)" }, "Send Ctrl+↵");
+    const save = debounce(() => this.save(false), 900);
+    this.view = new EditorView({
+      state: EditorState.create({
+        doc: "",
+        extensions: [
+          lineNumbers(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
+          markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          placeholder("Write the next instruction. Enter adds a line · Ctrl+Enter sends or queues · Ctrl+S saves"),
+          this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
+          keymap.of([
+            { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
+            { key: "Mod-s", run: () => { this.save(true); return true; }, preventDefault: true },
+            { key: "F6", run: () => { this.host.focusTerminal(); return true; } },
+            ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap,
+          ]),
+          EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged) this.updatePos();
+            if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
+          }),
+          EditorView.theme({ "&": { fontSize: `${opts.fontSize}px`, height: "100%" }, ".cm-scroller": { fontFamily: "'Cascadia Mono', Consolas, monospace" } }),
+        ],
+      }),
+    });
+    this.el = h("div", { class: "editor" },
+      h("div", { class: "ed-head" },
+        this.status, this.draftTabs,
+        h("span", { class: "grow" }),
+        h("button", { onclick: () => this.openNpp(), title: "Open this draft in Notepad++ (synced)" }, "Notepad++"),
+        h("button", { onclick: () => this.showHistory(), title: "Saved revisions of this draft" }, "History"),
+        h("button", { onclick: () => this.discard(), title: "Clear this draft (Undo appears right after)" }, "Discard")),
+      h("div", { class: "ed-body" }, this.view.dom),
+      h("div", { class: "ed-foot" }, this.pos, h("span", { class: "grow" }), this.sendBtn));
+    this.view.dom.addEventListener("keydown", (e) => {
+      // Ignore key repeat for Send.
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.repeat) e.preventDefault();
+    }, true);
+    this.offDraft = on("draftChanged", (m) => { if (this.drafts.some((d) => d.id === m.draftId)) this.load(); });
+    window.addEventListener("beforeunload", () => save.flush());
+  }
+
+  async load() {
+    const r = await call<DraftView[]>("drafts", { missionId: this.missionId });
+    if (!r.ok || !r.data) return;
+    this.drafts = r.data;
+    const keep = this.draft ? this.drafts.find((d) => d.id === this.draft!.id) : null;
+    const next = keep ?? this.drafts.find((d) => d.kind === "correction") ?? this.drafts.find((d) => d.kind === "main") ?? this.drafts[0] ?? null;
+    if (next) this.apply(next, !keep || keep.revision !== this.draft?.revision);
+    this.renderDraftTabs();
+  }
+
+  private renderDraftTabs() {
+    clear(this.draftTabs);
+    if (this.drafts.length <= 1) return;
+    for (const d of this.drafts) {
+      const label = d.label ?? (d.kind === "main" ? "Draft" : d.kind === "correction" ? "Correction" : d.kind === "recovered" ? "Recovered edit" : "Card");
+      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: () => { this.save(false); this.apply(d, true); this.renderDraftTabs(); } }, label));
+    }
+  }
+
+  private apply(d: DraftView, replaceText: boolean) {
+    this.draft = d;
+    if (replaceText && this.view.state.doc.toString() !== d.text) {
+      this.applying = true;
+      const len = d.text.length;
+      this.view.dispatch({
+        changes: { from: 0, to: this.view.state.doc.length, insert: d.text },
+        selection: { anchor: Math.min(d.caret, len), head: Math.min(d.selectionEnd || d.caret, len) },
+      });
+      this.applying = false;
+      requestAnimationFrame(() => { this.view.scrollDOM.scrollTop = d.scroll; });
+    }
+    const ext = d.externalState === "conflict" ? " · Notepad++ conflict" : d.externalState === "synced" ? " · synced with Notepad++" : "";
+    this.setStatus((d.revision === d.savedRevision ? "Saved" : "Checkpointed") + ext + (d.backedUpUnsaved ? " · recovered after restart" : ""));
+    if (d.externalState === "conflict") this.resolveConflict();
+  }
+
+  private updatePos() {
+    const s = this.view.state;
+    const head = s.selection.main.head;
+    const line = s.doc.lineAt(head);
+    const tokens = Math.ceil(s.doc.length / 4);
+    this.pos.textContent = `Ln ${line.number}  Col ${head - line.from + 1}  ~${tokens} tokens`;
+  }
+
+  private setStatus(s: string) { this.status.textContent = "• " + s; }
+
+  async save(deliberate: boolean) {
+    if (!this.draft) return;
+    const text = this.view.state.doc.toString();
+    const sel = this.view.state.selection.main;
+    const r = await call<any>("saveDraft", {
+      draftId: this.draft.id, text, baseRevision: this.draft.revision, deliberate,
+      caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop,
+    });
+    if (!r.ok) { this.host.toast(r.error ?? "Save failed", "failure"); return; }
+    if (r.data) {
+      const merged = r.data as DraftView;
+      const local = this.view.state.doc.toString();
+      this.draft = merged;
+      if (merged.text !== local && local === text) this.apply(merged, true);
+      else this.apply(merged, false);
+    }
+    if (deliberate) this.setStatus("Saved");
+  }
+
+  updateSendState() {
+    const s = this.host.canSend();
+    this.sendBtn.disabled = !s.ok;
+    this.sendBtn.textContent = s.label;
+    this.sendBtn.title = s.reason ?? "Send or queue (Ctrl+Enter)";
+  }
+
+  async send(correction: boolean) {
+    const now = Date.now();
+    if (now - this.lastSendKey < 400) return;
+    this.lastSendKey = now;
+    const text = this.view.state.doc.toString();
+    if (!text.trim() || !this.draft) return;
+    const st = this.host.canSend();
+    if (!st.ok) { this.host.toast(st.reason ?? "Cannot send now", "info"); return; }
+    await this.save(false);
+    const ok = await this.host.submit(text, this.draft.id, correction || this.draft.kind === "correction");
+    if (ok) {
+      this.draft = null;
+      await this.load();
+    }
+  }
+
+  private async openNpp() {
+    if (!this.draft) return;
+    await this.save(true);
+    const r = await call("openNpp", { draftId: this.draft.id });
+    if (!r.ok) this.host.toast(r.error ?? "Notepad++ unavailable", "failure");
+  }
+
+  private async showHistory() {
+    if (!this.draft) return;
+    const r = await call<any[]>("draftHistory", { draftId: this.draft.id });
+    if (!r.ok || !r.data) return;
+    const list = h("div", { class: "list" }, r.data.length === 0 ? "No saved revisions yet." : r.data.map((rev: any) =>
+      h("div", { class: "row" },
+        h("span", { class: "muted" }, `#${rev.rev} · ${new Date(rev.at).toLocaleString()} · ${rev.deliberate ? "saved" : "checkpoint"}`),
+        h("span", { class: "grow ellipsis" }, rev.text.split("\n")[0]),
+        h("button", { onclick: () => { this.applying = false; this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: rev.text } }); dlg.remove(); } }, "Restore into editor"))));
+    const dlg = modal("Draft history", list);
+  }
+
+  private async discard() {
+    if (!this.draft) return;
+    const text = this.view.state.doc.toString();
+    const r = await call("discardDraft", { draftId: this.draft.id });
+    if (!r.ok) { this.host.toast(r.error ?? "Not discarded", "failure"); return; }
+    this.draft = null;
+    await this.load();
+    // Non-main drafts are deleted by the host, so Undo puts the text back into whatever draft is now shown.
+    if (text.trim()) this.host.toastAction("Draft discarded.", "Undo", () => {
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
+      this.save(true);
+      this.focus();
+    });
+  }
+
+  private resolveConflict() {
+    if (!this.draft || document.querySelector(".modal.conflict")) return;
+    const d = this.draft;
+    const ta = h("textarea", { class: "mono", rows: 14, "aria-label": "Combined draft text" }) as HTMLTextAreaElement;
+    ta.value = this.view.state.doc.toString();
+    const original = ta.value;
+    const dlg = modal("Two versions of this draft", h("div", null,
+      h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Edit the combined text below and keep it."),
+      ta,
+      h("div", { class: "actions" }, h("button", {
+        class: "primary", onclick: async () => {
+          const r = await call("resolveConflict", { draftId: d.id, text: ta.value });
+          if (r.ok) { dlg.remove(); this.draft = null; await this.load(); }
+        },
+      }, "Keep this text"))), { dirty: () => ta.value !== original });
+    dlg.classList.add("conflict");
+  }
+
+  setWrap(on: boolean) { this.view.dispatch({ effects: this.wrap.reconfigure(on ? EditorView.lineWrapping : []) }); }
+  focus() { this.view.focus(); }
+  hasFocus() { return this.view.hasFocus; }
+  dispose() { this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
+}
+
+const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+/** Asks before closing a dialog that holds typed text. */
+function confirmLeave(onDiscard: () => void) {
+  const dlg = modal("Discard your text?", h("div", null,
+    h("p", null, "What you typed in this dialog will be lost."),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: () => dlg.remove() }, "Keep editing"),
+      h("button", { class: "danger", onclick: () => { dlg.remove(); onDiscard(); } }, "Discard text"))));
+}
+
+/**
+ * Dialog with a focus trap. Focus returns to the opener when it is removed (also by dlg.remove()).
+ * `dirty` protects typed text: an outside click is ignored and Esc or × asks first.
+ */
+export function modal(title: string, body: Node, opts: { wide?: boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
+  const opener = document.activeElement as HTMLElement | null;
+  const close = () => { dlg.remove(); opts.onClose?.(); };
+  const requestClose = (fromBackdrop = false) => {
+    if (!opts.dirty?.()) { close(); return; }
+    if (!fromBackdrop) confirmLeave(close);
+  };
+  const box = h("div", { class: "modal" + (opts.wide ? " wide" : ""), role: "dialog", "aria-modal": "true", "aria-label": title },
+    h("div", { class: "modal-head" }, h("h2", null, title), h("button", { class: "icon", onclick: () => requestClose(), "aria-label": "Close" }, "×")),
+    h("div", { class: "modal-body" }, body));
+  const dlg = h("div", { class: "modal-backdrop", onmousedown: (e: MouseEvent) => { if (e.target === dlg) requestClose(true); } }, box);
+  dlg.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { last.focus(); e.preventDefault(); }
+    else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { first.focus(); e.preventDefault(); }
+  });
+  const nativeRemove = dlg.remove.bind(dlg);
+  dlg.remove = () => {
+    if (!dlg.isConnected) return;
+    nativeRemove();
+    if (opener?.isConnected) opener.focus();
+  };
+  (dlg as any).close = close;
+  (dlg as any).requestClose = requestClose;
+  document.body.appendChild(dlg);
+  const first = dlg.querySelector<HTMLElement>("input, textarea, select, button.primary") ?? box.querySelector<HTMLElement>(FOCUSABLE);
+  first?.focus();
+  return dlg;
+}
+

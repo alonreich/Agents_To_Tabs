@@ -1,0 +1,53 @@
+# 10 · Web UI
+
+Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/AgentsToTabs.App/wwwroot/` (generated; don't edit). Served from virtual host `https://agentstotabs.app`. No framework; DOM via `h()` helpers.
+
+## Modules
+
+| File | Role |
+|---|---|
+| `bridge.ts` | `call(name, args)` → Promise of `{ok, error, message, data, resultId}`; `send()` fire-and-forget; `on(type, fn)` for host events. |
+| `dom.ts` | `h()`, `put()` (append skipping falsy), `clear`, time/byte formatting, `debounce`. All text via `textContent`. |
+| `main.ts` | App shell: header (account select, usage bars, other accounts, bell, settings), tabs, banners, per-tab panes (title row, holds, terminal, queue, cards, editor, changes side panel), notices drawer, keyboard shortcuts, heartbeat. |
+| `terminal.ts` | `TerminalView`: xterm.js + fit addon; controller-only input/resize; snapshot replay then incremental `out` by sequence; file-path link provider → `resolveFileLink`. |
+| `editor.ts` | `PromptEditor` (see [09](09-drafts-editor.md)) and the shared `modal()` helper. |
+| `dialogs.ts` | Finder, Turbo confirmation, Add account, Settings (General/Usage/Appearance/History/Data/Components/Accounts/Shortcuts), Handover, Transfer, Onboarding. |
+| `diffpage.ts` | Diff window page (`diff.html?change=&mission=&line=&exact=`): unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview. |
+| `styles.css` | Theme variables (dark slate, light "regular", high contrast), reduced motion, all components. |
+
+## Themes and accounts header
+
+- Palette: slate surfaces from Free Video Studio, but flat: solid buttons (`--btn`, `--primary`, `--danger`, `--okbtn`), no gradients or glow, softened text (`--fg` dark `#d5dde7`, light `#1e293b`). Compact header (~38 px) and a Chrome-style tab strip (`--tabbar`; active tab = `--tab-active`, merges with the title row; separators between inactive tabs; a per-project color bar from `projColor()`).
+- Terminal palettes in `terminal.ts` (`TERM_THEMES`): soft dark and a light palette; light uses `minimumContrastRatio: 4.5` so Claude Code stays readable. `setTerminalTheme()` follows the app theme. The UI sends `theme` to the host, which colors the native title bar (`WindowTheme.cs`).
+- Sessions dialog (`openFinder`): every session of every account, newest first; 10 rows visible, more on scroll; two-line rows (title + time / account, folder, state); right-click → open/resume or *Remove from list* (`finder.remove` → `Coordinator.RemoveFromList`, hides the id; Claude Code keeps its transcript). Opening another account's session switches accounts (`finder.open`).
+- Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button. Add new colors as CSS variables in all three theme blocks.
+- Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and weekly meter. `accountWho()` and `weeklyMeter()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, weekly %/reset, 5-hour % and reading age.
+
+## Rendering model
+
+The host pushes `{t:"state", data: Snapshot}` (throttled to 120 ms). `renderAll()` re-renders header, tabs, banners and the active pane's dynamic parts; terminals and editors are created once per view (`panes` map) and kept alive while hidden. Switching account disposes all panes.
+
+## Host events
+
+`state`, `out` (`runId, seq, data` base64), `exit`, `toast`, `navigate` (Go to tab toast), `change` (reload changes list), `draftChanged`, `command` (`finder`, `settings`, `activity`, `exiting` from the tray).
+
+## Requests
+
+Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submit`, `input`, `resize`, `activate`, `newSession`, `queryClose`, `close`, `stop`, `mode`, `priority`, `waitFor`, `complete`, `drafts`, `saveDraft`, `changes`, `openChange`, `diff`, `restorePreview`, `restoreApply`, `usage.answer`, `handover.*`, `transfer.*`, `reclaim`, `accounts.*`, `settings.*`, `components*`, `cards.*`, `notices.*`. Diff windows may call only the read/restore subset.
+
+## Shortcuts
+
+Ctrl+Enter send/queue (editor), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K finder, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first). Terminal: Ctrl+C copies when text is selected; app shortcuts are not passed to Claude.
+
+## Working on the UI
+
+`cd web; npx tsc --noEmit; node build.mjs` (add `--release` to minify). Visual check without the host: a harness HTML that defines a mock `window.chrome.webview` and loads `wwwroot/app.js` can be rendered with headless Edge (`msedge --headless=new --screenshot=…`).
+
+## Dialogs, menus and wording rules
+
+- `modal()` (`editor.ts`): `role=dialog`, `aria-modal`, Tab focus trap, focus returns to the opener on close (also via `dlg.remove()`). Pass `dirty: () => boolean` when the dialog holds typed text: an outside click is then ignored and Esc/× asks "Discard your text?". Esc calls the dialog's `requestClose`.
+- Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`). The title row's **More ▾** holds New session here, Show changes, Priority, Wait for another tab, handover/transfer/reclaim, access, pin, auto-resume, process start/stop, folder, details and Remove from list.
+- Remove from list (title-row menu or Sessions right-click) closes the tab and hides the session; the toast offers Undo, and Sessions › Removed lists them (opening one restores it via `reopenMission`).
+- User-facing wording: "session" (never "mission"), "Undo" for every rollback (prompt, change, block), destructive buttons name their object ("Remove account").
+- Icon-only buttons need an `aria-label`. Terminal screen reader output follows Settings › Appearance › Screen reader support (`screenReader`).
+- Unexpected host exceptions reach the UI only as "Something went wrong. Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
