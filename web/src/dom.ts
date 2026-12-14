@@ -96,6 +96,11 @@ export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
 
 export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
   closeMenu();
+  const fk = anchor.dataset.fk;
+  const back = () => {
+    const a = anchor.isConnected ? anchor : fk ? document.querySelector<HTMLElement>(`[data-fk="${CSS.escape(fk)}"]`) : null;
+    a?.focus();
+  };
   const items: HTMLButtonElement[] = [];
   const menu = h("div", { class: "ctx-menu", role: "menu" });
   for (const e of entries) {
@@ -105,7 +110,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
     const b = h("button", {
       class: "menu-btn" + (e.danger ? " danger-text" : ""), role: e.checked === undefined ? "menuitem" : "menuitemradio",
       "aria-checked": e.checked === undefined ? undefined : String(e.checked), tabindex: -1,
-      onclick: () => { closeMenu(); anchor.focus(); e.onClick(); },
+      onclick: () => { closeMenu(); back(); e.onClick(); },
     }, (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label, e.detail ? h("span", { class: "menu-detail" }, e.detail) : null) as HTMLButtonElement;
     items.push(b);
     menu.appendChild(b);
@@ -116,7 +121,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
     else if (ev.key === "ArrowUp") { items[(i - 1 + items.length) % items.length]?.focus(); ev.preventDefault(); }
     else if (ev.key === "Home") { items[0]?.focus(); ev.preventDefault(); }
     else if (ev.key === "End") { items[items.length - 1]?.focus(); ev.preventDefault(); }
-    else if (ev.key === "Escape" || ev.key === "Tab") { closeMenu(); anchor.focus(); ev.preventDefault(); ev.stopPropagation(); }
+    else if (ev.key === "Escape" || ev.key === "Tab") { closeMenu(); back(); ev.preventDefault(); ev.stopPropagation(); }
   });
   document.body.appendChild(menu);
   openMenuEl = menu;
@@ -132,4 +137,23 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
   };
   setTimeout(() => document.addEventListener("mousedown", off, true));
   new MutationObserver((_, obs) => { if (!menu.isConnected) { anchor.setAttribute("aria-expanded", "false"); obs.disconnect(); } }).observe(document.body, { childList: true });
+}
+
+export function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {
+  let left = ms;
+  let started = Date.now();
+  let timer = window.setTimeout(gone, left);
+  function gone() { el.remove(); onGone?.(); }
+  const pause = () => { if (timer) { clearTimeout(timer); timer = 0; left -= Date.now() - started; } };
+  const resume = () => { if (!timer && !el.matches(":hover") && !el.contains(document.activeElement)) { started = Date.now(); timer = window.setTimeout(gone, Math.max(1500, left)); } };
+  el.addEventListener("mouseenter", pause);
+  el.addEventListener("focusin", pause);
+  el.addEventListener("mouseleave", resume);
+  el.addEventListener("focusout", () => setTimeout(resume));
+}
+
+export function showToast(container: HTMLElement, text: string, kind = "info") {
+  const t = h("div", { class: `toast ${kind}`, role: kind === "failure" ? "alert" : "status" }, text);
+  container.appendChild(t);
+  autoDismiss(t, kind === "failure" ? 9000 : 4500);
 }

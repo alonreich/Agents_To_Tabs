@@ -54,6 +54,7 @@ export class PromptEditor {
           placeholder("Write the next instruction. Enter adds a line · Ctrl+Enter sends or queues · Ctrl+S saves"),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
+          EditorView.contentAttributes.of({ "aria-label": "Prompt" }),
           keymap.of([
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Mod-s", run: () => { this.save(true); return true; }, preventDefault: true },
@@ -117,7 +118,7 @@ export class PromptEditor {
       requestAnimationFrame(() => { this.view.scrollDOM.scrollTop = d.scroll; });
     }
     const ext = d.externalState === "conflict" ? " · Notepad++ conflict" : d.externalState === "synced" ? " · synced with Notepad++" : "";
-    this.setStatus((d.revision === d.savedRevision ? "Saved" : "Checkpointed") + ext + (d.backedUpUnsaved ? " · recovered after restart" : ""));
+    this.setStatus((d.revision === d.savedRevision ? "Saved" : "Autosaved") + ext + (d.backedUpUnsaved ? " · recovered after restart" : ""));
     if (d.externalState === "conflict") this.resolveConflict();
   }
 
@@ -226,10 +227,10 @@ export class PromptEditor {
   private async showHistory() {
     if (!this.draft) return;
     const r = await call<any[]>("draftHistory", { draftId: this.draft.id });
-    if (!r.ok || !r.data) return;
+    if (!r.ok || !r.data) { this.host.toast(r.error ?? "Draft history is not available.", "failure"); return; }
     const list = h("div", { class: "list" }, r.data.length === 0 ? "No saved revisions yet." : r.data.map((rev: any) =>
       h("div", { class: "row" },
-        h("span", { class: "muted" }, `#${rev.rev} · ${new Date(rev.at).toLocaleString()} · ${rev.deliberate ? "saved" : "checkpoint"}`),
+        h("span", { class: "muted" }, `#${rev.rev} · ${new Date(rev.at).toLocaleString()} · ${rev.deliberate ? "saved" : "autosave"}`),
         h("span", { class: "grow ellipsis" }, rev.text.split("\n")[0]),
         h("button", { onclick: () => { this.applying = false; this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: rev.text } }); dlg.remove(); } }, "Restore into editor"))));
     const dlg = modal("Draft history", list);
@@ -361,7 +362,12 @@ function confirmLeave(onDiscard: () => void) {
 
 export function modal(title: string, body: Node, opts: { wide?: boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
   const opener = document.activeElement as HTMLElement | null;
-  const close = () => { dlg.remove(); opts.onClose?.(); };
+  const close = () => {
+    const a = document.activeElement as HTMLElement | null;
+    if (a && box.contains(a)) a.blur();
+    dlg.remove();
+    opts.onClose?.();
+  };
   const requestClose = (fromBackdrop = false) => {
     if (!opts.dirty?.()) { close(); return; }
     if (!fromBackdrop) confirmLeave(close);

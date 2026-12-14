@@ -14,7 +14,7 @@ Source: `src/AgentsToTabs.App/` → `agentstotabs.exe` (WinExe, net11.0-windows,
 
 ## MainWindow
 
-Restores placement (recovering onto a visible monitor), hosts one WebView2 per active account profile (reloaded on account switch), closes to the tray when `CloseToTray` and a tray icon exist (otherwise minimizes, never hides unreachably), hides/restores child diff windows with it, and conceals diff windows of other accounts.
+Restores placement (recovering onto a visible monitor), hosts one WebView2 per active account profile (reloaded on account switch; `accounts.switch` and an account-switching `finder.open` first flush every open draft through `flushDrafts`, up to 3 s), closes to the tray when `CloseToTray` and a tray icon exist (otherwise minimizes, never hides unreachably), hides/restores child diff windows with it, and conceals diff windows of other accounts.
 
 ## WebHost.cs
 

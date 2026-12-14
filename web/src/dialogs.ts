@@ -196,7 +196,7 @@ export function confirmTurbo(): Promise<boolean> {
       h("p", null, "Turbo lets Claude act without asking: commands, edits and network access run immediately, limited only by your Windows account."),
       h("p", null, "Agents To Tabs still records changes, but it cannot undo external effects such as deleted files outside history, sent messages or installed software."),
       h("div", { class: "actions" },
-        h("button", { onclick: () => { dlg.remove(); resolve(false); } }, "Keep Project Mode"),
+        h("button", { onclick: () => { dlg.remove(); resolve(false); } }, "Cancel"),
         h("button", { class: "danger", onclick: () => { dlg.remove(); resolve(true); } }, "Turn on Turbo"))), { onClose: () => resolve(false) });
   });
 }
@@ -271,23 +271,24 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("span", null, "Start with Windows")),
       check("startMinimized", "Start minimized to the tray"),
       check("closeToTray", "Close to tray", "Running sessions continue. Use Exit in the tray menu to stop everything."),
-      check("restoreTabs", "Reopen my tabs when the app starts (applies at the next start)"),
+      check("restoreTabs", "Reopen tabs at start", "Applies at the next start."),
       check("autoResumeAfterRestart", "Resume eligible queues after a restart", "Off: interrupted work waits for you."),
-      select("defaultMode", "Default mode for new sessions", [["Project", "Project Mode (policy-enforced, not an OS sandbox)"], ["Restricted", "Restricted (Claude asks every time)"], ["Turbo", "Turbo (no prompts)"]]),
-      num("idleNavigateSeconds", "Switch to a tab that resumed after this much quiet time (0 = only suggest)", { min: 0, max: 120, unit: "s" }),
-      h("p", { class: "muted small" }, "It never switches while you type, select text or have a dialog open. \"Go now\" switches at once."),
+      select("defaultMode", "Default mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]]),
+      h("p", { class: "muted small" }, "Project: policy-enforced, not an OS sandbox. Restricted: Claude asks every time. Turbo: no prompts."),
+      num("idleNavigateSeconds", "Auto-switch to resumed tab after", { min: 0, max: 120, unit: "s" }),
+      h("p", { class: "muted small" }, "0 = only suggest. Never switches while you type or a dialog is open."),
       h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small" }, s.notepadPlusPlusPath ?? "Detected automatically")),
         h("button", { onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); dlg.remove(); openSettings(S, toast, "General"); } } }, "Choose…"),
         s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); dlg.remove(); openSettings(S, toast, "General"); } } }, "Detect automatically")),
     ],
     Usage: () => [
       check("usageDecisionsEnabled", "Ask before continuing near limits"),
-      num("fiveHourThreshold", "5-hour decision threshold", { min: 50, max: 99, unit: "%" }),
+      num("fiveHourThreshold", "Ask at (5-hour)", { min: 50, max: 99, unit: "%" }),
       num("fiveHourMinRemainingHours", "Minimum time left in the window", { min: 0, max: 5, step: 0.5, unit: "h" }),
-      num("weeklyThreshold", "Weekly decision threshold", { min: 50, max: 99.5, step: 0.5, unit: "%" }),
+      num("weeklyThreshold", "Ask at (weekly)", { min: 50, max: 99.5, step: 0.5, unit: "%" }),
       check("earlyHint90", "Show an early hint at 90%"),
-      num("staggerSeconds", "Seconds between queued starts", { min: 0, max: 60, unit: "s" }),
-      num("maxConcurrentStarts", "Maximum sessions starting at once", { min: 1, max: 10 }),
+      num("staggerSeconds", "Delay between starts", { min: 0, max: 60, unit: "s" }),
+      num("maxConcurrentStarts", "Max starts at once", { min: 1, max: 10 }),
       h("p", { class: "muted small" }, "Readings come from Claude Code's own status line. Subscription percentages appear after the first reply in a session."),
     ],
     Appearance: () => [
@@ -310,7 +311,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         }, (s.excludePatterns ?? []).join("\n"))),
         h("p", { class: "muted small" }, "One folder name per line. Secret files (.env, keys, credentials) are never recorded."),
         h("div", { class: "row" }, h("span", { class: "grow" }, `Removable data: ${bytes(d.used)} of ${bytes(d.limit)} · kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
-          h("button", { onclick: async () => { const r = await call<any>("cleanupNow"); toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed"); } }, "Clean up now")),
+          h("button", { onclick: async () => { const r = await call<any>("cleanupNow"); toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); } }, "Clean up now")),
         d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
         h("details", null, h("summary", null, "What is stored"),
           h("div", { class: "list small" }, ...(d.parts ?? []).map((p: any) => h("div", { class: "row", title: p.note ?? "" }, h("span", { class: "grow" }, p.name),
@@ -323,11 +324,13 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const r = await call<any>("data.summary");
       const d = r.data ?? {};
       const boxes: Record<string, HTMLInputElement> = {};
+      const labels: Record<string, string> = {};
       const opt = (key: string, label: string, detail: string) => {
         boxes[key] = h("input", { type: "checkbox" }) as HTMLInputElement;
+        labels[key] = label;
         return h("label", { class: "row check" }, boxes[key], h("div", null, h("strong", null, label), h("div", { class: "muted small" }, detail)));
       };
-      const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off" }) as HTMLInputElement;
+      const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off", "aria-label": "Confirmation" }) as HTMLInputElement;
       return [
         h("p", { class: "muted" }, `App data lives in ${d.root ?? ""}. Removing it never touches your project files or your regular Claude Code login.`),
         opt("history", "Change history", `${d.history?.changes ?? 0} saved changes, ${bytes(d.history?.bytes)} stored. Current file baselines and recovery copies are kept. Stop running sessions first.`),
@@ -339,9 +342,19 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           class: "danger", onclick: async () => {
             const categories = Object.keys(boxes).filter((k) => boxes[k].checked);
             if (!categories.length) { toast("Choose what to remove.", "failure"); return; }
-            const x = await call("data.remove", { categories });
-            toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
-            if (x.ok) { dlg.remove(); openSettings(S, toast, "Data"); }
+            const names = categories.map((k) => labels[k]);
+            const c = modal("Remove app data?", h("div", null,
+              h("p", null, "This deletes for good:"),
+              h("ul", null, ...names.map((n) => h("li", null, n))),
+              h("p", { class: "muted small" }, "Project files and sign-ins are not touched."),
+              h("div", { class: "actions" },
+                h("button", { class: "primary", onclick: () => c.remove() }, "Cancel"),
+                h("button", { class: "danger", onclick: async () => {
+                  c.remove();
+                  const x = await call("data.remove", { categories });
+                  toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
+                  if (x.ok) { dlg.remove(); openSettings(S, toast, "Data"); }
+                } }, names.length === 1 ? `Remove ${names[0].toLowerCase()}` : `Remove ${names.length} items`))));
           },
         }, "Remove selected")),
         h("h3", null, "Remove everything"),
@@ -375,12 +388,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp),
         h("h3", null, "Claude Code"),
         ...(c.claudeInstalls ?? []).map((i: any) => h("label", { class: "row" },
-          h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? "Claude Code selected" : x.error ?? ""); } }),
+          h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? "Claude Code selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); } }),
           h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
         h("div", { class: "actions" },
-          h("button", { onclick: async () => { const p = await call<string>("components.browseClaude"); if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? "Selected" : x.error ?? ""); } } }, "Choose another…"),
+          h("button", { onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? "Claude Code selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); } } }, "Choose another…"),
           h("button", { onclick: async () => { await call("components.recheck"); openSettings(S, toast, "Components"); dlg.remove(); } }, "Recheck"),
-          !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.message ?? x.error ?? ""); } }, "Install Claude Code (npm)")),
+          !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.ok ? x.message ?? "Installing Claude Code" : x.error ?? "Not installed", x.ok ? "info" : "failure"); } }, "Install Claude Code (npm)")),
         h("h3", null, "Capabilities"),
         ...(c.capabilities ?? []).map((k: any) => h("div", { class: "row" }, h("span", { class: k.available ? "dot ok" : "dot bad" }), h("span", { class: "grow" }, k.name), h("span", { class: "muted small" }, k.evidence))),
         (c.inherited?.length ?? 0) > 0 && h("h3", null, "Inherited from your Claude Code setup (read-only)"),
@@ -466,7 +479,7 @@ export function shortcutSheet(): Node {
     ["Ctrl+Enter", "Send or queue the prompt (editor only)"], ["Enter", "New line in the editor"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between editor and terminal"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+K", "Search sessions"], ["Esc", "Close the topmost dialog"], ["Ctrl+C (terminal, with selection)", "Copy"],
+    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Middle-click a tab", "Close it"], ["Right-click a tab", "Tab menu"], ["Esc", "Close the topmost dialog"], ["Ctrl+C (terminal, with selection)", "Copy"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
 }
@@ -499,7 +512,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
   let prepSeq = 0;
   const notesFor = (m: any) => {
     const n = m.notes ?? {};
-    const field = (label: string, value: string, rows = 3) => { const t = h("textarea", { rows, "aria-label": label }) as HTMLTextAreaElement; t.value = value; return [h("label", { class: "field" }, label, t), t] as const; };
+    const field = (label: string, value: string, rows = 3) => { const t = h("textarea", { rows, "aria-label": label }) as HTMLTextAreaElement; t.defaultValue = value; t.value = value; return [h("label", { class: "field" }, label, t), t] as const; };
     const [eo, eoT] = field("Expected outcome", n.expectedOutcome ?? "", 2);
     const [cc, ccT] = field("How to know it is done (one per line)", (n.completionCriteria ?? []).join("\n"));
     const [de, deT] = field("Decisions and reasons (one per line)", (n.decisions ?? []).join("\n"));
@@ -515,7 +528,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
           m.notes = { expectedOutcome: eoT.value, completionCriteria: lines(ccT), decisions: lines(deT), nextSteps: lines(nsT) };
           f.remove();
           prepare();
-        } }, "Save"))), { wide: true });
+        } }, "Save"))), { wide: true, dirty: () => [eoT, ccT, deT, nsT].some((t) => t.value !== t.defaultValue) });
   };
   const prepare = async () => {
     const mine = ++prepSeq;
@@ -547,7 +560,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
     warn, preview,
     h("h3", null, "Continuation text for another session or AI"), prompt,
     h("div", { class: "actions" },
-      h("button", { onclick: () => call("clipboard.write", { text: prompt.value }).then(() => toast("Copied")) }, "Copy continuation text"),
+      h("button", { onclick: () => call("clipboard.write", { text: prompt.value }).then((r) => toast(r.ok ? "Copied" : r.error ?? "Not copied", r.ok ? "success" : "failure")) }, "Copy continuation text"),
       Object.assign(saveBtn, {
         onclick: async () => {
           if (!plan) return;
@@ -559,7 +572,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
           onSaved?.();
         },
       })));
-  const dlg = modal("Handover checkpoint", body, { wide: true });
+  const dlg = modal("Handover", body, { wide: true });
   prepare();
 }
 
@@ -669,7 +682,7 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
         ...S.accounts.map((a: any) => h("div", { class: "small" }, h("strong", null, a.alias), " · ", a.billing, signInSteps(a)))),
       h("li", null, "Open a project folder and write the first instruction.")),
     h("div", { class: "note" },
-      h("strong", null, "Project Mode is the default. "),
+      h("strong", null, "Project mode is the default. "),
       "Claude may edit inside the project folder and run ordinary commands. Actions the app recognizes as elevation, system changes or writes outside the project are denied. ",
       "This is policy-enforced through Claude Code hooks, not an operating-system sandbox: a command the app cannot classify may still change files elsewhere, so keep backups of important folders."),
     h("p", { class: "muted small" }, "Notepad++ is optional. Drafts are saved on this PC and can be written offline; only sending needs Claude Code and a connection."),
@@ -707,17 +720,17 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
         h("span", { class: "badge" }, label(g)),
         h("span", { class: "grow ellipsis mono", title: g.target }, g.kind === "command" ? g.target.replace(/^mcp:/, "") : g.target),
         h("span", { class: "muted small", title: g.expires ? new Date(g.expires).toLocaleString() : "" }, g.until ?? ""),
-        h("button", { class: "danger", onclick: async () => { await call("grants.revoke", { projectId, grantId: g.id }); setTimeout(render, 250); } }, "Revoke"));
+        h("button", { class: "danger", onclick: async () => { const r = await call("grants.revoke", { projectId, grantId: g.id }); if (!r.ok) toast(r.error ?? "Not revoked", "failure"); setTimeout(render, 250); } }, "Revoke"));
     });
-    const folderIn = h("input", { type: "text", placeholder: "C:\\path\\to\\folder" }) as HTMLInputElement;
+    const folderIn = h("input", { type: "text", placeholder: "C:\\path\\to\\folder", "aria-label": "Folder" }) as HTMLInputElement;
     const folderWrite = h("input", { type: "checkbox" }) as HTMLInputElement;
     const folderScope = scopeSel(false);
     const hostIn = h("input", { type: "text", placeholder: "example.com or github.com/owner/repo", "aria-label": "Website or Git repository" }) as HTMLInputElement;
     const hostDir = h("select", { "aria-label": "Direction" }, h("option", { value: "download" }, "Download only"), h("option", { value: "send" }, "May send / upload")) as HTMLSelectElement;
     const hostScope = scopeSel(true);
-    const mcpIn = h("input", { type: "text", placeholder: "server name, e.g. github" }) as HTMLInputElement;
+    const mcpIn = h("input", { type: "text", placeholder: "server name, e.g. github", "aria-label": "Tool server name" }) as HTMLInputElement;
     put(body,
-      h("p", { class: "muted" }, `Project: ${t.fullPath}. In Project Mode Claude may only work inside this folder; anything below is also allowed. This is policy enforced by a hook, not an OS sandbox. Restricted Mode still asks you every time; Turbo ignores these lists.`),
+      h("p", { class: "muted" }, `Project: ${t.fullPath}. In Project mode Claude may only work inside this folder; anything below is also allowed. This is policy enforced by a hook, not an OS sandbox. Restricted mode still asks you every time; Turbo ignores these lists.`),
       h("h3", null, "Granted"),
       rows.length ? h("div", { class: "list" }, ...rows) : h("p", { class: "muted" }, "Nothing extra granted. Claude works only inside the project folder."),
       h("h3", null, "Add a folder"),
@@ -743,6 +756,23 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
   render();
 }
 
+export function saveCheckpoint(missionId: string, toast: Toast, viewId?: string, saved?: () => void) {
+  const name = h("input", { type: "text", maxlength: 80, placeholder: "Name, e.g. Before refactor", "aria-label": "Checkpoint name" }) as HTMLInputElement;
+  const save = async () => {
+    const r = await call<any>("checkpoint.create", { missionId, name: name.value, viewId });
+    toast(r.ok ? r.message ?? "Checkpoint saved" : r.error ?? "Not saved", r.ok ? "success" : "failure");
+    if (!r.ok) return;
+    ask.remove();
+    saved?.();
+  };
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  const ask = modal("Save a checkpoint", h("div", null,
+    h("p", null, "Saves every file this session changed, so you can go back to this point later. Kept as long as change history."),
+    name, h("div", { class: "actions" }, h("button", { onclick: () => ask.remove() }, "Cancel"),
+      h("button", { class: "primary", onclick: save }, "Save"))));
+  name.focus();
+}
+
 export async function openRestoreSet(missionId: string, toast: Toast, done: () => void, viewId?: string) {
   const sets = (await call<any>("restoreSets", { missionId })).data ?? { prompts: [], sessionFiles: 0, more: false, nextSkip: 0 };
   let checkpoints: any[] = (await call<any[]>("checkpoint.list", { missionId })).data ?? [];
@@ -756,24 +786,13 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
   const choice = (k: Sel["kind"], id: string | null, title: string, meta: string, disabled = false) => h("label", { class: "choice" + (same(k, id) ? " on" : "") + (disabled ? " muted" : "") },
     h("input", { type: "radio", name: "set", checked: same(k, id), disabled, onchange: () => { sel = { kind: k, id }; renderList(); load(); } }),
     h("div", { class: "grow" }, h("strong", null, title), h("div", { class: "muted small" }, meta)));
-  const saveCheckpoint = async () => {
-    const name = h("input", { type: "text", maxlength: 80, placeholder: "Name, e.g. Before refactor", "aria-label": "Checkpoint name" }) as HTMLInputElement;
-    const ask = modal("Save a checkpoint", h("div", null,
-      h("p", null, "Saves the current content of every file this session changed, so you can go back to exactly this point later. It is kept as long as change history (Settings › History)."),
-      name, h("div", { class: "actions" }, h("button", { onclick: () => ask.remove() }, "Cancel"),
-        h("button", { class: "primary", onclick: async () => {
-          const r = await call<any>("checkpoint.create", { missionId, name: name.value, viewId });
-          toast(r.ok ? r.message ?? "Checkpoint saved" : r.error ?? "Not saved", r.ok ? "success" : "failure");
-          if (!r.ok) return;
-          ask.remove();
-          checkpoints = (await call<any[]>("checkpoint.list", { missionId })).data ?? [];
-          renderList();
-        } }, "Save"))));
-    name.focus();
-  };
+  const saveCp = () => saveCheckpoint(missionId, toast, viewId, async () => {
+    checkpoints = (await call<any[]>("checkpoint.list", { missionId })).data ?? [];
+    renderList();
+  });
   const renderList = () => {
     clear(list);
-    list.appendChild(h("div", { class: "row" }, h("strong", { class: "grow" }, "Checkpoints"), h("button", { class: "link", onclick: saveCheckpoint }, "Save a checkpoint now")));
+    list.appendChild(h("div", { class: "row" }, h("strong", { class: "grow" }, "Checkpoints"), h("button", { class: "link", onclick: saveCp }, "Save a checkpoint now")));
     if (checkpoints.length === 0) list.appendChild(h("p", { class: "muted small" }, "No checkpoints yet."));
     for (const c of checkpoints)
       list.appendChild(choice("checkpoint", c.id, c.name, c.expired ? `Expired · its saved versions are no longer kept (${new Date(c.expires).toLocaleString()})` : `${new Date(c.at).toLocaleString()} · ${c.files.length} file(s)`, c.expired));

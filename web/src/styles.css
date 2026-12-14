@@ -430,3 +430,18 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(-
 
 .menu-btn .menu-detail { display: block; font-size: 11px; opacity: 0.75; white-space: normal; max-width: 34ch; }
 .priority-help { max-width: 40ch; }
+@media (min-height: 600px) {
+  .ed-host:has(.queue:not(:empty)), .ed-host:has(.cards:not(:empty)) { min-height: min(330px, calc(100% - 80px)); }
+  .ed-host:has(.queue:not(:empty)) .ed-extras, .ed-host:has(.cards:not(:empty)) .ed-extras { min-height: min(64px, 30%); }
+}
+.splitter-h:focus-visible, .splitter-v:focus-visible { background: var(--accent); outline-offset: 0; }
+:root, [data-theme="dark"] { --field-line: #718099; --tab-fg: var(--muted); }
+[data-theme="light"] { --field-line: #758398; --tab-fg: #44546a; }
+[data-theme="contrast"] { --field-line: #fff; --tab-fg: #fff; }
+input, textarea, select { border-color: var(--field-line); }
+.tab { color: var(--tab-fg); }
+.t-num { opacity: 1; }
+.bell .count { background: var(--danger); }
+[data-theme="light"] .warn-text, [data-theme="light"] .q-item.DeliveryUncertain { color: #8f5606; }
+button.icon, .t-close { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
+.t-close { width: 24px; height: 24px; }

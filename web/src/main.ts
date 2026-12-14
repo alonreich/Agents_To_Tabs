@@ -1,8 +1,8 @@
 import { call, on, send, setViewResolver } from "./bridge";
-import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry } from "./dom";
+import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast } from "./dom";
 import { TerminalView, setTerminalTheme } from "./terminal";
 import { PromptEditor, modal } from "./editor";
-import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, PRIORITY_HELP } from "./dialogs";
+import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -23,23 +23,8 @@ const toasts = h("div", { class: "toasts", "aria-live": "polite" });
 const drawer = h("aside", { class: "drawer hidden", id: "notifications-drawer", "aria-label": "Notifications" });
 app.append(header, tabsBar, banner, work, drawer, toasts);
 
-function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {
-  let left = ms;
-  let started = Date.now();
-  let timer = window.setTimeout(gone, left);
-  function gone() { el.remove(); onGone?.(); }
-  const pause = () => { if (timer) { clearTimeout(timer); timer = 0; left -= Date.now() - started; } };
-  const resume = () => { if (!timer && !el.matches(":hover") && !el.contains(document.activeElement)) { started = Date.now(); timer = window.setTimeout(gone, Math.max(1500, left)); } };
-  el.addEventListener("mouseenter", pause);
-  el.addEventListener("focusin", pause);
-  el.addEventListener("mouseleave", resume);
-  el.addEventListener("focusout", () => setTimeout(resume));
-}
-
 function toast(text: string, kind = "info") {
-  const t = h("div", { class: `toast ${kind}`, role: kind === "failure" ? "alert" : "status" }, text);
-  toasts.appendChild(t);
-  autoDismiss(t, kind === "failure" ? 9000 : 4500);
+  showToast(toasts, text, kind);
 }
 
 let pendingUndo: { el: HTMLElement; fn: () => void } | null = null;
@@ -107,7 +92,23 @@ function usageBar(label: string, pct: number | null | undefined, band: string, r
 
 let accMenu: HTMLElement | null = null;
 
-function closeAccMenu() { accMenu?.remove(); accMenu = null; }
+function closeAccMenu(refocus = false) {
+  accMenu?.remove();
+  accMenu = null;
+  if (refocus) header.querySelector<HTMLElement>('[data-fk="acc-switch"]')?.focus();
+}
+
+function accMenuKeys(e: KeyboardEvent) {
+  if (!accMenu) return;
+  const items = [...accMenu.querySelectorAll<HTMLElement>(".acc-item, .menu-btn")];
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  const go = (n: number) => { items[(n + items.length) % items.length]?.focus(); e.preventDefault(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); closeAccMenu(true); }
+}
 
 function openAccMenu(anchor: HTMLElement) {
   closeAccMenu();
@@ -124,11 +125,11 @@ function openAccMenu(anchor: HTMLElement) {
         a.attention > 0 && h("span", { class: "badge warn", style: { marginLeft: "6px" } }, `${a.attention} need you`)),
       h("span", { class: "acc-email" }, accountWho(a))),
     weeklyMeter(a));
-  accMenu = h("div", { class: "acc-menu", role: "menu", onkeydown: (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); closeAccMenu(); } }, style: { position: "fixed", top: `${r.bottom + 6}px`, left: `${r.left}px` } },
+  accMenu = h("div", { class: "acc-menu", role: "menu", onkeydown: accMenuKeys, style: { position: "fixed", top: `${r.bottom + 6}px`, left: `${r.left}px` } },
     ...S.accounts.map(item),
     h("div", { class: "sep" }),
-    h("button", { class: "menu-btn", onclick: () => { closeAccMenu(); openAddAccount(S, toast); } }, "+ Add account…"),
-    h("button", { class: "menu-btn", onclick: () => { closeAccMenu(); openSettings(S, toast, "Accounts"); } }, "Manage accounts…"));
+    h("button", { class: "menu-btn", role: "menuitem", onclick: () => { closeAccMenu(); openAddAccount(S, toast); } }, "+ Add account…"),
+    h("button", { class: "menu-btn", role: "menuitem", onclick: () => { closeAccMenu(); openSettings(S, toast, "Accounts"); } }, "Manage accounts…"));
   document.body.appendChild(accMenu);
   (accMenu.querySelector(".acc-item.on") as HTMLElement | null)?.focus();
   setTimeout(() => document.addEventListener("mousedown", function off(e) {
@@ -141,7 +142,7 @@ function accountSwitcher() {
   const acc = S.accounts.find((a: any) => a.id === S.activeAccountId);
   const attention = S.accounts.filter((a: any) => a.id !== S.activeAccountId).reduce((n: number, a: any) => n + (a.attention ?? 0), 0);
   return h("button", {
-    class: "acc-switch", "aria-haspopup": "menu", title: acc ? `${acc.alias} — ${accountWho(acc)}\nClick to switch account` : "Choose account",
+    class: "acc-switch", "aria-haspopup": "menu", "aria-expanded": String(!!accMenu), dataset: { fk: "acc-switch" }, title: acc ? `${acc.alias} — ${accountWho(acc)}\nClick to switch account` : "Choose account",
     style: acc ? { "--acc": acc.color } : undefined,
     onclick: (e: MouseEvent) => { if (accMenu) closeAccMenu(); else openAccMenu(e.currentTarget as HTMLElement); },
   },
@@ -216,8 +217,13 @@ function renderTabs() {
       style: { "--proj": projColor(t.projectId) },
       "aria-selected": t.viewId === activeViewId, title: `${t.fullPath}\n${t.title}\n${t.state}${i < 9 ? `\nCtrl+${i + 1}` : ""}`,
       onclick: () => activate(t.viewId),
-      onkeydown: (e: KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); activate(t.viewId); } },
+      onkeydown: (e: KeyboardEvent) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(t.viewId); }
+        else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); openMenu(e.currentTarget as HTMLElement, tabMenuItems(t)); }
+      },
       onauxclick: (e: MouseEvent) => { if (e.button === 1) { e.preventDefault(); smartClose(t.viewId); } },
+      oncontextmenu: (e: MouseEvent) => { e.preventDefault(); openMenu(e.currentTarget as HTMLElement, tabMenuItems(t)); },
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/view", t.viewId),
       ondragover: (e: DragEvent) => e.preventDefault(),
       ondrop: (e: DragEvent) => {
@@ -258,7 +264,7 @@ function focusActive() {
 
 async function smartClose(viewId: string) {
   const q = await call<any>("queryClose", { viewId });
-  if (!q.ok || !q.data) return;
+  if (!q.ok || !q.data) { toast(q.error ?? "This tab could not be closed.", "failure"); return; }
   if (!q.data.needsChoice) { await act("close", { viewId, choice: "auto" }); return; }
   const dlg = modal("This session still has work", h("div", null,
     h("p", null, q.data.queueCount > 0 ? `It has ${q.data.queueCount} queued message(s) that have not been sent yet.` : "Claude is working on a turn or waiting for you."),
@@ -298,7 +304,7 @@ function renderBanners() {
   } else if (u?.exhausted) banner.append(h("div", { class: "banner usage-decision", role: "alert" },
     h("div", { class: "grow" }, h("strong", null, "Usage limit reached"),
       h("div", null, (u.explanations?.[0] ?? "Claude refused new work for this account.") + " Sessions stay paused. They continue once a fresh reading shows allowance again."))));
-  else if (u?.hint90) banner.append(h("div", { class: "banner hint" }, "Usage is above 90%. Consider finishing or checkpointing long tasks."));
+  else if (u?.hint90) banner.append(h("div", { class: "banner hint" }, "Usage is above 90%. Consider finishing or handing over long tasks."));
   const rc = S.recovery;
   const rcKey = rc ? `${rc.unfinished}-${rc.queued}-${rc.uncertain}` : "";
   if (rc && rc.unfinished + rc.queued + rc.uncertain > 0 && recoveryKeptPaused !== rcKey) banner.append(h("div", { class: "banner recovery" },
@@ -346,8 +352,8 @@ function ensurePane(t: any): Pane {
   const peers = h("div", { class: "peers" });
   const changes = h("div", { class: "changes-list" });
   const side = h("aside", { class: "side" });
-  const splitter = h("div", { class: "splitter-h", title: "Drag to resize" });
-  const vsplit = h("div", { class: "splitter-v", title: "Drag to resize" });
+  const splitter = h("div", { class: "splitter-h", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "horizontal", "aria-label": "Resize editor" });
+  const vsplit = h("div", { class: "splitter-v", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize changes panel" });
   const left = h("div", { class: "left" }, termHost, splitter, edHost);
   const root = h("section", { class: "pane", dataset: { view: t.viewId } }, title, holds, h("div", { class: "pane-body" }, left, vsplit, side));
   p = { viewId: t.viewId, missionId: t.missionId, root, title, holds, termHost, edHost, queue, cards, side, changes, peers, term, editor, changeScope: "session", editingTitle: false };
@@ -365,7 +371,7 @@ function ensurePane(t: any): Pane {
         h("option", { value: "session" }, "This session"), h("option", { value: "project" }, "Whole project")),
       h("span", { class: "grow" }),
       h("button", { title: "Undo everything one prompt (or this whole session) changed, across all files", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane), t.viewId) }, "Undo or checkpoint…"),
-      h("button", { class: "icon", title: "Rescan the project for changes", "aria-label": "Rescan changes", onclick: () => { const cur = S.tabs.find((x: any) => x.viewId === t.viewId); if (cur) call("rescan", { projectId: cur.projectId }).then(() => loadChanges(pane)); } }, "↻"),
+      h("button", { class: "icon", title: "Rescan the project for changes", "aria-label": "Rescan changes", onclick: () => { const cur = S.tabs.find((x: any) => x.viewId === t.viewId); if (cur) act("rescan", { projectId: cur.projectId }).then(() => loadChanges(pane)); } }, "↻"),
       h("button", { class: "icon", title: "Hide changes", "aria-label": "Hide changes", onclick: () => { side.classList.add("hidden"); call("layout", { viewId: t.viewId, changesOpen: false }); renderTitle(pane, S.tabs.find((x: any) => x.viewId === t.viewId)); } }, "×")),
     peers, changes);
   work.appendChild(root);
@@ -384,6 +390,14 @@ function drag(handle: HTMLElement, move: (d: number) => void, end: () => void, a
     const up = () => { handle.removeEventListener("pointermove", mv); handle.removeEventListener("pointerup", up); end(); };
     handle.addEventListener("pointermove", mv);
     handle.addEventListener("pointerup", up);
+  });
+  handle.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 64 : 16;
+    const d = axis === "y" ? (e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0) : (e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0);
+    if (!d) return;
+    e.preventDefault();
+    move(d);
+    end();
   });
 }
 
@@ -424,8 +438,9 @@ async function loadChanges(p: Pane, older = false) {
     const label = c.kind === "gap" ? "History gap" : c.kind === "rename" ? `${c.oldPath} → ${c.path}` : c.path;
     p.changes.appendChild(h("div", {
       class: `change ${c.attribution} ${c.reviewed ? "reviewed" : ""}`, tabindex: 0, title: `${c.path}\n${c.evidence ?? ""}\n${new Date(c.at).toLocaleString()}`,
-      onclick: () => c.kind !== "gap" && call("openChange", { changeId: c.id, missionId: c.missionId ?? t.missionId }),
-      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && c.kind !== "gap") call("openChange", { changeId: c.id, missionId: c.missionId ?? t.missionId }); },
+      role: "button",
+      onclick: () => c.kind !== "gap" && openChange(c.id, c.missionId ?? t.missionId),
+      onkeydown: (e: KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && c.kind !== "gap") { e.preventDefault(); openChange(c.id, c.missionId ?? t.missionId); } },
     },
       h("span", { class: "c-time" }, new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
       h("span", { class: "c-path" }, h("bdi", null, label)),
@@ -443,6 +458,39 @@ async function loadChanges(p: Pane, older = false) {
   p.changes.scrollTop = scroll > 0 ? scroll + (p.changes.scrollHeight - anchorHeight) : 0;
 }
 
+async function openChange(changeId: number, missionId: string) {
+  const r = await call("openChange", { changeId, missionId });
+  if (!r.ok) toast(r.error ?? "This change could not be opened.", "failure");
+}
+
+function tabMenuItems(t: any): MenuEntry[] {
+  const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
+  return [
+    { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
+    { label: "Show changes", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
+    { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
+    "sep",
+    { heading: "Priority" },
+    ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
+    waitTargets.length > 0 && { heading: "Wait for another tab to finish" },
+    ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
+    "sep",
+    { label: "Handover…", onClick: () => openHandover(S, t, toast) },
+    { label: "Transfer ownership…", onClick: () => openTransfer(S, t, toast) },
+    t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) },
+    { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
+    { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
+    { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) },
+    t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
+      : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
+    { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
+    { label: "Session details", onClick: () => showDetails(t) },
+    "sep",
+    { label: "Close tab  Ctrl+W", onClick: () => smartClose(t.viewId) },
+    { label: "Remove from list", danger: true, onClick: () => removeFromList(t) },
+  ];
+}
+
 function renderTitle(p: Pane, t: any) {
   if (p.editingTitle) return;
   clear(p.title);
@@ -452,49 +500,26 @@ function renderTitle(p: Pane, t: any) {
     onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editTitle(p, t); } },
   }, t.title || "Untitled session");
   const modeTips: Record<string, string> = {
-    Restricted: "Restricted: Claude asks every time",
-    Project: "Project: project edits and safe commands allowed, risky actions denied (policy-enforced, not an OS sandbox)",
-    Turbo: "Turbo: no permission prompts",
+    Restricted: "Claude asks every time",
+    Project: "Project edits and safe commands allowed, risky actions denied. Policy-enforced, not an OS sandbox.",
+    Turbo: "No permission prompts",
   };
   const mirror = t.role === "Mirror";
   const mode = h("button", {
     class: `compact mode ${t.mode.toLowerCase()}`, "aria-haspopup": "menu", "aria-expanded": "false", dataset: { fk: "mode-" + t.viewId },
     "aria-label": `Permission mode: ${t.mode}.${t.protection ? " " + t.protection + "." : ""} Change mode`, disabled: mirror,
-    title: mirror ? "Take control to change the mode" : [t.protection, ...Object.values(modeTips)].filter(Boolean).join(" · "),
+    title: mirror ? "Take control to change the mode" : [t.protection, ...Object.entries(modeTips).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(" · "),
     onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, ["Restricted", "Project", "Turbo"].map((x) => ({
-      label: modeTips[x], checked: x === t.mode,
+      label: x, detail: modeTips[x], checked: x === t.mode,
       onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); },
     }))),
   }, `${t.mode} ▾`);
   const others = S.tabs.filter((x: any) => x.missionId !== t.missionId && x.projectId === t.projectId);
   const busy = t.runState === "Busy";
   const multiView = S.tabs.some((x: any) => x.missionId === t.missionId && x.viewId !== t.viewId);
-  const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
-  const menuItems = (): MenuEntry[] => [
-    { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
-    { label: "Show changes", onClick: () => { p.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
-    "sep",
-    { heading: "Priority" },
-    ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
-    waitTargets.length > 0 && { heading: "Wait for another tab to finish" },
-    ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
-    "sep",
-    { label: "Handover checkpoint…", onClick: () => openHandover(S, t, toast) },
-    { label: "Transfer ownership…", onClick: () => openTransfer(S, t, toast) },
-    t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) },
-    { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
-    { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
-    { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) },
-    t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
-      : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
-    { label: "Open project folder", onClick: () => call("openFolder", { projectId: t.projectId }) },
-    { label: "Session details", onClick: () => showDetails(t) },
-    "sep",
-    { label: "Remove from list", danger: true, onClick: () => removeFromList(t) },
-  ];
   const more = h("button", {
     class: "compact more", "aria-haspopup": "menu", "aria-expanded": "false", title: "Priority, waiting, handover and more", dataset: { fk: "more-" + t.viewId },
-    onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, menuItems()),
+    onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, tabMenuItems(t)),
   }, "More ▾");
   put(p.title,
     h("div", { class: "tr-left" },
@@ -507,7 +532,7 @@ function renderTitle(p: Pane, t: any) {
     mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
-    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc)" }, "Stop"),
+    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc in the terminal)" }, "Stop"),
     busy && !mirror && h("button", { dataset: { fk: "stopedit-" + t.viewId }, onclick: async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } }, title: "Interrupt and write a correction" }, "Stop & Edit"),
     t.status === "Open"
       ? h("button", { class: "ok", dataset: { fk: "complete-" + t.viewId }, disabled: mirror, title: "Mark session complete", onclick: () => completeMission(t) }, "✓ Complete")
@@ -581,14 +606,14 @@ function instructionsBlock(r: any): Node {
 async function showDetails(t: any) {
   const r = await call<any>("missionDetails", { missionId: t.missionId });
   const d = r.data;
-  if (!d) return;
+  if (!d) { toast(r.error ?? "Details are not available.", "failure"); return; }
   modal("Session details", h("div", null,
     h("table", { class: "kv" },
       ...[["Title", d.title], ["Project", d.project], ["Account", d.account], ["Conversation", d.conversationId ?? "not started"], ["Created", new Date(d.created).toLocaleString()], ["Last active", new Date(d.lastActive).toLocaleString()]]
         .map(([k, v]) => h("tr", null, h("th", null, k), h("td", null, v)))),
     instructionsBlock(await call<any>("instructions", { missionId: t.missionId })),
     h("h3", null, "Messages"),
-    h("div", { class: "list" }, ...d.queue.map((q: any) => h("div", { class: "row" }, h("span", { class: "badge" }, q.state), h("span", { class: "grow pre" }, q.text))))), { wide: true });
+    h("div", { class: "list" }, ...d.queue.map((q: any) => h("div", { class: "row" }, h("span", { class: "badge" }, queueStateLabel(q.state)), h("span", { class: "grow pre" }, q.text))))), { wide: true });
 }
 
 function renderQueue(p: Pane, t: any) {
@@ -597,7 +622,7 @@ function renderQueue(p: Pane, t: any) {
   p.queue.append(h("div", { class: "q-head" }, h("strong", null, `Queue · ${t.queue.length}`), h("span", { class: "muted small" }, t.waitReason ?? "")));
   t.queue.forEach((q: any, i: number) => {
     const row = h("div", { class: `q-item ${q.state}` },
-      h("span", { class: "badge" }, q.state === "DeliveryUncertain" ? "delivery unknown" : q.state.replace(/([A-Z])/g, " $1").trim().toLowerCase()),
+      h("span", { class: "badge" }, queueStateLabel(q.state)),
       h("span", { class: "grow ellipsis", title: q.preview }, q.preview));
     const mirror = t.role === "Mirror";
     if (q.state === "DeliveryUncertain") put(row,
@@ -605,7 +630,9 @@ function renderQueue(p: Pane, t: any) {
       h("button", { disabled: mirror, dataset: { fk: "q-resend-" + q.id }, onclick: () => act("resolveDelivery", { queueId: q.id, choice: "resend", viewId: t.viewId }) }, "Send again"),
       h("button", { disabled: mirror, dataset: { fk: "q-discard-" + q.id }, onclick: () => act("resolveDelivery", { queueId: q.id, choice: "discard", viewId: t.viewId }) }, "Discard"));
     else if (["Approved", "Draft", "Blocked"].includes(q.state)) put(row,
-      i > 0 && h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-up-" + q.id }, title: "Move up", "aria-label": `Move up: ${q.preview}`, onclick: () => { const ids = t.queue.map((x: any) => x.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; act("reorderQueue", { missionId: t.missionId, ids, viewId: t.viewId }); } }, "↑"),
+      i > 1 && h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-top-" + q.id }, title: "Move to top", "aria-label": `Move to top: ${q.preview}`, onclick: () => moveQueued(t, i, 0) }, "⤒"),
+      i > 0 && h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-up-" + q.id }, title: "Move up", "aria-label": `Move up: ${q.preview}`, onclick: () => moveQueued(t, i, i - 1) }, "↑"),
+      i < t.queue.length - 1 && h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-down-" + q.id }, title: "Move down", "aria-label": `Move down: ${q.preview}`, onclick: () => moveQueued(t, i, i + 1) }, "↓"),
       h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-edit-" + q.id }, title: "Edit", "aria-label": `Edit: ${q.preview}`, onclick: () => editQueued(t, q) }, "✎"),
       h("button", { class: "icon", disabled: mirror, dataset: { fk: "q-x-" + q.id }, title: "Remove from queue", "aria-label": `Remove from queue: ${q.preview}`, onclick: async () => {
         const r = await call<any>("cancelQueued", { queueId: q.id, viewId: t.viewId });
@@ -614,6 +641,17 @@ function renderQueue(p: Pane, t: any) {
       } }, "×"));
     p.queue.append(row);
   });
+}
+
+function moveQueued(t: any, from: number, to: number) {
+  const ids = t.queue.map((x: any) => x.id);
+  const [id] = ids.splice(from, 1);
+  ids.splice(to, 0, id);
+  act("reorderQueue", { missionId: t.missionId, ids, viewId: t.viewId });
+}
+
+export function queueStateLabel(state: string) {
+  return state === "DeliveryUncertain" ? "delivery unknown" : state.replace(/([A-Z])/g, " $1").trim().toLowerCase();
 }
 
 async function editQueued(t: any, q: any) {
@@ -739,8 +777,15 @@ function renderWork() {
 
 let drawerOpener: HTMLElement | null = null;
 
+function placeDrawer() {
+  drawer.style.top = `${Math.round(header.getBoundingClientRect().bottom)}px`;
+}
+
+window.addEventListener("resize", () => { if (!drawer.classList.contains("hidden")) placeDrawer(); });
+
 function openDrawer() {
   drawerOpener = document.activeElement as HTMLElement | null;
+  placeDrawer();
   drawer.classList.remove("hidden");
   renderDrawer();
   call("notices.read");
@@ -784,7 +829,7 @@ async function openFileLink(missionId: string, text: string, anchor?: HTMLElemen
     openMenu(anchor ?? document.body, [{ heading: `${d.path}: which change?` },
       ...d.choose.map((c: any) => ({
         label: `${new Date(c.at).toLocaleTimeString()} · +${c.added} −${c.removed}${c.latest ? " · latest" : ""}${c.attribution === "confirmed" ? "" : " · possibly this session"}`,
-        onClick: () => call("openChange", { changeId: c.id, missionId }),
+        onClick: () => openChange(c.id, missionId),
       }))]);
   }
 }
@@ -818,10 +863,10 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     case "recheck-provider": act("provider.recheck"); break;
     case "restore-recover": {
       const d = modal("Interrupted restore", h("div", null,
-        h("p", null, "Finish puts the remaining files to the restored version. Roll back puts the restored files back as they were. Files someone else changed since are never touched."),
+        h("p", null, "Finish puts the remaining files to the restored version. Undo puts the restored files back as they were. Files someone else changed since are never touched."),
         h("div", { class: "actions" },
           h("button", { onclick: () => d.remove() }, "Later"),
-          h("button", { onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: false }); if (r.ok) { toast(r.message ?? "Rolled back", "success"); d.remove(); } } }, "Roll back"),
+          h("button", { onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: false }); if (r.ok) { toast(r.message ?? "Undone", "success"); d.remove(); } } }, "Undo the partial restore"),
           h("button", { class: "primary", onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: true }); if (r.ok) { toast(r.message ?? "Finished", "success"); d.remove(); } } }, "Finish restore"))));
       break;
     }
@@ -916,7 +961,7 @@ function renderAllInner() {
   renderTabs();
   renderBanners();
   renderWork();
-  if (!drawer.classList.contains("hidden")) renderDrawer();
+  if (!drawer.classList.contains("hidden")) { placeDrawer(); renderDrawer(); }
 }
 
 on("state", (m) => {
@@ -1007,7 +1052,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.altKey && !ctrl && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); return; }
   if (document.querySelector(".modal-backdrop")) {
-    if (ctrl && (e.key === "Tab" || /^[1-9wtk]$/i.test(e.key))) { e.preventDefault(); e.stopPropagation(); }
+    if (ctrl && (e.key === "Tab" || /^[1-9wtk]$/i.test(e.key) || (e.shiftKey && e.key.toLowerCase() === "s"))) { e.preventDefault(); e.stopPropagation(); }
     return;
   }
   if (!ctrl || e.repeat || !S?.activeAccountId) return;
@@ -1015,6 +1060,7 @@ window.addEventListener("keydown", (e) => {
   const idx = tabs.findIndex((t: any) => t.viewId === activeViewId);
   const k = e.key.toLowerCase();
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
+  else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }
   else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && idx >= 0 && (e.target as HTMLElement)?.closest?.(".tabs")) {

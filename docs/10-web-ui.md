@@ -39,7 +39,7 @@ Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submi
 
 ## Shortcuts
 
-Ctrl+Enter send/queue (editor), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K finder, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first). Terminal: Ctrl+C copies when text is selected; app shortcuts are not passed to Claude.
+Ctrl+Enter send/queue (editor), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K finder, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first), Ctrl+Shift+S save a checkpoint, Alt+Z undo the last removal, right-click / ContextMenu / Shift+F10 on a tab opens the tab menu, middle-click closes a tab. Splitters are `role=separator` and resize with the arrow keys (Shift = bigger steps). Menus return focus to their opener by `data-fk` even after a re-render. Terminal: Ctrl+C copies when text is selected; app shortcuts are not passed to Claude.
 
 ## Working on the UI
 
@@ -48,8 +48,8 @@ Ctrl+Enter send/queue (editor), Ctrl+S save, F6 editor↔terminal, Ctrl+T/Ctrl+K
 ## Dialogs, menus and wording rules
 
 - `modal()` (`editor.ts`): `role=dialog`, `aria-modal`, Tab focus trap, focus returns to the opener on close (also via `dlg.remove()`). Pass `dirty: () => boolean` when the dialog holds typed text: an outside click is then ignored and Esc/× asks "Discard your text?". Esc calls the dialog's `requestClose`.
-- Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`). The title row's **More ▾** holds New session here, Show changes, Priority, Wait for another tab, handover/transfer/reclaim, access, pin, auto-resume, process start/stop, folder, details and Remove from list.
+- Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`). The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Show changes, Save checkpoint, Priority, Wait for another tab, handover/transfer/reclaim, access, pin, auto-resume, process start/stop, folder, details, Close tab and Remove from list. The permission-mode menu shows the plain names Restricted / Project / Turbo with a one-line detail each.
 - Remove from list (title-row menu or Sessions right-click) closes the tab and hides the session; the toast offers Undo, and Sessions › Removed lists them (opening one restores it via `reopenMission`).
-- User-facing wording: "session" (never "mission"), "Undo" for every rollback (prompt, change, block), destructive buttons name their object ("Remove account").
-- Icon-only buttons need an `aria-label`. Terminal screen reader output follows Settings › Appearance › Screen reader support (`screenReader`).
+- User-facing wording: "session" (never "mission"), "Undo" for every rollback (prompt, change, block, whole file, interrupted restore), "checkpoint" only for undo snapshots ("Handover…" for TASK-IN-PROGRESS.md, "Autosaved" for draft autosaves), destructive buttons name their object ("Remove account").
+- Icon-only buttons need an `aria-label` and are at least 24×24 px. Every request result is checked: failures show a `failure` toast, success text only on `ok`. Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus). Destructive Settings › Data removal asks in a confirm dialog that names the categories. Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`. Terminal screen reader output follows Settings › Appearance › Screen reader support (`screenReader`).
 - Unexpected host exceptions reach the UI only as "Something went wrong. Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.

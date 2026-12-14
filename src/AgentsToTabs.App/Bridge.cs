@@ -141,6 +141,8 @@ public sealed class Bridge : IDisposable
         lock (_flushes) _flushes.Remove(token);
     }
 
+    private Task FlushBeforeSwitchAsync() => _isMain ? FlushDraftsAsync(TimeSpan.FromSeconds(3)) : Task.CompletedTask;
+
     private void FlushAcknowledged(string token)
     {
         lock (_flushes) if (_flushes.Remove(token, out var t)) t.TrySetResult();
@@ -288,6 +290,7 @@ public sealed class Bridge : IDisposable
                 var switched = false;
                 if (target != _c.ActiveAccountId)
                 {
+                    await FlushBeforeSwitchAsync();
                     var swr = _c.SwitchAccount(target);
                     if (!swr.Ok) return swr;
                     switched = true;
@@ -411,6 +414,7 @@ public sealed class Bridge : IDisposable
                 if (E(a, "kind", AccountKind.Subscription) == AccountKind.ApiKey && Coordinator.ApiKeyProblem(SN(a, "apiKey")) is { } keyProblem) return OpResult.Fail(keyProblem);
                 return _c.AddAccount(E(a, "kind", AccountKind.Subscription), S(a, "alias"), SN(a, "apiKey"));
             case "accounts.switch":
+                if (S(a, "accountId") != _c.ActiveAccountId) await FlushBeforeSwitchAsync();
                 var sw = _c.SwitchAccount(S(a, "accountId"));
                 if (sw.Ok && _owner is MainWindow mw) await mw.OnAccountSwitched();
                 return sw;

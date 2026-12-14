@@ -6,6 +6,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- Easier, safer everyday use: typed handover notes and settings are no longer lost, switching accounts saves your drafts first, removing app data asks first, errors are always shown, the queue stays visible, tabs have a right-click menu, queued messages move up, down or to the top, Ctrl+Shift+S saves a checkpoint, and keyboard, contrast and screen reader support are better.
 - The prompt editor always keeps room for at least three lines (two in a very small window), even when a note or usage banner is open.
 - The app no longer jumps to another tab while it is minimized, in the background or while you resize, and only for tabs that can really continue.
 - Restoring several files no longer fails when antivirus or Windows Search briefly holds one of them.

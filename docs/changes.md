@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### UI/UX audit fixes (UX1-UX26)
+- Bridge flushes drafts before `accounts.switch`/switching `finder.open`; handover notes and Settings › Data use `dirty`/confirm modals; `modal()` blurs the focused field before close; every ignored `ok:false` now toasts a failure; `showToast`/`autoDismiss` moved to `dom.ts` for the diff page; `tabMenuItems()` shared by More ▾ and tab right-click; `saveCheckpoint()` exported (Ctrl+Shift+S); queue ⤒/↑/↓ via `moveQueued`; `queueStateLabel()`; keyboard splitters; menu focus return by `data-fk`; account menu arrow keys; `--field-line`/`--tab-fg` tokens, 24 px icon targets; queue room via `:has()`; drawer placed under the header; wording: Handover…, Autosaved, Undo whole file, Undo the partial restore, plain mode names, shorter Settings labels. Renderer checks UX1-UX26 added.
+
 ### R2 audit, ninth increment (R2-06, R2-43 to R2-50)
 - R2-06: `Domain/RequestSchema` (required string ids per request, checked before `Handle`); bridge drops replies whose request began under another account (`stale: true`).
 - R2-43/44: `.editor` min-height 144 px (120 px under 500 px height), `.ed-host` min 170 px; renderer checks for readable lines (computed line height and padding) and horizontal overflow at three sizes.

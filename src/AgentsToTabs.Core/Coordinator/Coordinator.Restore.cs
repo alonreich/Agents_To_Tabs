@@ -201,7 +201,7 @@ public sealed partial class Coordinator
                     Headline = "Restore was interrupted",
                     Sentence = $"{restored} of {j.Steps.Count} file(s) were restored before the app closed." +
                                (elsewhere.Count > 0 ? $" Changed by someone else since, kept as they are: {string.Join(", ", elsewhere)}." : "") +
-                               " Sessions in this project wait until you choose Finish or Roll back.",
+                               " Sessions in this project wait until you choose Finish or Undo.",
                     ActionLabel = "Decide", Action = "restore-recover:" + j.Id,
                 });
             }
