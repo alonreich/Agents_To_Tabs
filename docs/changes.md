@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1519.0] - 2026-12-15
 - Rebuild `openFinder` as a card gallery (all accounts, 10 per page, Show more) with lazy `finder.summary` (`Coordinator.SessionSummary`/`SummaryFrom`, unscoped, main window only, required `kind`/`id`); drop filter chips, account select and the priority/mode panel; `newSession` failures carry `ownerId`/`ownerPath` for a start-with-owner dialog.
 - `SetMode` stores a non-Turbo mode as `Settings.DefaultMode`.
 - UX audit fixes: usage banner Wait for reset and Details, lasting `announce()` live regions instead of rebuilt `role=alert`/`status`, modal focus return by `data-fk`, no-op Wait link removed, Settings wording, Storage text moved to help, Start with Windows built with `check()`.

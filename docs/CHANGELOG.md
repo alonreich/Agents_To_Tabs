@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1519.0] - 2026-12-15
 - Sessions (Ctrl+T) is now a gallery of your 10 newest sessions from all accounts, with the last lines of each one. *+ New session* starts right after you pick a folder.
 - A folder that belongs to another account now offers to start the session with that account instead of stopping you.
 - New sessions use the permission mode you picked last (Project by default; Turbo is never remembered).
