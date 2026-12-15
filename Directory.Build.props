@@ -3,7 +3,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>26.12.1517.0</Version>
+    <Version>26.12.1518.0</Version>
     <Company>Agents To Tabs</Company>
     <Product>Agents To Tabs</Product>
     <Copyright>Personal build</Copyright>

@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1518.0] - 2026-12-15
 - Compare two GitHub dates and use a hash-pinned, isolated runner SDK with a bounded OAuth timestamp offset when needed. Keep the five-minute assertion lifetime.
 - Check clock skew before runner registration and recover interrupted offline one-job registrations.
 - Handle pending GitHub workflows with queued jobs and isolate Windows signature checks from PowerShell Core module paths.
