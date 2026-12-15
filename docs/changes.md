@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Automate commit-specific self-hosted CI, verified MSI-only publication to the downloads repository and anonymous SHA-256 verification in build.cmd.
+
 ## [v26.12.1517.0] - 2026-12-15
 - Require the private Windows offline suite on a self-hosted GitHub Actions runner before release and keep the signing thumbprint local.
 - Added opt-in `-IncludeLive` to both test entry points. CLI sessions use the freshly built hook, temporary home directories, an environment allowlist and a local fake API. Test transcripts stay in memory.

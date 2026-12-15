@@ -1,0 +1,53 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {repositories, trustedRun, distribute} from '../build/official.mjs'
+
+test('only the private source can receive git pushes', () => {
+  const source = {id:1496388528,private:true,visibility:'private',clone_url:'source'}
+  const pub = {id:1498100163,private:false,visibility:'public'}
+  repositories(source,pub,'source','source')
+  assert.throws(() => repositories(source,pub,'source','public'))
+  assert.throws(() => repositories({...source,private:false},pub,'source','source'))
+  assert.throws(() => repositories(source,{...pub,id:123},'source','source'))
+})
+
+test('CI must be the exact main commit in the source repository', () => {
+  const job = {head_branch:'main',head_sha:'abc',head_repository:{id:2},path:'.github/workflows/ci.yml',event:'push'}
+  assert.ok(trustedRun(job,'abc',2))
+  assert.ok(!trustedRun(job,'old',2))
+  assert.ok(!trustedRun(job,'abc',3))
+  for (const change of [{event:'pull_request'},{head_branch:'other'},{path:'other'}]) {
+    assert.ok(!trustedRun({...job,...change},'abc',2))
+  }
+})
+
+const asset = {name:'Agents_To_Tabs.msi',state:'uploaded',digest:'sha256:good'}
+const draft = {tag_name:'v1',target_commitish:'6ddfe79e1cfd384167e4e5bd3c05fecb0a201c51',body:'notes',draft:true,assets:[]}
+
+test('a new public release goes through a verified draft and retry is read only', async () => {
+  let state
+  const calls = []
+  const api = {
+    read: () => state,
+    create() { calls.push('draft'); state = {...draft} },
+    upload() { calls.push('upload'); state.assets = [asset] },
+    promote() { calls.push('publish'); state.draft = false }
+  }
+  for (const readonly of [false,false,true]) assert.equal(await distribute(api,'v1','good','notes',readonly),asset)
+  assert.deepEqual(calls,['draft','upload','publish'])
+})
+
+test('an interrupted upload resumes without replacing an asset', async () => {
+  const state = {...draft,assets:[asset]}
+  const api = {read:()=>state,promote(){ state.draft = false }}
+  assert.equal(await distribute(api,'v1','good','notes',false),asset)
+})
+
+test('wrong digest, extra files, unexpected draft and read-only mode cannot publish', async () => {
+  let publishes = 0
+  for (const change of [{assets:[asset,asset]},{assets:[{...asset,name:'source.zip'}]},{assets:[{...asset,digest:'sha256:wrong'}]},{body:'changed'},{target_commitish:'private'},{tag_name:'v2'},{prerelease:true},{}]) {
+    const api = {read:()=>({...draft,assets:[asset],...change}),promote(){ publishes++ }}
+    await assert.rejects(distribute(api,'v1','good','notes',!Object.keys(change).length))
+  }
+  assert.equal(publishes,0)
+})

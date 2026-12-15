@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Each new installer is checked against its signed private build before it appears on the downloads page.
+
 ## [v26.12.1517.0] - 2026-12-15
 - The installer is signed with a self-signed certificate. Windows may show an unknown publisher warning.
 - The app now waits for the Live changes window to close before confirming the request.

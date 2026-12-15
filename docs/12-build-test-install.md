@@ -6,9 +6,11 @@
 
 ## Private CI and signing
 
-Pushes to main queue the Windows offline suite. Register a trusted ephemeral Windows x64 GitHub Actions runner with the extra label `agents-to-tabs` for each job, including the release commit. Check the queued workflow and commit before starting it. The runner needs the prerequisites above, Edge and Python Playwright. The workflow restores dependencies and runs the offline suite without uploading artifacts. No hosted runner is used.
+Pushes to main queue the Windows offline suite. On the release PC, `build.cmd` checks the clean pushed main commit and starts the installed one-job GitHub Actions runner in `%LOCALAPPDATA%\ATT-CI-2.339.0` when needed. Keep the runner installation there unregistered between jobs. It needs Edge and Python Playwright in addition to the prerequisites above. Each registration uses a commit-specific label. Only run trusted main commits. The workflow restores dependencies and runs the offline suite without uploading artifacts. No hosted runner is used. Run `node build/official.mjs --ci-only` to service main without releasing.
 
-Keep the signing key in the current user's Personal certificate store. Put its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`. The self-signed certificate does not establish public trust. Keep the source repository private. After the private release, publish only the signed MSI and user notes with its verified SHA-256 in the separate public downloads repository.
+Keep the signing key in the current user's Personal certificate store. Put its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`. The self-signed certificate does not establish public trust. After the signed private release, the launcher checks CI on the version commit and compares the MSI version, signer, timestamp and hash with the private release. Only the MSI and generated download instructions with the checksum go to the public repository. Its tag targets the pinned README commit. The launcher checks the draft digest before publication and downloads anonymously to verify it afterward.
+
+If publication is interrupted, keep the signed MSI and rerun `build.cmd` on the same tagged commit. Conflicting assets or changed repository identities stop the process. Run `node build/official.mjs --verify` to check the existing version and local MSI without publishing. The private build log covers the inner builder. Check the final launcher exit code and public verification message for the complete result.
 
 ## Commands
 
