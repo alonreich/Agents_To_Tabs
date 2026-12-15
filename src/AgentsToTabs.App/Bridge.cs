@@ -74,7 +74,7 @@ public sealed class Bridge : IDisposable
         Post(new { t = "state", data = _isMain ? _c.Snapshot() : ThemeOnly() });
     }
 
-    private object ThemeOnly() => new { settings = new { theme = _c.Settings.Theme } };
+    private object ThemeOnly() => new { settings = new { theme = _c.Settings.Theme, reducedMotion = _c.Settings.ReducedMotion } };
 
     private bool ForActiveAccount(string runId) => _c.ActiveAccountId is { } acc && _c.RunAccount(runId) == acc;
 
@@ -441,7 +441,7 @@ public sealed class Bridge : IDisposable
                     files = cpItems.Select(i => new
                     {
                         path = i.Path, i.Preview.CanApply, i.Preview.Reason, i.Preview.CurrentHash, i.Preview.Scope,
-                        lines = i.Preview.Scope is "none" ? [] : LineDiff.Compute(i.Preview.Current, i.Preview.Proposed).Lines.Where(l => l.Op != LineOp.Equal).Take(400).Select(l => new { op = l.Op.ToString(), l.Text }).ToList(),
+                        lines = i.Preview.Scope is "none" ? [] : LineDiff.Compute(i.Preview.Current, i.Preview.Proposed).Lines.Where(l => l.Op != LineOp.Equal).Select(l => new { op = l.Op.ToString(), l.Text }).ToList(),
                     }).ToList(),
                 };
             }

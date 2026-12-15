@@ -3,7 +3,7 @@ import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDism
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
-import { openSignIn, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -212,7 +212,7 @@ function renderHeader() {
   header.append(
     h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
       onclick: () => act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }) }, isDark ? "☀" : "☾"),
-    h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Open, search or start sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Sessions"),
+    h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Sessions"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
 }
@@ -321,7 +321,7 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", "aria-label": `Close tab ${t.number}`, onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabsBar.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "Open or start a session (Ctrl+T)", "aria-label": "Open or start a session", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "New session", "aria-label": "New session", onclick: () => startSession(S, toast, focusActive) }, "+"));
   tabsBar.ondblclick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
     if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
@@ -675,7 +675,7 @@ function openModelPicker(t: any) {
     models.length === 0 && h("p", { class: "muted small" }, "The list appears once Claude Code has started in this tab."),
     list,
     h("div", { class: "row" }, custom, h("button", { onclick: () => { if (custom.value.trim()) pick(custom.value.trim()); } }, "Use")),
-    h("p", { class: "muted small" }, "Applies now if the session is running, and to every later start of this session.")));
+    h("p", { class: "muted small" }, "Applies now if the session is running, and to every later start of this session.")), { dirty: () => !!custom.value });
 }
 
 async function toggleLive(t: any) {
@@ -698,11 +698,7 @@ function tabMenuItems(t: any): MenuEntry[] {
     if (a) requestAnimationFrame(() => openMenu(a, entries));
   };
   return [
-    { label: "New session here", onClick: async () => {
-      const mode = String(S.settings?.defaultMode ?? "Project");
-      if (mode.toLowerCase() === "turbo" && !(await confirmTurbo())) return;
-      act("newSession", { folder: t.fullPath, priority: "Normal", mode });
-    } },
+    { label: "New session here  Ctrl+N", onClick: () => startSession(S, toast, focusActive, t.fullPath) },
     { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     audioNotes()
       ? { label: t.memo ? "My memo ›" : "Record a memo for myself  Ctrl+Shift+N", detail: t.memo ? clock(t.memo.seconds) : undefined, onClick: () => { if (!t.memo) { void startMemo(t); return; } const a = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (a) requestAnimationFrame(() => memoMenu(t, a)); } }
@@ -1094,7 +1090,13 @@ export function queueStateLabel(state: string) {
 
 async function editQueued(t: any, q: any) {
   const d = await call<any>("missionDetails", { missionId: t.missionId });
-  const full = d.data?.queue.find((x: any) => x.id === q.id)?.text ?? q.preview;
+  const full = d.data?.queue?.find((x: any) => x.id === q.id)?.text;
+  if (!d.ok || typeof full !== "string") {
+    const retry = modal("Could not load the queued message", h("div", null,
+      h("p", { role: "alert" }, d.error ?? "This message may have left the queue."),
+      h("button", { class: "primary", onclick: () => { retry.remove(); void editQueued(t, q); } }, "Retry")));
+    return;
+  }
   const ta = h("textarea", { class: "mono", rows: 10 }) as HTMLTextAreaElement;
   ta.value = full;
   ta.setAttribute("aria-label", "Queued message");
@@ -1201,7 +1203,7 @@ function renderWork() {
       h("h2", null, "No open sessions"),
       h("p", null, "Pick up a recent session, or start a new one in a project folder."),
       recent,
-      h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Open or start a session  ·  Ctrl+T"),
+      h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Sessions  ·  Ctrl+T"),
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
         h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
@@ -1565,14 +1567,18 @@ window.addEventListener("keydown", (e) => {
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
   else if (k === "n" && e.shiftKey) { if (activeViewId) noteShortcut(activeViewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
+  else if (k === "n" && !e.altKey && activeTab()) { e.preventDefault(); void startSession(S, toast, focusActive, activeTab().fullPath); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, toastAction); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }
-  else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && idx >= 0 && (e.target as HTMLElement)?.closest?.(".tabs")) {
+  else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.target as HTMLElement)?.closest?.(".tab")) {
+    const focused = (e.target as HTMLElement).closest<HTMLElement>(".tab");
+    const idx = tabs.findIndex((t: any) => "tab-" + t.viewId === focused?.dataset.fk);
+    if (idx < 0) return;
     const to = idx + (e.key === "ArrowLeft" ? -1 : 1);
     if (to >= 0 && to < tabs.length) {
       const ids = tabs.map((x: any) => x.viewId);
       [ids[idx], ids[to]] = [ids[to], ids[idx]];
-      call("reorder", { viewIds: ids }).then(() => requestAnimationFrame(() => (tabsBar.querySelectorAll<HTMLElement>(".tab")[to])?.focus()));
+      void act("reorder", { viewIds: ids });
     }
     e.preventDefault();
   }

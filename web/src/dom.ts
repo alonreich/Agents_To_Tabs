@@ -5,6 +5,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | 
   const el = document.createElement(tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("aria-") && typeof v === "boolean") { el.setAttribute(k, String(v)); continue; }
       if (v === undefined || v === null || v === false) continue;
       if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === "class") el.className = v;
@@ -168,4 +169,22 @@ export function showToast(container: HTMLElement, text: string, kind = "info") {
   const t = h("div", { class: `toast ${kind}${loud ? "" : " quiet"}`, role: loud ? "alert" : "status" }, text);
   container.appendChild(t);
   autoDismiss(t, loud ? 9000 : 2500);
+}
+
+export function changePreview(lines: { op: string; text: string }[]) {
+  const box = h("div", { class: "diff small-diff" });
+  const changed = lines.filter((l) => l.op !== "Equal");
+  let offset = 0;
+  const more = h("button", { class: "link", onclick: () => appendPage(true) });
+  function appendPage(focus: boolean) {
+    const rows = changed.slice(offset, offset + 400).map((l) =>
+      h("div", { class: "dl " + l.op.toLowerCase() }, h("span", { class: "sig" }, l.op === "Insert" ? "+" : "−"), h("span", { class: "code" }, l.text)));
+    box.append(...rows);
+    offset += rows.length;
+    more.hidden = offset >= changed.length;
+    more.textContent = "Show more (" + offset + " of " + changed.length + " changed lines shown)";
+    if (focus && rows.length) { rows[0].tabIndex = -1; rows[0].focus(); }
+  }
+  appendPage(false);
+  return h("div", null, box, more);
 }

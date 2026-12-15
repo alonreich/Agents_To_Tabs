@@ -1,5 +1,5 @@
 import { call, on } from "./bridge";
-import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural } from "./dom";
+import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural, changePreview } from "./dom";
 import { modal } from "./editor";
 
 export type Toast = (text: string, kind?: string) => void;
@@ -177,6 +177,25 @@ function summaryFor(it: any): Promise<string | null> {
   return p;
 }
 
+let creating = false;
+export async function startSession(S: any, toast: Toast, opened: () => void, folder?: string, initial?: string) {
+  if (creating) return;
+  creating = true;
+  try {
+    if (!folder) {
+      const f = await call<string>("pickFolder", { initial: initial ?? null });
+      if (!f.ok || !f.data) { if (f.error) toast(f.error, "failure"); return; }
+      folder = f.data;
+    }
+    const mode = String(S.settings?.defaultMode ?? "Project");
+    if (mode.toLowerCase() === "turbo" && !(await confirmTurbo())) return;
+    const r = await call("newSession", { folder, priority: "Normal" });
+    if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
+    if (r.message) toast(r.message, "info");
+    opened();
+  } finally { creating = false; }
+}
+
 export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (text: string, label: string, fn: () => void) => void) {
   const PAGE = 10;
   let filter = "all";
@@ -282,15 +301,28 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     more.hidden = shown >= all.length;
   };
   results.addEventListener("scroll", () => { if (results.scrollTop + results.clientHeight > results.scrollHeight - 60) showMore(); });
+  let searchId = 0;
   const search = debounce(async () => {
+    const id = ++searchId;
+    results.setAttribute("aria-busy", "true");
     const r = await call<any>("finder.search", { query: input.value, filter });
-    if (!r.ok || !r.data) return;
+    if (id !== searchId || !dlg.isConnected) return;
+    results.setAttribute("aria-busy", "false");
+    if (!r.ok || !r.data) {
+      all = [];
+      clear(recent);
+      more.hidden = true;
+      input.removeAttribute("aria-activedescendant");
+      clear(results).append(h("div", { role: "alert" }, r.error || "Could not load sessions.",
+        h("button", { onclick: () => { input.focus(); search(); search.flush(); } }, "Retry")));
+      return;
+    }
     all = r.data.results; sel = 0; shown = PAGE;
     if (filter === "all" && !input.value) renderRecent();
     render();
     results.scrollTop = 0;
   }, 120);
-  input.addEventListener("input", () => search());
+  input.addEventListener("input", () => { searchId++; all = []; clear(results); more.hidden = true; markSel(); search(); });
   const columns = () => {
     const cards = [...results.querySelectorAll<HTMLElement>(".finder-row")];
     const top = cards[0]?.offsetTop;
@@ -332,29 +364,13 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     dlg?.querySelectorAll<HTMLButtonElement>(".finder-start, .recent-folders button").forEach((b) => { b.disabled = on; });
     dlg?.setAttribute("aria-busy", String(on));
   };
-  const begin = async (folder: string) => {
-    if (String(S.settings?.defaultMode ?? "").toLowerCase() === "turbo" && !(await confirmTurbo())) return;
-    const r = await call<any>("newSession", { folder, priority: "Normal" });
-    if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
-    if (r.message) toast(r.message, "info");
-    dlg.remove();
-    onOpened();
-  };
-  const startIn = async (folder: string) => {
+  const startIn = async (folder?: string) => {
     if (starting) return;
     busy(true);
-    try { await begin(folder); } finally { busy(false); }
+    try { await startSession(S, toast, () => { dlg.remove(); onOpened(); }, folder, recentFolders()[0]); }
+    finally { busy(false); }
   };
-  const newSession = async () => {
-    if (starting) return;
-    busy(true);
-    try {
-      const f = await call<string>("pickFolder", { initial: recentFolders()[0] ?? null });
-      if (!f.ok || !f.data) return;
-      await begin(f.data);
-    } finally { busy(false); }
-  };
-  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: newSession }, "+ New session");
+  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "+ New session");
   const dlg = modal("Sessions", h("div", { class: "finder" },
     h("div", { class: "finder-bar" }, startBtn, input),
     recent,
@@ -406,7 +422,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
   const canNext = () => step === 2 ? alias.value.trim().length > 0 && (kind !== "ApiKey" || keyOk()) : true;
   const renderNav = () => {
     clear(nav);
-    if (step > 1) nav.append(h("button", { onclick: () => { step--; render(); } }, "Back"));
+    if (step > 1) nav.append(h("button", { disabled: busy, onclick: () => { step--; render(); } }, "Back"));
     nav.append(h("span", { class: "grow" }));
     if (step === 2) nav.append(h("button", { class: "primary", disabled: !canNext() || busy, dataset: { fk: "wizard-next" }, onclick: finish }, kind === "Subscription" ? "Next: sign in" : "Add account"));
   };
@@ -440,26 +456,48 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
     if (!canNext() || busy) return;
     busy = true;
     renderNav();
+    alias.readOnly = key.readOnly = true;
     const r = await call("accounts.add", { kind, alias: alias.value.trim(), apiKey: kind === "ApiKey" ? key.value.trim() : null });
+    if (!r.ok) {
+      busy = false;
+      alias.readOnly = key.readOnly = false;
+      if (key.type === "text") body.querySelector<HTMLButtonElement>(".reveal")?.click();
+      toast(r.error ?? "Could not add", "failure");
+      renderNav();
+      return;
+    }
     key.value = "";
-    busy = false;
-    if (!r.ok) { toast(r.error ?? "Could not add", "failure"); renderNav(); return; }
     const id = r.resultId;
-    if (id) await call("accounts.switch", { accountId: id });
-    dlg.remove();
-    done?.();
-    const added = { id, alias: alias.value.trim(), kind };
-    if (kind === "Subscription") openSignIn(added, toast);
-    else if (kind === "ExistingLogin") {
-      const st = await call<any>("accounts.authStatus", { accountId: id });
-      if (st.ok && st.data?.loggedIn) toast(`${added.alias} is ready${st.data.email ? " · " + st.data.email : ""}.`, "success");
-      else openSignIn(added, toast);
-    } else toast(`${added.alias} is ready. The key is checked when the first session starts.`, "success");
+    if (!id) { dlg.remove(); toast("Account added. Select it in Settings.", "info"); return; }
+    const activate = async () => {
+      if (!dlg.isConnected) return;
+      const switched = await call("accounts.switch", { accountId: id });
+      if (!switched.ok) {
+        step = 3;
+        clear(body).append(h("p", { role: "alert" }, "Account added, but switching failed. " + (switched.error ?? "")),
+          h("button", { class: "primary", onclick: (e: MouseEvent) => { (e.currentTarget as HTMLButtonElement).disabled = true; void activate(); } }, "Retry switch"));
+        body.querySelector("button")?.focus();
+        return;
+      }
+      await ready();
+    };
+    const ready = async () => {
+      dlg.remove();
+      done?.();
+      const added = { id, alias: alias.value.trim(), kind };
+      if (kind === "Subscription") openSignIn(added, toast);
+      else if (kind === "ExistingLogin") {
+        const st = await call<any>("accounts.authStatus", { accountId: id });
+        if (st.ok && st.data?.loggedIn) toast(`${added.alias} is ready${st.data.email ? " · " + st.data.email : ""}.`, "success");
+        else openSignIn(added, toast);
+      } else toast(`${added.alias} is ready. The key is checked when the first session starts.`, "success");
+    };
+    await activate();
   }
   body.append(steps, content, nav);
   body.addEventListener("keydown", (e) => { if (e.key === "Enter" && step === 2 && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); void finish(); } });
   render();
-  const dlg = modal("Add an account", body, { dirty: () => step > 1 && (key.value !== "" || alias.value.trim() !== suggested[kind]) });
+  const dlg = modal("Add an account", body, { dirty: () => step !== 3 && (key.value !== "" || (step === 2 && alias.value.trim() !== suggested[kind])), onClose: () => { key.value = ""; } });
 }
 
 let lastSettingsSection = "General";
@@ -535,7 +573,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     const hid = help ? nid("h") : undefined, cid = nid("c");
     return h("div", { class: "row check" + (opts.disabled ? " is-disabled" : "") },
       h("input", { type: "checkbox", id: cid, checked: opts.checked ?? !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
-        onchange: async (e: any) => { const on = e.target.checked; const change = opts.patch ? opts.patch(on) : { [name]: on }; Object.assign(s, change); await patch(change); opts.onChange?.(); } }),
+        onchange: async (e: any) => { const on = e.target.checked; const change = opts.patch ? opts.patch(on) : { [name]: on }; e.target.disabled = true; const ok = await patch(change); e.target.disabled = false; if (!ok) { e.target.checked = !on; return; } Object.assign(s, change); opts.onChange?.(); } }),
       h("div", null, h("label", { for: cid }, label), infoBtn(hid, label), helpLine(hid, help)));
   };
 
@@ -545,15 +583,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     const iid = nid("n"), uid2 = nid("u"), hid = opts.help ? nid("h") : undefined;
     const inp = h("input", { type: "number", id: iid, value: shown(), min: opts.min, max: opts.max, step: opts.step ?? 1, disabled: opts.disabled, dataset: { setting: name },
       "aria-describedby": [opts.unit ? uid2 : "", hid ?? ""].filter(Boolean).join(" ") || undefined }) as HTMLInputElement;
-    inp.addEventListener("change", () => {
+    inp.addEventListener("change", async () => {
       const raw = inp.value.trim();
       const n = Number(raw);
       const range = `${opts.min ?? 0}–${opts.max ?? "∞"}${opts.unit ? " " + opts.unit : ""}`;
       if (!raw || !Number.isFinite(n)) { inp.value = shown(); toast(`${label}: enter a number (${range}).`, "failure"); return; }
       const c = Math.min(opts.max ?? Infinity, Math.max(opts.min ?? -Infinity, n));
       if (c !== n) { inp.value = String(c); toast(`${label}: use ${range}. Set to ${c}${opts.unit ? " " + opts.unit : ""}.`, "info"); }
-      s[name] = c * scale;
-      patch({ [name]: s[name] });
+      inp.disabled = true;
+      if (await patch({ [name]: c * scale })) s[name] = c * scale;
+      inp.value = shown();
+      inp.disabled = false;
     });
     return h("div", { class: "setting" + (opts.disabled ? " is-disabled" : "") },
       h("div", { class: "row" }, h("label", { for: iid }, label), infoBtn(hid, label), h("span", { class: "grow" }), inp, opts.unit && h("span", { class: "muted unit", id: uid2 }, opts.unit),
@@ -580,9 +620,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     sel.addEventListener("change", async () => {
       const v = sel.value;
       if (opts.onPick && !(await opts.onPick(v))) { sel.value = prev; return; }
-      prev = v;
-      s[name] = opts.numeric ? Number(v) : v;
-      patch({ [name]: s[name] });
+      const value = opts.numeric ? Number(v) : v;
+      sel.disabled = true;
+      if (await patch({ [name]: value })) { prev = v; s[name] = value; }
+      else sel.value = prev;
+      sel.disabled = false;
     });
     return h("div", { class: "setting" }, h("div", { class: "row" }, h("label", { for: iid }, label), infoBtn(hid, label), h("span", { class: "grow" }), sel), helpLine(hid, opts.help));
   };
@@ -598,19 +640,19 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     General: () => {
       const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
       return [
-        select("defaultMode", "Permission mode for new sessions", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
+        select("defaultMode", "Default permission mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
           help: "Project: Claude works inside the project folder and risky actions are blocked (a policy, not an OS sandbox). Restricted: Claude asks every time. Turbo: Claude never asks.",
           onPick: (v) => v !== "Turbo" || confirmTurbo(),
         }),
-        check("simpleMode", "Simple view", "Shows only what you need: tabs, the conversation, your message box and Stop. Off: also shows Live changes, the permission button and more details.", { onChange: () => rerender('[data-setting="simpleMode"]') }),
+        check("simpleMode", "Simplify session controls", "Shows only what you need: tabs, the conversation, your message box and Stop. Off: also shows Live changes, the permission button and more details.", { onChange: () => rerender('[data-setting="simpleMode"]') }),
         select("noteKind", "My session notes", [["audio", "Voice memo (default)"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line.",
         }),
         check("closeToTray", "Keep running when closed", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
-        check("restoreTabs", "Reopen my tabs", "Opens the tabs you had last time. Applies at the next start."),
-        check("resumeAfterWindowsRestart", "Pick up after Windows restarts", "If Windows restarts, installs updates or loses power while the app is open, the app opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed."),
+        check("restoreTabs", "Reopen tabs on startup", "Opens the tabs you had last time. Applies at the next start."),
+        check("resumeAfterWindowsRestart", "Resume after Windows restarts", "If Windows restarts, installs updates or loses power while the app is open, the app opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed."),
         check("autoResumeAfterRestart", "Send waiting messages after I reopen the app", "After you exit and open the app again, waiting messages are sent by themselves. Off: they wait for you."),
-        select("idleNavigateSeconds", "Jump to a resumed tab", [["0", "Never, just suggest"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
+        select("idleNavigateSeconds", "Switch to resumed tabs", [["0", "Never, just suggest"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. It never switches while you type or a dialog is open.",
         }),
@@ -647,7 +689,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const foldersId = nid("f");
       const folders = h("textarea", {
         id: foldersId, class: "mono", rows: 4, "aria-describedby": foldersId + "-h",
-        onchange: (e: any) => { s.excludePatterns = e.target.value.split(/\r?\n/).map((x: string) => x.trim()).filter(Boolean); patch({ excludePatterns: s.excludePatterns }); },
+        onchange: async (e: any) => { const excludePatterns = e.target.value.split(/\r?\n/).map((x: string) => x.trim()).filter(Boolean); if (await patch({ excludePatterns })) s.excludePatterns = excludePatterns; else e.target.value = (s.excludePatterns ?? []).join("\n"); },
       }) as HTMLTextAreaElement;
       folders.value = (s.excludePatterns ?? []).join("\n");
       const boxes: Record<string, HTMLInputElement> = {};
@@ -790,7 +832,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             a.kind !== "ApiKey" && h("span", { class: "muted small" }, `5h ${a.fiveHourPct != null ? Math.round(a.fiveHourPct) + "%" : "—"}`),
             h("span", { class: "muted small" }, a.usageAt ? `Updated ${relTime(a.usageAt)}${a.usageStale ? " (old)" : ""}` : "No reading yet")),
           h("div", { class: "btns" },
-            !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, `Use ${a.alias} now`),
+            !active && h("button", { class: "primary", onclick: async () => { const r = await call("accounts.switch", { accountId: a.id }); if (r.ok) dlg.remove(); else toast(r.error ?? "Could not switch accounts. Try again.", "failure"); } }, `Use ${a.alias} now`),
             a.kind !== "ApiKey" && signedIn && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in again…"),
             a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…"),
             h("button", {
@@ -887,9 +929,9 @@ export const PRIORITY_HELP: Record<string, string> = {
 export function shortcutSheet(): Node {
   const rows: [string, string][] = [
     ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
-    ["F6", "Move between the message box and the conversation"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
+    ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
+    ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
     ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
@@ -1172,18 +1214,20 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
 
 export function saveCheckpoint(missionId: string, toast: Toast, viewId?: string, saved?: () => void) {
   const name = h("input", { type: "text", maxlength: 80, placeholder: "Name, e.g. Before refactor", "aria-label": "Checkpoint name" }) as HTMLInputElement;
+  const button = h("button", { class: "primary", onclick: () => save() }, "Save");
   const save = async () => {
+    if (button.disabled) return;
+    button.disabled = name.readOnly = true;
     const r = await call<any>("checkpoint.create", { missionId, name: name.value, viewId });
     toast(r.ok ? r.message ?? "Checkpoint saved" : r.error ?? "Not saved", r.ok ? "success" : "failure");
-    if (!r.ok) return;
+    if (!r.ok) { button.disabled = name.readOnly = false; name.focus(); return; }
     ask.remove();
     saved?.();
   };
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   const ask = modal("Save a checkpoint", h("div", null,
     h("p", null, "Saves every file this session changed, so you can go back to this point later. Kept as long as change history."),
-    name, h("div", { class: "actions" }, h("button", { onclick: () => ask.remove() }, "Cancel"),
-      h("button", { class: "primary", onclick: save }, "Save"))));
+    name, h("div", { class: "actions" }, h("button", { onclick: () => (ask as any).requestClose() }, "Cancel"), button)), { dirty: () => !!name.value });
   name.focus();
 }
 
@@ -1224,14 +1268,18 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
     } }, "Show older prompts"));
     list.appendChild(choice("all", null, "Everything this session changed", plural(sets.sessionFiles, "file")));
   };
+  let previewId = 0;
   const load = async () => {
+    const id = ++previewId;
     applyBtn.disabled = true;
     clear(preview).appendChild(h("p", { class: "muted" }, "Checking files…"));
     const isCp = sel.kind === "checkpoint";
-    const r = (isCp ? (await call<any>("checkpoint.preview", { checkpointId: sel.id })).data : (await call<any>("restoreSet.preview", { missionId, promptId: sel.id })).data) ?? {};
+    const result = isCp ? await call<any>("checkpoint.preview", { checkpointId: sel.id }) : await call<any>("restoreSet.preview", { missionId, promptId: sel.id });
+    const r = result.ok && result.data ? result.data : { error: result.error ?? "Could not preview these files." };
+    if (id !== previewId) return;
     hashes = {};
     clear(preview);
-    if (r.error) { preview.append(h("p", { class: "warn-text" }, r.error)); return; }
+    if (r.error) { preview.append(h("p", { class: "warn-text", role: "alert" }, r.error), h("button", { onclick: load }, "Retry")); return; }
     for (const f of r.files ?? []) hashes[f.path] = f.currentHash ?? null;
     const canApply = isCp ? (r.files ?? []).length > 0 && r.files.every((f: any) => f.canApply) : r.canApply;
     put(preview,
@@ -1242,7 +1290,7 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
         h("span", { class: "small" }, f.scope === "delete-file" ? "delete" : f.scope === "none" || f.unchanged ? "already matches" : isCp ? "back to the checkpoint" : h("span", null, h("span", { class: "add" }, `+${f.added}`), " ", h("span", { class: "del" }, `−${f.removed}`))),
         f.reason && h("span", { class: (f.canApply ? "muted" : "error-text") + " small", title: f.reason }, f.reason)),
         isCp && f.lines?.length > 0 && h("details", null, h("summary", { class: "small" }, "Show exact text"),
-          h("div", { class: "diff small-diff" }, ...f.lines.map((l: any) => h("div", { class: `dl ${l.op.toLowerCase()}` }, h("span", { class: "sig" }, l.op === "Insert" ? "+" : "−"), h("span", { class: "code" }, l.text))))))),
+          changePreview(f.lines)))),
       r.reason && h("p", { class: r.canApply ? "muted" : "warn-text" }, r.reason),
       h("p", { class: "muted small" }, isCp
         ? "Each file goes back to its content at the checkpoint, including later edits to those files. Other files are not touched. A recovery copy of every file is stored first, and each restore can be undone from the timeline."

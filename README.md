@@ -72,7 +72,9 @@ docs/                    topic documentation
 | Enter / Shift+Enter | Send or queue / new line (composer) |
 | Ctrl+S | Save draft (never sends) |
 | F6 | Message box ↔ conversation |
-| Ctrl+T / Ctrl+K | Open or start a session |
+| Ctrl+T / Ctrl+K | Sessions |
+| Ctrl+N | New session in the current folder |
+| Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom in / zoom out / reset zoom |
 | Ctrl+W / Ctrl+Shift+T | Smart close / reopen closed tab |
 | Ctrl+Tab, Ctrl+1…9 | Switch tabs |
 

@@ -1,5 +1,5 @@
 import { call, send, on } from "./bridge";
-import { h, clear, showToast, plural } from "./dom";
+import { h, clear, showToast, plural, changePreview, openMenu } from "./dom";
 import { modal } from "./editor";
 
 const params = new URLSearchParams(location.search);
@@ -18,7 +18,9 @@ const liveItems: LiveItem[] = [];
 function liveRow(c: LiveItem, fresh: boolean) {
   const name = c.path.split(/[\\/]/).pop() ?? c.path;
   return h("li", { class: (c.id === changeId ? "on " : "") + (fresh ? "fresh" : ""), dataset: { id: String(c.id) } },
-    h("button", { class: "live-item", title: c.path, onclick: () => { follow = false; syncFollow(); changeId = c.id; fromLink = false; markLive(); void load(); } },
+    h("button", { class: "live-item", title: c.path, onclick: () => { follow = false; syncFollow();
+      if (app.classList.contains("show-list")) app.querySelector<HTMLButtonElement>(".live-toggle")?.click();
+      changeId = c.id; fromLink = false; markLive(); void load(); } },
       h("span", { class: "live-name" }, name),
       h("span", { class: "live-meta" }, h("span", { class: "add" }, `+${c.added}`), " ", h("span", { class: "del" }, `−${c.removed}`), " · ", new Date(c.at).toLocaleTimeString()),
       h("span", { class: "live-path" }, c.path)));
@@ -35,7 +37,10 @@ function addLive(c: LiveItem, fresh: boolean) {
 async function startLive() {
   document.body.classList.add("live");
   root = h("div", { class: "live-main" });
-  app.append(h("aside", { class: "live-side" },
+  const toggle = h("button", { class: "live-toggle", "aria-expanded": "false", "aria-controls": "live-side", onclick: () => {
+    toggle.setAttribute("aria-expanded", String(app.classList.toggle("show-list")));
+  } }, "Live changes");
+  app.append(toggle, h("aside", { class: "live-side", id: "live-side" },
     h("div", { class: "live-head" }, h("strong", null, "Live changes"), liveCount),
     h("label", { class: "live-follow", title: "Show each new change as soon as Claude makes it" }, followBox, " Follow new changes"),
     liveList), root);
@@ -58,12 +63,19 @@ function toast(text: string, kind = "info") {
   if (box) showToast(box, text, kind);
 }
 
+let generation = 0;
+let selectedVersion = 0;
 async function load() {
+  const request = ++generation;
+  const version = changeId;
   if (live && !changeId) {
     clear(root).append(h("div", { class: "empty-work live-wait" }, h("h2", null, "Waiting for changes"), h("p", null, "When Claude edits a file in this session, the change appears here right away.")));
     return;
   }
   const r = await call<any>("diff", { changeId });
+  if (request !== generation) return;
+  const focused = document.activeElement;
+  const focusKey = focused instanceof HTMLElement && root.contains(focused) ? focused.dataset.fk : undefined;
   clear(root);
   root.append(h("div", { class: "toasts", "aria-live": "polite" }));
   const d = r.data;
@@ -72,8 +84,8 @@ async function load() {
     return;
   }
   const c = d.change;
-  picked.clear();
-  const go = (id: number | null | undefined) => { if (id == null) return; changeId = id; fromLink = false; load(); };
+  if (selectedVersion !== version) { picked.clear(); selectedVersion = version; }
+  const go = (id: number | null | undefined) => { if (id == null) return; follow = false; syncFollow(); changeId = id; markLive(); fromLink = false; load(); };
   const timeline = h("details", { class: "timeline" }, h("summary", null, `File timeline · ${plural(d.total, "version")}`));
   timeline.addEventListener("toggle", async () => {
     if (!(timeline as HTMLDetailsElement).open || timeline.querySelector("ol")) return;
@@ -85,7 +97,7 @@ async function load() {
   const position = d.total > 0 && d.index >= 0 ? (d.index === d.total - 1 ? "latest version" : `version ${d.index + 1} of ${d.total}`) : "";
   document.title = `${c.path} · ${d.mission ? `Tab ${d.mission.tabNumber}` : ""} · ${d.account}`;
   const sessionList = h("select", {
-    "aria-label": "All changes in this session",
+    dataset: { fk: "versions" }, "aria-label": "All changes in this session",
     onchange: (e: any) => { if (e.target.value) go(Number(e.target.value)); },
   }, h("option", { value: "" }, "View all session changes…"));
   call<any[]>("sessionChanges", { missionId }).then((x) => {
@@ -100,14 +112,18 @@ async function load() {
         c.attribution === "confirmed" ? "confirmed edit" : c.attribution === "possible" ? "possibly this session" : c.attribution === "external" ? "changed outside the app" : "found by scan",
         position && ` · ${position}`, fromLink && " · opened from a terminal link without an exact version")),
     h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${d.added}`), " ", h("span", { class: "del" }, `−${d.removed}`)),
-    h("button", { disabled: d.prev == null, onclick: () => go(d.prev), title: "Earlier version of this file" }, "◀ Earlier"),
+    h("button", { dataset: { fk: "earlier" }, disabled: d.prev == null, onclick: () => go(d.prev), title: "Earlier version of this file" }, "◀ Earlier"),
     h("span", { class: "muted small" }, d.total > 0 && d.index >= 0 ? `${d.index + 1} / ${d.total}` : ""),
-    h("button", { disabled: d.next == null, onclick: () => go(d.next), title: "Later version of this file" }, "Later ▶"),
+    h("button", { dataset: { fk: "later" }, disabled: d.next == null, onclick: () => go(d.next), title: "Later version of this file" }, "Later ▶"),
     sessionList,
-    h("button", { onclick: () => { unified = !unified; load(); } }, unified ? "Side by side" : "Unified"),
-    h("button", { onclick: async () => { const r = await call("markReviewed", { changeId }); toast(r.ok ? "Marked reviewed" : r.error ?? "Not marked", r.ok ? "success" : "failure"); } }, "Mark reviewed"),
+    h("button", { dataset: { fk: "layout" }, onclick: () => { unified = !unified; load(); } }, unified ? "Side by side" : "Unified"),
+    h("button", { onclick: async () => { const r = await call("markReviewed", { changeId: version }); toast(r.ok ? "Marked reviewed" : r.error ?? "Not marked", r.ok ? "success" : "failure"); } }, "Mark reviewed"),
     h("button", { class: "warn", onclick: () => restore(null) }, "Undo change…"),
     h("button", { class: "warn", title: "Put the whole file back exactly as it was before this change", onclick: () => restore(null, "whole") }, "Undo whole file…"));
+  const actions = [...head.querySelectorAll<HTMLButtonElement>("button")].slice(-3);
+  const more = h("button", { class: "diff-more", dataset: { fk: "more" }, onclick: () => openMenu(more, actions.map((button) => ({ label: button.textContent!, onClick: () => button.click() }))) }, "More ▾");
+  actions.forEach((button) => button.classList.add("diff-secondary"));
+  head.append(more);
   const linesBar = h("div", { class: "banner hint hidden" }, h("span", { class: "grow" }), h("button", { class: "warn", onclick: () => restore(null, "lines") }, "Undo selected lines…"),
     h("button", { class: "link", onclick: () => { picked.clear(); body.querySelectorAll<HTMLInputElement>("input.pick").forEach((x) => (x.checked = false)); syncPicked(); } }, "Clear"));
   const syncPicked = () => {
@@ -115,6 +131,8 @@ async function load() {
     linesBar.firstChild!.textContent = `${plural(picked.size, "line")} selected`;
   };
   root.append(head, h("div", { class: "row small" }, timeline), linesBar);
+  syncPicked();
+  if (!unified && !d.truncated) root.append(h("button", { class: "link", onclick: () => { unified = true; void load(); } }, "Select lines in Unified view"));
   if (d.truncated) root.append(h("div", { class: "banner hint" }, d.reason ?? "Shown as a whole-block change."));
   if (d.missing) root.append(h("div", { class: "banner error" }, "Part of this version is no longer stored. Showing what remains."));
   const body = h("div", { class: "diff" + (unified ? "" : " split") });
@@ -124,7 +142,7 @@ async function load() {
   let target: HTMLElement | null = null;
   const lines: any[] = [...d.lines];
   const pick = (idx: number, l: any) => d.truncated || l.op === "Equal" ? h("span", { class: "pick-slot" })
-    : h("input", { type: "checkbox", class: "pick", "aria-label": `Select line to undo: ${l.text}`, onchange: (e: any) => { if (e.target.checked) picked.add(idx); else picked.delete(idx); syncPicked(); } });
+    : h("input", { type: "checkbox", class: "pick", checked: picked.has(idx), "aria-label": `Select line to undo: ${l.text}`, onchange: (e: any) => { if (e.target.checked) picked.add(idx); else picked.delete(idx); syncPicked(); } });
   if (unified) {
     for (const [idx, l] of lines.entries()) {
       const changed = l.op !== "Equal";
@@ -155,7 +173,10 @@ async function load() {
       for (let k = 0; k < Math.max(dels.length, ins.length); k++) body.append(pair(dels[k], ins[k]));
     }
   }
-  if (!unified) linesBar.append(h("span", { class: "muted small" }, " Switch to Unified to pick single lines."));
+  if (focusKey) {
+    const targetButton = root.querySelector<HTMLElement>('[data-fk="' + CSS.escape(focusKey) + '"]');
+    (targetButton?.matches(":disabled") ? sessionList : targetButton)?.focus({ preventScroll: true });
+  }
   if (lines.length === 0) body.append(h("div", { class: "empty" }, c.kind === "delete" ? "File deleted." : "No textual difference."));
   (target ?? body.querySelector(".insert, .delete"))?.scrollIntoView({ block: "center" });
 }
@@ -172,13 +193,15 @@ function textWithEmphasis(text: string, em: number[] | null) {
 }
 
 async function restore(hunk: number | null, mode: "change" | "whole" | "lines" = "change") {
+  if (selectedVersion !== changeId) return;
+  const reviewedId = changeId;
+  if (live) { follow = false; syncFollow(); }
   const extra = mode === "whole" ? { whole: true } : mode === "lines" ? { lines: [...picked] } : {};
-  const r = await call<any>("restorePreview", { changeId, hunk, ...extra });
+  const r = await call<any>("restorePreview", { changeId: reviewedId, hunk, ...extra });
   const p = r.data;
   if (!p) { toast(r.error ?? "The preview could not be prepared. Nothing was changed.", "failure"); return; }
   const title = mode === "whole" ? "Undo whole file" : mode === "lines" ? "Undo selected lines" : hunk === null ? "Undo change" : "Undo block";
-  const preview = h("div", { class: "diff small-diff" }, ...(p.lines ?? []).filter((l: any) => l.op !== "Equal").slice(0, 400).map((l: any) =>
-    h("div", { class: `dl ${l.op.toLowerCase()}` }, h("span", { class: "sig" }, l.op === "Insert" ? "+" : "−"), h("span", { class: "code" }, l.text))));
+  const preview = changePreview(p.lines ?? []);
   const dlg = modal(title, h("div", null,
     h("p", null, p.canApply ? (p.reason ?? `This changes ${p.path} as shown. Later edits by others are kept${p.conflicts ? `, except ${p.conflicts} ${p.conflicts === 1 ? "conflicting block" : "conflicting blocks"}` : ""}.`) + " A recovery copy of the current file is stored first, and this restore can itself be undone from the timeline." : p.reason),
     preview,
@@ -186,7 +209,7 @@ async function restore(hunk: number | null, mode: "change" | "whole" | "lines" =
       h("button", { onclick: () => dlg.remove() }, "Cancel"),
       p.canApply && h("button", {
         class: "warn", onclick: async () => {
-          const x = await call<any>("restoreApply", { changeId, hunk, currentHash: p.currentHash, ...extra });
+          const x = await call<any>("restoreApply", { changeId: reviewedId, hunk, currentHash: p.currentHash, ...extra });
           dlg.remove();
           if (x.ok) {
             const list = (await call<any[]>("sessionChanges", { missionId })).data ?? [];
@@ -208,6 +231,9 @@ window.addEventListener("keydown", (e) => {
 
 (async () => {
   const st = await call<any>("state");
+  const motion = (state: any) => document.documentElement.classList.toggle("reduced-motion", !!state?.settings?.reducedMotion);
+  motion(st.data);
+  on("state", (m) => motion(m.data));
   const theme = st.data?.settings?.theme ?? "system";
   document.documentElement.dataset.theme = theme === "contrast" ? "contrast" : theme === "light" || (theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
   send("theme", { theme: document.documentElement.dataset.theme });

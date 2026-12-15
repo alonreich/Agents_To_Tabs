@@ -18,7 +18,7 @@ public sealed class Tray : IDisposable
         _icon = icon;
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open", null, (_, _) => App.Current.ShowMain());
-        menu.Items.Add("Open or start a session", null, (_, _) => { App.Current.ShowMain(); App.Current.MainWin?.Send(new { t = "command", name = "finder" }); });
+        menu.Items.Add("Sessions", null, (_, _) => { App.Current.ShowMain(); App.Current.MainWin?.Send(new { t = "command", name = "finder" }); });
         _counts = new ToolStripMenuItem("Nothing running") { Enabled = true };
         _counts.Click += (_, _) => { App.Current.ShowMain(); App.Current.MainWin?.Send(new { t = "command", name = "activity" }); };
         menu.Items.Add(_counts);

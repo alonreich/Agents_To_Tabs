@@ -7,7 +7,6 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace AgentsToTabs.App;
 
-/// <summary>Creates hardened WebView2 instances: private data folder, per-account profile, local origin only.</summary>
 public static class WebHost
 {
     private static CoreWebView2Environment? _env;
@@ -31,7 +30,7 @@ public static class WebHost
         host.Children.Clear();
         host.Children.Add(web);
         var controllerOptions = env.CreateCoreWebView2ControllerOptions();
-        controllerOptions.ProfileName = Sanitize(profile); // separate renderer data per account
+        controllerOptions.ProfileName = Sanitize(profile);
         controllerOptions.IsInPrivateModeEnabled = false;
         await web.EnsureCoreWebView2Async(env, controllerOptions);
         var core = web.CoreWebView2;
@@ -46,14 +45,27 @@ public static class WebHost
         s.IsStatusBarEnabled = false;
         s.AreDefaultContextMenusEnabled = false;
         s.AreBrowserAcceleratorKeysEnabled = false;
-        s.IsZoomControlEnabled = false;
+        s.IsZoomControlEnabled = true;
+        web.KeyDown += (_, e) =>
+        {
+            if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == 0) return;
+            var zoom = e.Key switch
+            {
+                System.Windows.Input.Key.OemPlus or System.Windows.Input.Key.Add => web.ZoomFactor + 0.1,
+                System.Windows.Input.Key.OemMinus or System.Windows.Input.Key.Subtract => web.ZoomFactor - 0.1,
+                System.Windows.Input.Key.D0 or System.Windows.Input.Key.NumPad0 => 1.0,
+                _ => 0
+            };
+            if (zoom == 0) return;
+            web.ZoomFactor = Math.Clamp(Math.Round(zoom, 2), 0.5, 3);
+            e.Handled = true;
+        };
         s.IsPasswordAutosaveEnabled = false;
         s.IsGeneralAutofillEnabled = false;
         s.IsBuiltInErrorPageEnabled = false;
         s.IsSwipeNavigationEnabled = false;
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         core.SetVirtualHostNameToFolderMapping("agentstotabs.app", root, CoreWebView2HostResourceAccessKind.Deny);
-        // Known local origin only: no navigation elsewhere, no new windows, no downloads.
         core.NavigationStarting += (_, e) =>
         {
             if (!e.Uri.StartsWith(Bridge.Origin + "/", StringComparison.Ordinal)) e.Cancel = true;
