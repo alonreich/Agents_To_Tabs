@@ -239,7 +239,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const row = (it: any, i: number) => h("div", {
     class: "finder-row" + (i === sel ? " sel" : "") + (it.canResume ? "" : " disabled"), role: "option", "aria-selected": i === sel, id: `finder-row-${i}`,
-    "aria-label": `${it.title}, ${relTime(it.lastActive)}, ${it.accountAlias}, ${it.folder}, ${it.openViewId ? "open in a tab" : it.state}`,
+    "aria-label": `${it.title}, ${it.userNote ? `note: ${it.userNote}, ` : ""}${relTime(it.lastActive)}, ${it.accountAlias}, ${it.folder}, ${it.openViewId ? "open in a tab" : it.state}`,
     style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}`,
     onclick: () => open(it), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); sel = i; markSel(); showMenu(it, e.clientX, e.clientY); },
     onmouseenter: () => { sel = i; markSel(); },
@@ -247,6 +247,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     h("div", { class: "fr-line1" },
       it.tabNumber && h("span", { class: "fr-num" }, String(it.tabNumber)),
       h("span", { class: "fr-title" }, it.title),
+      it.userNote && h("span", { class: "fr-mynote", title: `Your note: ${it.userNote}` }, "📝 ", it.userNote),
       it.pinned && h("span", { class: "fr-pin", title: "Pinned" }, "📌"),
       h("span", { class: "fr-time", title: new Date(it.lastActive).toLocaleString() }, relTime(it.lastActive))),
     h("div", { class: "fr-line2" },
@@ -783,7 +784,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             a.kind !== "ApiKey" && signedIn && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in again…"),
             a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…"),
             h("button", {
-              class: "danger", onclick: async () => {
+              class: "link danger-text btn-end", onclick: async () => {
                 const plan = (await call<any>("accounts.removalPlan", { accountId: a.id })).data;
                 if (!plan) { toast("This account no longer exists.", "failure"); return; }
                 const c = modal(`Remove account ${a.alias}?`, h("div", null,
@@ -878,7 +879,7 @@ export function shortcutSheet(): Node {
     ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
+    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
     ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));

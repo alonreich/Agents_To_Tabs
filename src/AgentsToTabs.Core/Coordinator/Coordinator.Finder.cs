@@ -7,7 +7,7 @@ namespace AgentsToTabs.Core.Coordinator;
 public sealed record FinderResult(
     string Kind, string Id, string Title, string Folder, string FullPath, string State, DateTimeOffset LastActive, bool Pinned,
     int Queued, string? Preview, double Score, int? TabNumber, string? OpenViewId,
-    string AccountId, string AccountAlias, string AccountColor, string? AccountEmail, bool CanResume, string? Note);
+    string AccountId, string AccountAlias, string AccountColor, string? AccountEmail, bool CanResume, string? Note, string? UserNote = null);
 
 public sealed partial class Coordinator
 {
@@ -42,13 +42,13 @@ public sealed partial class Coordinator
                 var state = StateLabel(m, run);
                 if (!archivedOnly && !FilterMatch(filter, m, run, state)) continue;
                 var label = labels.GetValueOrDefault(p.Path) ?? p.Path;
-                var score = Score(q, m.Title, label, m.KnownFiles, m.PromptKeywords, m.Pinned, m.LastActive);
+                var score = Score(q, m.UserNote.Length > 0 ? m.Title + " " + m.UserNote : m.Title, label, m.KnownFiles, m.PromptKeywords, m.Pinned, m.LastActive);
                 if (q.Length > 0 && score <= 0) continue;
                 var view = Workspace(m.AccountId).Tabs.FirstOrDefault(t => t.MissionId == m.Id);
                 var queued = Queue.Values.Count(x => x.MissionId == m.Id && QueueMachine.IsPending(x.State));
                 results.Add(new("mission", m.Id, m.Title, label, p.Path, state, m.LastActive, m.Pinned, queued,
                     m.Activity.Length > 0 ? m.Activity : null, score, m.TabNumber, view?.ViewId,
-                    acc.Id, acc.Alias, acc.Color, acc.Email, true, null));
+                    acc.Id, acc.Alias, acc.Color, acc.Email, true, null, m.UserNote.Length > 0 ? m.UserNote : null));
             }
             if (Settings.ExternalDiscovery && filter is "all" or "external" or "recent")
             {

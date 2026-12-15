@@ -54,7 +54,7 @@ export class PromptEditor {
     this.sendBtn = h("button", { class: "primary composer-send", onclick: () => this.send(false), title: "Send (Enter)", "aria-label": "Send (Enter)", "aria-keyshortcuts": "Enter" },
       this.sendLabel) as HTMLButtonElement;
     this.sendBtn.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
-    this.moreBtn = h("button", { class: "icon composer-more", title: "Draft options", "aria-label": "Draft options", "aria-haspopup": "menu", "aria-expanded": "false",
+    this.moreBtn = h("button", { class: "compact composer-more", title: "Draft options: save, Notepad++, history, discard", "aria-label": "Draft options", "aria-haspopup": "menu", "aria-expanded": "false",
       onclick: () => openMenu(this.moreBtn, [
         { heading: this.statusText || "Draft" },
         { label: "Save draft  Ctrl+S", onClick: () => this.save(true) },
@@ -62,7 +62,7 @@ export class PromptEditor {
         { label: "Draft history", onClick: () => this.showHistory() },
         "sep",
         { label: "Discard draft", danger: true, onClick: () => this.discard() },
-      ]) }, "⋯") as HTMLButtonElement;
+      ]) }, "Draft ▾") as HTMLButtonElement;
     const save = debounce(() => this.save(false), () => this.checkpointMs);
     this.view = new EditorView({
       state: EditorState.create({

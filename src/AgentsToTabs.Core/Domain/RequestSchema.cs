@@ -7,7 +7,7 @@ public static class RequestSchema
     private static readonly Dictionary<string, string[]> Required = new(StringComparer.Ordinal)
     {
         ["saveDraft"] = ["draftId"], ["submit"] = ["viewId"], ["attach.add"] = ["missionId"], ["liveChanges"] = ["missionId"], ["resolveConflict"] = ["draftId"], ["draftConflict"] = ["draftId"],
-        ["openMission"] = ["missionId"], ["complete"] = ["missionId"], ["waitFor"] = ["missionId", "onMissionId"],
+        ["openMission"] = ["missionId"], ["note"] = ["missionId"], ["attention"] = ["kind"], ["complete"] = ["missionId"], ["waitFor"] = ["missionId", "onMissionId"],
         ["history"] = ["missionId"], ["setModel"] = ["missionId"], ["accounts.rename"] = ["accountId"], ["accounts.signin"] = ["accountId"], ["accounts.signinInput"] = ["accountId"], ["accounts.signinCancel"] = ["accountId"], ["accounts.authStatus"] = ["accountId"], ["answer"] = ["missionId", "viewId", "requestId"], ["mode"] = ["missionId"], ["stop"] = ["missionId"], ["retryStart"] = ["missionId"],
         ["accounts.switch"] = ["accountId"], ["accounts.remove"] = ["accountId"], ["accounts.removalPlan"] = ["accountId"],
         ["projects.release"] = ["projectId"], ["reclaim"] = ["projectId"], ["grants.add"] = ["projectId"], ["grants.revoke"] = ["projectId"],

@@ -127,6 +127,7 @@ public sealed class Mission
     public string ConversationId { get; set; } = Guid.NewGuid().ToString();
     public string Title { get; set; } = "New session";
     public bool TitleManual { get; set; }
+    public string UserNote { get; set; } = "";
     public string Activity { get; set; } = "";
     public MissionStatus Status { get; set; } = MissionStatus.Open;
     public Priority Priority { get; set; } = Priority.Normal;

@@ -597,6 +597,24 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
+    public const int NoteMaxLength = 280;
+
+    public OpResult SetNote(string missionId, string? note)
+    {
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            var text = string.Join(" ", (note ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0));
+            if (text.Length > NoteMaxLength) text = text[..NoteMaxLength];
+            if (text == m.UserNote) return OpResult.Success();
+            m.UserNote = text;
+            SaveMission(m);
+            LogEvent("note", m.AccountId, m.Id, null, new { length = text.Length });
+        }
+        Changed();
+        return OpResult.Success();
+    }
+
     public OpResult ReplaceApiKey(string accountId, string apiKey)
     {
         apiKey = (apiKey ?? "").Trim();

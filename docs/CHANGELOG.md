@@ -5,6 +5,10 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+### New
+- Leave yourself a short note on each session (type it, or click 🎤 and speak it). You see it at the top of the session, on the tab and in the Sessions list, so you always know where you were.
+- Easier to follow: tabs say when they need you, are working or are paused; the taskbar flashes when a session needs you; fewer, clearer buttons; the changes panel folds away in small windows.
+
 ### Fixed
 - If Windows restarts, installs updates or loses power while the app is open, the app now opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed. After the PC sleeps, sessions carry on by themselves.
 - Signing in to an account works and is clear: three plain choices, numbered steps, a status line that updates by itself, and nothing cut off. Account cards say who is signed in and what each account pays with.

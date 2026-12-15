@@ -23,7 +23,7 @@ Shared `CoreWebView2Environment` with user data in `renderer\`; per-account `Pro
 
 ## Bridge.cs
 
-Validates the message source origin, dispatches `Handle(name, args)` to the coordinator, replies `{t:"res", id, ok, error, message, data, resultId}`. Batches terminal output per run every 16 ms and state every 120 ms. Diff windows (`isMain = false`, `BoundAccountId`) get only read/restore requests. Also implements file-link resolution, diff/restore projections, component checks and a restricted `openExternal` allow-list.
+Validates the message source origin, dispatches `Handle(name, args)` to the coordinator, replies `{t:"res", id, ok, error, message, data, resultId}`. Batches terminal output per run every 16 ms and state every 120 ms. Diff windows (`isMain = false`, `BoundAccountId`) get only read/restore requests. Also implements file-link resolution, diff/restore projections, component checks and a restricted `openExternal` allow-list. Main window only: `attention` (`Attention.cs`, `FlashWindowEx`: `needs` flashes the taskbar button until the window is in front and does nothing while it is active, `clear` stops it) and `dictate` (`Dictation.cs`: `SendInput` Win+H, which opens Windows voice typing in the focused field; fails with a plain message).
 
 ## Tray.cs / DiffWindow.cs
 

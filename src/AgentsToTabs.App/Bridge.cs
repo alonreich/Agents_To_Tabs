@@ -326,6 +326,9 @@ public sealed class Bridge : IDisposable
             case "close": return await _c.CloseView(S(a, "viewId"), SN(a, "choice") ?? "auto");
             case "reopenClosed": return _c.ReopenClosed();
             case "rename": return _c.Rename(S(a, "missionId"), S(a, "title"));
+            case "note": return _c.SetNote(S(a, "missionId"), SN(a, "note"));
+            case "dictate": return _isMain && Dictation.StartVoiceTyping() ? OpResult.Success() : OpResult.Fail("Windows voice typing did not start. Press Win+H yourself, or turn it on in Windows Settings.");
+            case "attention": if (_isMain) Attention.Signal(_owner, S(a, "kind")); return null;
             case "priority": return _c.SetPriority(S(a, "missionId"), E(a, "priority", Priority.Normal));
             case "pin": return _c.SetPinned(S(a, "missionId"), B(a, "pinned"));
             case "mode": return await _c.SetMode(S(a, "missionId"), E(a, "mode", PermissionMode.Project));
