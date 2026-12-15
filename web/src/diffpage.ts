@@ -1,4 +1,4 @@
-import { call, send } from "./bridge";
+import { call, send, on } from "./bridge";
 import { h, clear, showToast } from "./dom";
 import { modal } from "./editor";
 
@@ -7,7 +7,49 @@ let changeId = Number(params.get("change"));
 const missionId = params.get("mission") ?? "";
 const jumpLine = params.get("line") ? Number(params.get("line")) : null;
 let fromLink = params.get("exact") !== "1";
-const root = document.getElementById("app")!;
+const live = params.get("live") === "1";
+const app = document.getElementById("app")!;
+let root: HTMLElement = app;
+let follow = true;
+const liveList = h("ol", { class: "live-list", "aria-label": "Changes in this session, newest first" });
+const liveCount = h("span", { class: "muted small" });
+type LiveItem = { id: number; path: string; at: string; added: number; removed: number; kind: string };
+const liveItems: LiveItem[] = [];
+function liveRow(c: LiveItem, fresh: boolean) {
+  const name = c.path.split(/[\\/]/).pop() ?? c.path;
+  return h("li", { class: (c.id === changeId ? "on " : "") + (fresh ? "fresh" : ""), dataset: { id: String(c.id) } },
+    h("button", { class: "live-item", title: c.path, onclick: () => { follow = false; syncFollow(); changeId = c.id; fromLink = false; markLive(); void load(); } },
+      h("span", { class: "live-name" }, name),
+      h("span", { class: "live-meta" }, h("span", { class: "add" }, `+${c.added}`), " ", h("span", { class: "del" }, `−${c.removed}`), " · ", new Date(c.at).toLocaleTimeString()),
+      h("span", { class: "live-path" }, c.path)));
+}
+function markLive() { liveList.querySelectorAll("li").forEach((li) => li.classList.toggle("on", (li as HTMLElement).dataset.id === String(changeId))); }
+const followBox = h("input", { type: "checkbox", checked: true, onchange: (e: any) => { follow = e.target.checked; if (follow && liveItems[0]) { changeId = liveItems[0].id; markLive(); void load(); } } }) as HTMLInputElement;
+function syncFollow() { followBox.checked = follow; }
+function addLive(c: LiveItem, fresh: boolean) {
+  if (liveItems.some((x) => x.id === c.id)) return;
+  liveItems.unshift(c);
+  liveList.prepend(liveRow(c, fresh));
+  liveCount.textContent = `${liveItems.length} change${liveItems.length === 1 ? "" : "s"}`;
+}
+async function startLive() {
+  document.body.classList.add("live");
+  root = h("div", { class: "live-main" });
+  app.append(h("aside", { class: "live-side" },
+    h("div", { class: "live-head" }, h("strong", null, "Live changes"), liveCount),
+    h("label", { class: "live-follow", title: "Show each new change as soon as Claude makes it" }, followBox, " Follow new changes"),
+    liveList), root);
+  const r = await call<LiveItem[]>("sessionChanges", { missionId });
+  for (const c of r.data ?? []) addLive(c, false);
+  if (!changeId && liveItems[0]) changeId = liveItems[0].id;
+  markLive();
+  on("change", (m) => {
+    const c = m.change;
+    if (!c || c.missionId !== missionId || c.attribution !== "confirmed") return;
+    addLive({ id: c.id, path: c.path, at: c.at, added: c.added, removed: c.removed, kind: c.kind }, true);
+    if (follow) { changeId = c.id; fromLink = false; markLive(); void load(); }
+  });
+}
 let unified = true;
 const picked = new Set<number>();
 
@@ -17,6 +59,10 @@ function toast(text: string, kind = "info") {
 }
 
 async function load() {
+  if (live && !changeId) {
+    clear(root).append(h("div", { class: "empty-work live-wait" }, h("h2", null, "Waiting for changes"), h("p", null, "When Claude edits a file in this session, the change appears here right away.")));
+    return;
+  }
   const r = await call<any>("diff", { changeId });
   clear(root);
   root.append(h("div", { class: "toasts", "aria-live": "polite" }));
@@ -154,6 +200,7 @@ async function restore(hunk: number | null, mode: "change" | "whole" | "lines" =
 }
 
 window.addEventListener("keydown", (e) => {
+  if (live && (e.key === "F12" || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "i"))) { e.preventDefault(); void call("closeWindow"); return; }
   if (e.key !== "Escape") return;
   const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop() as any;
   if (top) top.requestClose ? top.requestClose() : top.remove();
@@ -164,5 +211,6 @@ window.addEventListener("keydown", (e) => {
   const theme = st.data?.settings?.theme ?? "system";
   document.documentElement.dataset.theme = theme === "contrast" ? "contrast" : theme === "light" || (theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
   send("theme", { theme: document.documentElement.dataset.theme });
+  if (live) await startLive();
   load();
 })();

@@ -140,11 +140,30 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
                 DropTransient();
                 break;
         }
-        Retain(line, false);
+        Retain(type == "user" ? SlimImages(line) : line, false);
         try { Message?.Invoke(root); } catch { }
     }
 
     private static string Line(JsonObject o) => o.ToJsonString();
+
+    public static string SlimImages(string line)
+    {
+        if (line.Length < 4096 || !line.Contains("\"base64\"", StringComparison.Ordinal)) return line;
+        try
+        {
+            if (JsonNode.Parse(line) is not JsonObject o || o["message"]?["content"] is not JsonArray content) return line;
+            var changed = false;
+            foreach (var block in content)
+            {
+                if (block is not JsonObject b || (string?)b["type"] != "image" || b["source"] is not JsonObject src || (string?)src["type"] != "base64") continue;
+                var bytes = ((string?)src["data"])?.Length * 3 / 4 ?? 0;
+                b["source"] = new JsonObject { ["type"] = "omitted", ["media_type"] = (string?)src["media_type"], ["bytes"] = bytes };
+                changed = true;
+            }
+            return changed ? o.ToJsonString() : line;
+        }
+        catch (JsonException) { return line; }
+    }
 
     public void AppendNote(string kind, string text) => Retain(Line(new JsonObject { ["type"] = "app_note", ["kind"] = kind, ["text"] = text }), false);
 
@@ -211,12 +230,19 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
         }
     }
 
-    public static JsonObject UserMessage(string text) => new()
+    public static JsonObject UserMessage(string text, IReadOnlyList<Coordinator.ImageAttachment>? images = null)
     {
-        ["type"] = "user",
-        ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) },
-        ["parent_tool_use_id"] = null,
-    };
+        var content = new JsonArray();
+        foreach (var img in images ?? [])
+            content.Add(new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = img.MediaType, ["data"] = Convert.ToBase64String(img.Data) } });
+        content.Add(new JsonObject { ["type"] = "text", ["text"] = text });
+        return new()
+        {
+            ["type"] = "user",
+            ["message"] = new JsonObject { ["role"] = "user", ["content"] = content },
+            ["parent_tool_use_id"] = null,
+        };
+    }
 
     public void WriteUserInput(string data) => throw new InvalidOperationException("This session has no terminal. Type in the message box.");
 
@@ -224,6 +250,13 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
     {
         if (!safeToEnter()) return false;
         WriteJson(UserMessage(Domain.PromptPayload.Canonical(text)));
+        return true;
+    }
+
+    public bool SubmitPrompt(string text, IReadOnlyList<Coordinator.ImageAttachment> images, Func<bool> safeToEnter)
+    {
+        if (!safeToEnter()) return false;
+        WriteJson(UserMessage(Domain.PromptPayload.Canonical(text), images));
         return true;
     }
 

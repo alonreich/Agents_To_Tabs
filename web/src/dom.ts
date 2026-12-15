@@ -94,7 +94,7 @@ let openMenuEl: HTMLElement | null = null;
 
 export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
 
-export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
+export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: number; y: number }) {
   closeMenu();
   const fk = anchor.dataset.fk;
   const back = () => {
@@ -127,8 +127,13 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[]) {
   openMenuEl = menu;
   const r = anchor.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
-  menu.style.top = `${r.bottom + m.height > innerHeight ? Math.max(4, r.top - m.height) : r.bottom + 2}px`;
-  menu.style.left = `${Math.max(4, Math.min(innerWidth - m.width - 4, r.right - m.width))}px`;
+  if (at) {
+    menu.style.top = `${Math.max(4, at.y + m.height > innerHeight ? at.y - m.height : at.y)}px`;
+    menu.style.left = `${Math.max(4, Math.min(innerWidth - m.width - 4, at.x))}px`;
+  } else {
+    menu.style.top = `${r.bottom + m.height > innerHeight ? Math.max(4, r.top - m.height) : r.bottom + 2}px`;
+    menu.style.left = `${Math.max(4, Math.min(innerWidth - m.width - 4, r.right - m.width))}px`;
+  }
   anchor.setAttribute("aria-expanded", "true");
   items[0]?.focus();
   const off = (ev: MouseEvent) => {

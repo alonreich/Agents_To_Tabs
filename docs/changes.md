@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### Copy, images, live changes, names, account wizard
+- `copy.ts` (`installCopy`: global context menu via `openMenu(.., at)`, selection bar, Ctrl+Shift+C, `copyButton`, `conversationText`), bridge `clipboard.read`, `clipboard.readImage`. Images: `Coordinator.Attachments.cs`, `QueueItem.Attachments`, `ITerminal.SubmitPrompt(text, images, ..)`, `StreamWorker.UserMessage(text, images)`, `SlimImages`, bridge `attach.add`, `submit.attachments`; `attachments\` added to `LooksLikeAppRoot`. Live changes: `DiffWindow(live, beside)`, `LiveFor`, bridge `liveChanges`, `closeWindow`, `diffpage.ts` `live=1`; `View.ChangesOpen` defaults to false. Names: `--name`, `rename_session`, `ExternalSessions.CustomTitle`, `ExternalSession.Title`, `SyncTitleFromClaude`, `Mission.ClaudeTitle`, `RenameAccount` + bridge `accounts.rename`, tab title line + `renameTab` (double-click on the tab bar, F2), `activate` no longer re-renders the active tab. Wizard: `openAddAccount` rewritten, `aliasEditor`. App slash commands `/rename /resume /config /permissions /accounts /diff`. Tests: 8 `HeadlessTests`, live image + name round trip, 17 renderer checks.
+
 ### Headless structured mode (2)
 - Sign-in: `Coordinator.SignIn.cs` (`SignInSession`, `auth login`/`auth status --json`, bridge `accounts.signin|signinInput|signinCancel|authStatus|signinLines`, `signin`/`signinEnd` messages; ExistingLogin and API-key accounts refused). Model: `Mission.Model`, `--model`, `SetModel` + `set_model`, bridge `setModel`, snapshot `modelChoice`. Context %: `get_context_usage` after each `result`. UI: `openSignIn`, model picker, `/model` `/login` handled locally, `@codemirror/autocomplete` slash suggestions, Esc stops. Queue wording no longer mentions the terminal. Tests: 5 more `HeadlessTests`, live permission round trip against a local fake API, renderer checks SLASH/ESC/SIGNIN.
 

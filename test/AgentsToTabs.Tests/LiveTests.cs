@@ -91,6 +91,7 @@ public class LiveTests
         private readonly HttpListener _http = new();
         public string Url { get; }
         public int Calls;
+        public System.Collections.Concurrent.ConcurrentQueue<string> Bodies { get; } = new();
 
         public FakeAnthropic()
         {
@@ -124,13 +125,14 @@ public class LiveTests
             if (path.EndsWith("/count_tokens")) { await Write(ctx, """{"input_tokens":12}"""); return; }
             if (!path.EndsWith("/v1/messages")) { ctx.Response.StatusCode = 404; await Write(ctx, """{"type":"error","error":{"type":"not_found_error","message":"fake"}}"""); return; }
             Interlocked.Increment(ref Calls);
+            Bodies.Enqueue(body);
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
             var stream = root.TryGetProperty("stream", out var st) && st.ValueKind == JsonValueKind.True;
             var hasResult = body.Contains("\"tool_result\"");
             var hasBash = root.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array && tools.EnumerateArray().Any(t => t.TryGetProperty("name", out var n) && n.GetString() == "Bash");
-            var useTool = hasBash && !hasResult;
-            var text = hasResult ? "All done." : "ok";
+            var useTool = hasBash && !hasResult && body.Contains("say hi");
+            var text = hasResult ? "All done." : body.Contains("\"type\":\"image\"") ? "I see the image." : "ok";
             var model = root.TryGetProperty("model", out var mm) ? mm.GetString() : "fake";
             if (!stream)
             {
@@ -221,6 +223,68 @@ public class LiveTests
             Assert.Contains("app_answer", full);
             var item = c.Queue.Values.Single(q => q.MissionId == mission);
             Assert.True(await Until(() => item.State == QueueState.Finished && run.State == RunState.Ready, 30), $"Turn did not finish: {item.State} {run.State}");
+        }
+        finally
+        {
+            await c.ShutdownAsync();
+            c.Dispose();
+        }
+        Assert.Empty(c.LiveRuns);
+    }
+
+    [LiveFact]
+    public async Task PastedImageAndSessionNameReachTheRealClaudeCodeAgainstALocalFakeApi()
+    {
+        using var data = new TempDir();
+        using var project = new TempDir();
+        using var api = new FakeAnthropic();
+        var hook = HookExe();
+        Assert.True(File.Exists(hook), "Build the Hook project first.");
+        var c = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook,
+            TerminalFactory = (runId, spec) =>
+            {
+                var env = new Dictionary<string, string>(spec.Env, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["ANTHROPIC_BASE_URL"] = api.Url, ["ANTHROPIC_API_KEY"] = "fake-key-for-local-test", ["DISABLE_TELEMETRY"] = "1",
+                    ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["DISABLE_AUTOUPDATER"] = "1",
+                };
+                return StreamWorker.Start(runId, spec.Exe, spec.Args, spec.Cwd, env);
+            },
+        });
+        c.Start();
+        c.DetectClaude();
+        var acc = c.AddAccount(AccountKind.Subscription, "LiveFake").Id!;
+        c.SwitchAccount(acc);
+        var r = c.NewSession(acc, project.Path, Priority.Normal, PermissionMode.Project, "Image", start: true);
+        Assert.True(r.Ok, r.Message);
+        var mission = r.Id!;
+        var run = c.RunFor(mission)!;
+        string Transcript() => c.TerminalSnapshot(run.RunId) is { } s ? Encoding.UTF8.GetString(s.Data) : "";
+        async Task<bool> Until(Func<bool> cond, int seconds)
+        {
+            var end = DateTime.UtcNow.AddSeconds(seconds);
+            while (DateTime.UtcNow < end) { if (cond()) return true; c.TickForTests(); await Task.Delay(200); }
+            return cond();
+        }
+        try
+        {
+            Assert.True(await Until(() => run.State == RunState.Ready && run.IdentityVerified, 30), "Run did not become ready.");
+            var view = c.Workspace(acc).Tabs.Single().ViewId;
+            var png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+            var img = c.AddAttachment(mission, png);
+            Assert.True(img.Ok, img.Message);
+            Assert.True(c.Submit(view, run.Lease.Generation, "what is in this picture", null, attachments: [img.Id!]).Ok);
+            Assert.True(await Until(() => api.Bodies.Any(b => b.Contains("\"type\":\"image\"") && b.Contains(png[..40])), 60), "The image did not reach the API. Calls=" + api.Calls);
+            Assert.True(await Until(() => Transcript().Contains("I see the image."), 60), "No reply.");
+            var item = c.Queue.Values.Single(q => q.MissionId == mission);
+            Assert.True(await Until(() => item.State == QueueState.Finished && run.State == RunState.Ready, 30), $"Turn did not finish: {item.State} {run.State}");
+            Assert.True(c.Rename(mission, "Live named session").Ok);
+            var conv = c.GetMission(mission)!.ConversationId;
+            var projects = Path.Combine(c.GetAccount(acc)!.ConfigDir!, "projects");
+            string? File1() => Directory.Exists(projects) ? Directory.GetFiles(projects, conv + ".jsonl", SearchOption.AllDirectories).FirstOrDefault() : null;
+            Assert.True(await Until(() => File1() is { } f && ExternalSessions.CustomTitle(f) == "Live named session", 30), "Claude Code did not record the new name.");
         }
         finally
         {

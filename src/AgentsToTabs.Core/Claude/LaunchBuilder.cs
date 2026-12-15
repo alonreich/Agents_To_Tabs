@@ -39,6 +39,7 @@ public static class LaunchBuilder
         else { args.Add("--session-id"); args.Add(mission.ConversationId); }
         args.Add("--settings"); args.Add(settingsPath);
         args.Add("--permission-mode"); args.Add(mode == PermissionMode.Turbo ? "bypassPermissions" : "manual");
+        if (mission.TitleManual && !string.IsNullOrWhiteSpace(mission.Title)) { args.Add("--name"); args.Add(mission.Title); }
         if (!string.IsNullOrWhiteSpace(mission.Model)) { args.Add("--model"); args.Add(mission.Model); }
         foreach (var d in addDirs.Where(Directory.Exists)) { args.Add("--add-dir"); args.Add(d); }
 

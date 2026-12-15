@@ -87,7 +87,7 @@ public sealed partial class Coordinator
             if (Path.GetPathRoot(full)?.TrimEnd('\\', '/') == full) return false;
             return File.Exists(Path.Combine(full, "data", "agentstotabs.db")) && Directory.Exists(Path.Combine(full, "keys"))
                 && Directory.GetFileSystemEntries(full).Select(Path.GetFileName)
-                    .All(n => n is "data" or "profiles" or "renderer" or "exchange" or "blobs" or "diagnostics" or "runtime" or "keys" or "staging" or "ownership-ledger.json" or "handover-backups");
+                    .All(n => n is "data" or "profiles" or "renderer" or "exchange" or "blobs" or "diagnostics" or "runtime" or "keys" or "staging" or "ownership-ledger.json" or "handover-backups" or "attachments");
         }
         catch { return false; }
     }

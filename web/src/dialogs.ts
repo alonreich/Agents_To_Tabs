@@ -76,6 +76,36 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     { onClose: () => { offLine(); offEnd(); void call("accounts.signinCancel", { accountId: a.id }); } });
 }
 
+export function aliasEditor(a: any, toast: Toast): HTMLElement {
+  const wrap = h("span", { class: "alias-edit" });
+  const show = () => {
+    clear(wrap).append(h("button", { class: "alias-btn", dataset: { fk: "alias-" + a.id }, title: "Rename this account", "aria-label": `Rename account ${a.alias}`, onclick: edit }, h("span", null, a.alias), h("span", { class: "pencil", "aria-hidden": "true" }, "✎")));
+  };
+  const edit = () => {
+    const inp = h("input", { value: a.alias, maxlength: 40, "aria-label": "Account name" }) as HTMLInputElement;
+    let done = false;
+    const finish = async (save: boolean) => {
+      if (done) return;
+      done = true;
+      const v = inp.value.trim();
+      if (save && v && v !== a.alias) {
+        const r = await call("accounts.rename", { accountId: a.id, alias: v });
+        if (!r.ok) toast(r.error ?? "Not renamed", "failure");
+        else { a.alias = v; toast(r.message ?? "Renamed", "success"); }
+      }
+      show();
+      wrap.querySelector<HTMLElement>("button")?.focus();
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } });
+    inp.addEventListener("blur", () => finish(true));
+    clear(wrap).append(inp);
+    inp.focus();
+    inp.select();
+  };
+  show();
+  return wrap;
+}
+
 export function weeklyMeter(a: any, label = "Week") {
   if (a.kind === "ApiKey")
     return h("span", { class: "mini", title: "API usage is billed per request" }, h("span", { class: "u-label" }, "Spend"), h("span", { class: "u-val" }, a.costUsd != null ? `$${Number(a.costUsd).toFixed(2)}` : "—"));
@@ -268,37 +298,88 @@ export function confirmTurbo(): Promise<boolean> {
 }
 
 export function openAddAccount(S: any, toast: Toast, done?: () => void) {
-  let kind = S.accounts.some((a: any) => a.kind === "ExistingLogin") ? "Subscription" : "ExistingLogin";
-  const alias = h("input", { type: "text", placeholder: "Alias, e.g. Personal or Work", maxlength: 40 }) as HTMLInputElement;
-  const key = h("input", { type: "password", placeholder: "API key (stored encrypted for your Windows user)", autocomplete: "off" }) as HTMLInputElement;
-  const body = h("div");
-  const render = () => {
-    clear(body);
-    const opt = (k: string, title: string, text: string) => h("label", { class: "choice" + (kind === k ? " on" : "") },
-      h("input", { type: "radio", name: "kind", checked: kind === k, onchange: () => { kind = k; render(); } }),
-      h("div", null, h("strong", null, title), h("div", { class: "muted" }, text)));
-    put(body,
-      opt("ExistingLogin", "My regular Claude Code login", "Use the account you already signed into with the claude command. Nothing changes in its settings."),
-      opt("Subscription", "Another Claude subscription", "A separate, isolated profile. You sign in inside its first tab. Usage is included in that plan."),
-      opt("ApiKey", "Claude API key", "Billed per use to the key's organization. Usage limits are shown as spend, not plan percentages."),
-      h("label", { class: "field" }, "Alias", alias),
-      kind === "ApiKey" && h("label", { class: "field" }, "API key", key),
-      kind === "ApiKey" && h("p", { class: "warn-text" }, "Who pays: every message is charged per use to the organization that owns this key, not to a Claude subscription. Agents To Tabs never shows the key again."),
-      kind === "Subscription" && h("p", { class: "muted small" }, "Who pays: the subscription you sign in with. You sign in inside the first tab of this account (type /login if asked)."),
-      kind === "ExistingLogin" && h("p", { class: "muted small" }, "Who pays: the account your regular claude command is signed in to."),
-      h("div", { class: "actions" }, h("button", {
-        class: "primary", onclick: async () => {
-          const r = await call("accounts.add", { kind, alias: alias.value, apiKey: kind === "ApiKey" ? key.value : null });
-          key.value = "";
-          if (!r.ok) { toast(r.error ?? "Could not add", "failure"); return; }
-          if (r.resultId) await call("accounts.switch", { accountId: r.resultId });
-          dlg.remove();
-          done?.();
-        },
-      }, "Add account")));
+  const hasExisting = S.accounts.some((a: any) => a.kind === "ExistingLogin");
+  let step = 1;
+  let kind = "Subscription";
+  const suggested: Record<string, string> = { Subscription: S.accounts.length ? "Work" : "Personal", ApiKey: "API", ExistingLogin: "My Claude" };
+  const alias = h("input", { type: "text", maxlength: 40, "aria-label": "Account name", placeholder: "For example Personal or Work" }) as HTMLInputElement;
+  const key = h("input", { type: "password", autocomplete: "off", spellcheck: false, "aria-label": "API key", placeholder: "sk-ant-…" }) as HTMLInputElement;
+  const keyHint = h("div", { class: "small", role: "status" });
+  const body = h("div", { class: "wizard" });
+  let busy = false;
+  const keyOk = () => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key.value.trim());
+  const checkKey = () => {
+    const v = key.value.trim();
+    keyHint.className = "small " + (v && !keyOk() ? "warn-text" : "muted");
+    keyHint.textContent = !v ? "Paste the key you created in the Anthropic Console." : keyOk() ? "Looks right. It is stored encrypted for your Windows user and never shown again." : "This does not look like an API key. It starts with sk-ant-.";
+    renderNav();
   };
+  key.addEventListener("input", checkKey);
+  alias.addEventListener("input", () => renderNav());
+  const nav = h("div", { class: "wizard-nav" });
+  const steps = h("ol", { class: "wizard-steps", "aria-label": "Steps" });
+  const content = h("div", { class: "wizard-content" });
+  const choice = (k: string, icon: string, title: string, text: string) => h("button", {
+    class: "wizard-choice" + (kind === k ? " on" : ""), role: "radio", "aria-checked": String(kind === k), dataset: { fk: "kind-" + k },
+    onclick: () => { kind = k; alias.value = alias.value.trim() && !Object.values(suggested).includes(alias.value) ? alias.value : suggested[k]; step = 2; render(); },
+  }, h("span", { class: "wizard-icon", "aria-hidden": "true" }, icon), h("span", null, h("strong", null, title), h("small", null, text)));
+  const canNext = () => step === 2 ? alias.value.trim().length > 0 && (kind !== "ApiKey" || keyOk()) : true;
+  const renderNav = () => {
+    clear(nav);
+    if (step > 1) nav.append(h("button", { onclick: () => { step--; render(); } }, "Back"));
+    nav.append(h("span", { class: "grow" }));
+    if (step === 2) nav.append(h("button", { class: "primary", disabled: !canNext() || busy, dataset: { fk: "wizard-next" }, onclick: finish }, kind === "Subscription" ? "Next: sign in" : "Add account"));
+  };
+  const render = () => {
+    clear(steps).append(...["Choose", "Name", kind === "ApiKey" ? "Done" : "Sign in"].map((n, i) => h("li", { class: i + 1 < step ? "done" : i + 1 === step ? "now" : "", "aria-current": i + 1 === step ? "step" : null }, n)));
+    clear(content);
+    if (step === 1) {
+      content.append(h("h3", null, "How do you use Claude?"),
+        h("div", { class: "wizard-choices", role: "radiogroup", "aria-label": "Account type" },
+          choice("Subscription", "✉", "I have a Claude plan (Pro, Max, Team)", "Sign in with your email in the browser. Usage comes from your plan."),
+          choice("ApiKey", "🔑", "I have an API key", "From the Anthropic Console. Each message is billed to the key's organization."),
+          !hasExisting && choice("ExistingLogin", "💻", "Use the Claude Code already signed in on this PC", "No sign-in needed if you already use the claude command.")),
+        h("p", { class: "muted small" }, "Not sure? Choose the first one. You can add more accounts later and switch between them at any time."));
+    } else if (step === 2) {
+      content.append(h("h3", null, "Give it a name"),
+        h("label", { class: "field" }, "Name shown in the app", alias),
+        h("p", { class: "muted small" }, "You can change it later: click the name in Settings › Accounts."));
+      if (kind === "ApiKey") {
+        content.append(h("label", { class: "field" }, "API key", h("div", { class: "row" }, key,
+            h("button", { type: "button", onclick: async () => { const r = await call<string>("clipboard.read"); if (r.ok && r.data) { key.value = r.data.trim(); checkKey(); } else toast("Nothing to paste. Copy the key first.", "info"); } }, "Paste"))),
+          keyHint,
+          h("p", { class: "small" }, "No key yet? ", h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url: "https://console.anthropic.com/settings/keys" }); } }, "Create one in the Anthropic Console"), ", then copy it and come back."));
+        checkKey();
+      }
+      if (kind === "ExistingLogin") content.append(h("p", { class: "muted small" }, "The app uses this login as it is and never changes it."));
+      setTimeout(() => (kind === "ApiKey" && alias.value ? key : alias).focus(), 0);
+    }
+    renderNav();
+  };
+  async function finish() {
+    if (!canNext() || busy) return;
+    busy = true;
+    renderNav();
+    const r = await call("accounts.add", { kind, alias: alias.value.trim(), apiKey: kind === "ApiKey" ? key.value.trim() : null });
+    key.value = "";
+    busy = false;
+    if (!r.ok) { toast(r.error ?? "Could not add", "failure"); renderNav(); return; }
+    const id = r.resultId;
+    if (id) await call("accounts.switch", { accountId: id });
+    dlg.remove();
+    done?.();
+    const added = { id, alias: alias.value.trim(), kind };
+    if (kind === "Subscription") openSignIn(added, toast);
+    else if (kind === "ExistingLogin") {
+      const st = await call<any>("accounts.authStatus", { accountId: id });
+      if (st.ok && st.data?.loggedIn) toast(`${added.alias} is ready${st.data.email ? " · " + st.data.email : ""}.`, "success");
+      else openSignIn(added, toast);
+    } else toast(`${added.alias} is ready. The key is checked when the first session starts.`, "success");
+  }
+  body.append(steps, content, nav);
+  body.addEventListener("keydown", (e) => { if (e.key === "Enter" && step === 2 && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); void finish(); } });
   render();
-  const dlg = modal("Add an account", body, { dirty: () => alias.value.trim() !== "" || key.value !== "" });
+  const dlg = modal("Add an account", body, { dirty: () => step > 1 && (key.value !== "" || alias.value.trim() !== suggested[kind]) });
 }
 
 export async function openSettings(S: any, toast: Toast, section?: string) {
@@ -471,7 +552,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         const active = a.id === S.activeAccountId;
         const kindLabel = a.kind === "ExistingLogin" ? "Regular login" : a.kind === "ApiKey" ? "API key" : "Subscription";
         return h("div", { class: "acc-card", style: { "--acc": a.color } },
-          h("div", { class: "title" }, a.alias, h("span", { class: "badge" }, kindLabel), active && h("span", { class: "badge ok" }, "Active"),
+          h("div", { class: "title" }, aliasEditor(a, toast), h("span", { class: "badge" }, kindLabel), active && h("span", { class: "badge ok" }, "Active"),
             (a.running + a.waiting) > 0 && h("span", { class: "badge" }, `${a.running} running${a.waiting ? ` · ${a.waiting} waiting` : ""}`)),
           h("div", { class: `email ${a.email || a.kind === "ApiKey" ? "" : "pending"}` }, accountWho(a)),
           a.identityChanged && h("div", { class: "banner warn" },

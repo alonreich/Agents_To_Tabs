@@ -379,6 +379,7 @@ public sealed partial class Coordinator : IDisposable
     public CleanupReport RunCleanup()
     {
         CleanupReport report;
+        try { SweepAttachments(TimeSpan.FromDays(2)); } catch (IOException) { }
         try { report = Retention.Run(Settings, Now); }
         catch (Exception e)
         {

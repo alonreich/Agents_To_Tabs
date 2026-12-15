@@ -1,5 +1,6 @@
 import { call } from "./bridge";
 import { clear, h, uid } from "./dom";
+import { copyButton } from "./copy";
 
 let chatToast: (text: string, kind?: string) => void = () => {};
 export function setChatToast(fn: (text: string, kind?: string) => void) { chatToast = fn; }
@@ -177,6 +178,16 @@ function cleanUserText(t: string): string | null {
   }
   if (/^<(local-command-stdout|local-command-stderr|system-reminder|command-message)>/.test(t.trim())) return null;
   return t;
+}
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+function imageChip(b: Json): HTMLElement {
+  const src = b?.source;
+  const type = IMAGE_TYPES.includes(str(src?.media_type)) ? str(src.media_type) : "";
+  if (src?.type === "base64" && type && typeof src.data === "string" && /^[A-Za-z0-9+/=]+$/.test(src.data.slice(0, 200)))
+    return h("img", { class: "msg-image", src: `data:${type};base64,${src.data}`, alt: "Attached image" });
+  const kb = Number(src?.bytes) > 0 ? ` · ${Math.max(1, Math.round(Number(src.bytes) / 1024))} KB` : "";
+  return h("span", { class: "msg-image-chip" }, "🖼 Image" + kb);
 }
 
 export class ChatView {
@@ -470,7 +481,7 @@ export class ChatView {
       const key = id + ":" + (b?.id ?? b?.type + ":" + short(str(b?.text) || str(b?.thinking), 200));
       if (this.seenBlocks.has(key)) continue;
       this.seenBlocks.add(key);
-      if (b?.type === "text" && str(b.text).trim()) g.append(h("div", { class: "bubble" }, renderMarkdown(b.text, this.onFileLink)));
+      if (b?.type === "text" && str(b.text).trim()) { const raw = str(b.text); const el = h("div", { class: "bubble" }, renderMarkdown(raw, this.onFileLink), copyButton(() => raw, chatToast, "Copy message")); (el as any).rawText = raw; g.append(el); }
       else if (b?.type === "thinking" && str(b.thinking).trim())
         g.append(h("details", { class: "thinking" }, h("summary", null, "Thought process"), h("div", { class: "thinking-body" }, renderMarkdown(b.thinking))));
       else if (b?.type === "tool_use") g.append(this.toolCard(b));
@@ -525,8 +536,12 @@ export class ChatView {
     if (m.isSynthetic || m.parent_tool_use_id) return;
     const raw = userText(content);
     const text = raw === null ? null : cleanUserText(raw);
-    if (text === null || !text.trim()) return;
-    this.add(h("div", { class: "msg user" }, h("div", { class: "bubble" }, renderMarkdown(text, this.onFileLink))));
+    const imgs = Array.isArray(content) ? content.filter((b: Json) => b?.type === "image") : [];
+    if ((text === null || !text.trim()) && !imgs.length) return;
+    const bubble = h("div", { class: "bubble" });
+    if (imgs.length) bubble.append(h("div", { class: "msg-images" }, imgs.map((b: Json) => imageChip(b))));
+    if (text && text.trim()) { bubble.append(renderMarkdown(text, this.onFileLink), copyButton(() => text, chatToast, "Copy message")); (bubble as any).rawText = text; }
+    this.add(h("div", { class: "msg user" }, bubble));
     if (!history) this.setWorking(true);
     this.scrollEnd(true);
   }

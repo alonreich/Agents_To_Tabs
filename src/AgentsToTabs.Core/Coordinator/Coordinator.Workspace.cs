@@ -589,9 +589,28 @@ public sealed partial class Coordinator
             m.TitleManual = true;
             SaveMission(m);
             BumpPeers(m.ProjectId);
+            if (RunFor(missionId) is { Worker: Terminal.IStructuredSession s })
+                _ = s.RequestAsync("rename_session", new System.Text.Json.Nodes.JsonObject { ["title"] = m.Title, ["source"] = "host", ["session_id"] = m.ConversationId }, TimeSpan.FromSeconds(10));
+            LogEvent("rename", m.AccountId, m.Id, null, new { length = m.Title.Length });
         }
         Changed();
         return OpResult.Success();
+    }
+
+    public OpResult RenameAccount(string accountId, string alias)
+    {
+        lock (_gate)
+        {
+            if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("This account no longer exists.");
+            alias = alias.Trim();
+            if (alias.Length == 0) return OpResult.Fail("The name cannot be empty.");
+            if (alias.Length > 40) alias = alias[..40];
+            if (Accounts.Values.Any(o => o.Id != accountId && o.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase))) return OpResult.Fail("Another account already has this name.");
+            a.Alias = alias;
+            SaveAccount(a);
+        }
+        Changed();
+        return OpResult.Success(message: "Renamed to " + alias);
     }
 
     public OpResult SetPriority(string missionId, Priority p)

@@ -12,8 +12,15 @@ public sealed partial class Coordinator
 
     internal string DraftScope(string accountId) => "draft-" + accountId;
 
-    public OpResult Submit(string viewId, long leaseGen, string text, string? draftId, bool correction = false)
+    public OpResult Submit(string viewId, long leaseGen, string text, string? draftId, bool correction = false, IReadOnlyList<string>? attachments = null)
     {
+        if (attachments is { Count: > MaxImagesPerMessage }) return OpResult.Fail($"At most {MaxImagesPerMessage} images per message.");
+        if (attachments is { Count: > 0 })
+        {
+            string? mid, acc;
+            lock (_gate) { var (_, fv) = FindView(viewId); mid = fv?.MissionId; acc = mid is null ? null : MissionAccount(mid); }
+            if (mid is not null && acc is not null && attachments.Any(x => ReadAttachment(x, mid, acc) is null)) return OpResult.Fail("An attached image is no longer available. Remove it and attach it again.");
+        }
         if (HasConflictMarkers(text)) return OpResult.Fail("Nothing was sent: the text still has conflict markers (<<<<<<< and >>>>>>>). Resolve them first.");
         lock (_gate)
         {
@@ -23,6 +30,7 @@ public sealed partial class Coordinator
             var run = RunFor(m.Id);
             if (run is not null && (!run.Lease.IsController(viewId) || run.Lease.Generation != leaseGen))
                 return OpResult.Fail("This view is a live mirror. Take Control first.");
+            if (string.IsNullOrWhiteSpace(text) && attachments is { Count: > 0 }) text = attachments.Count == 1 ? "Here is an image." : $"Here are {attachments.Count} images.";
             if (string.IsNullOrWhiteSpace(text)) return OpResult.Fail("Nothing to send.");
             if (draftId is not null && Queue.Values.FirstOrDefault(q => q.DraftId == draftId) is { } already)
                 return already.MissionId == m.Id ? OpResult.Success(already.Id, "Already queued · this draft was sent once") : OpResult.Fail("This draft belongs to another session.");
@@ -43,6 +51,7 @@ public sealed partial class Coordinator
                 TextHash = Hash(text), Order = NextOrder(m.Id), Origin = "editor", State = QueueState.Approved,
                 Priority = draftId is not null && draftId == m.StopEditDraftId && m.Holds.Contains(HoldKinds.StopEdit),
                 PeerRevision = PeerRevision.GetValueOrDefault(m.ProjectId), DraftId = draftId,
+                Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
             };
             if (item.Priority) item.Order = Queue.Values.Where(q => q.MissionId == m.Id).Select(q => q.Order).DefaultIfEmpty(1).Min() - 1;
             Queue[item.Id] = item;
@@ -635,7 +644,20 @@ public sealed partial class Coordinator
                     if (blocked is not null) continue;
                     try
                     {
-                        var entered = run.Worker!.SubmitPrompt(text, () => { lock (_gate) return SafeToEnterLocked(run, item); });
+                        var images = (item.Attachments ?? []).Select(a => ReadAttachment(a, item.MissionId, run.AccountId)).ToList();
+                        if (images.Any(i => i is null))
+                        {
+                            lock (_gate)
+                            {
+                                item.State = QueueState.Failed;
+                                item.Outcome = "Not sent: an attached image is no longer available. Send the message again with the image attached.";
+                                item.FinishedAt = Now;
+                                SaveQueue(item);
+                                if (run.OutstandingOpId == item.Id) run.OutstandingOpId = null;
+                            }
+                            continue;
+                        }
+                        var entered = run.Worker!.SubmitPrompt(text, images!, () => { lock (_gate) return SafeToEnterLocked(run, item); });
                         if (!entered)
                             lock (_gate)
                             {

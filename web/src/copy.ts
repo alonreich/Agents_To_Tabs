@@ -1,0 +1,153 @@
+import { call } from "./bridge";
+import { h, openMenu, closeMenu, type MenuEntry } from "./dom";
+
+export interface Composer {
+  insert(text: string): void;
+  quote(text: string): void;
+  selectedText(): string;
+  selectAll(): void;
+  attachData(base64: string, name: string): Promise<void>;
+  el: HTMLElement;
+}
+
+type Toast = (text: string, kind?: string) => void;
+
+export async function copyText(text: string, toast: Toast, what = "Copied") {
+  const r = await call("clipboard.write", { text });
+  if (r.ok) toast(what, "success");
+  else {
+    try { await navigator.clipboard.writeText(text); toast(what, "success"); }
+    catch { toast(r.error ?? "Could not copy", "failure"); }
+  }
+}
+
+export async function readClipboard(): Promise<string> {
+  const r = await call<string>("clipboard.read");
+  if (r.ok && typeof r.data === "string") return r.data;
+  try { return await navigator.clipboard.readText(); } catch { return ""; }
+}
+
+function selectionText(): string {
+  const s = window.getSelection();
+  return s && !s.isCollapsed ? s.toString() : "";
+}
+
+function isField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  return !!el && (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && /^(text|search|url|email|number|tel|password|)$/.test(el.type)));
+}
+
+function fieldInsert(el: HTMLInputElement | HTMLTextAreaElement, text: string) {
+  el.focus();
+  if (!document.execCommand("insertText", false, text)) {
+    const s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? s;
+    el.setRangeText(text, s, e, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+
+export function messageText(el: Element): string {
+  const bubble = el.closest(".bubble, .code, .chat-system, .tool, .diffbox");
+  if (!bubble) return "";
+  const raw = (bubble as HTMLElement & { rawText?: string }).rawText;
+  if (typeof raw === "string") return raw;
+  const pre = bubble.querySelector("pre");
+  if (bubble.classList.contains("code") && pre) return pre.textContent ?? "";
+  const clone = bubble.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll(".copy-btn, .code-head button").forEach((b) => b.remove());
+  return (clone.innerText || clone.textContent || "").trim();
+}
+
+export function installCopy(opts: { toast: Toast; composer: () => Composer | null }) {
+  const { toast, composer } = opts;
+  const bar = h("div", { class: "sel-bar", role: "toolbar", "aria-label": "Selected text", hidden: true });
+  document.body.append(bar);
+  const hideBar = () => { bar.hidden = true; };
+
+  const pasteInto = async (target: Element | null) => {
+    const ed = composer();
+    const inEditor = !!ed && !!target && ed.el.contains(target);
+    if (inEditor || !isField(target)) {
+      const img = await call<any>("clipboard.readImage");
+      if (img.ok && img.data?.data && ed) { await ed.attachData(img.data.data, "Pasted image"); return; }
+    }
+    const text = await readClipboard();
+    if (!text) { toast("The clipboard is empty.", "info"); return; }
+    if (isField(target)) fieldInsert(target, text);
+    else if (ed) ed.insert(text);
+  };
+
+  document.addEventListener("contextmenu", (e) => {
+    if (e.defaultPrevented) return;
+    const target = e.target as Element;
+    if (target.closest(".ctx-menu")) return;
+    e.preventDefault();
+    hideBar();
+    const ed = composer();
+    const inEditor = !!ed && ed.el.contains(target);
+    const field = isField(target) ? target : null;
+    const sel = inEditor ? ed!.selectedText() : field ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) : selectionText();
+    const editable = inEditor || (!!field && !field.readOnly && !field.disabled);
+    const entries: MenuEntry[] = [];
+    if (editable && sel) entries.push({ label: "Cut  Ctrl+X", onClick: () => { void copyText(sel, toast).then(() => inEditor ? ed!.insert("") : fieldInsert(field!, "")); } });
+    if (sel) entries.push({ label: "Copy  Ctrl+C", onClick: () => void copyText(sel, toast) });
+    if (editable) entries.push({ label: "Paste  Ctrl+V", onClick: () => void pasteInto(target) });
+    if (!editable && sel && ed) entries.push({ label: "Quote in message", detail: "adds it to the message box", onClick: () => ed.quote(sel) }, { label: "Paste into message box", onClick: () => ed.insert(sel) });
+    const msg = !editable && target.closest(".bubble, .code, .chat-system, .tool, .diffbox") ? messageText(target) : "";
+    if (msg) entries.push(entries.length ? "sep" : null, { label: target.closest(".code") ? "Copy code" : "Copy this message", onClick: () => void copyText(msg, toast) });
+    const path = (target.closest("[data-path]") as HTMLElement | null)?.dataset.path ?? (target.closest(".path-link") as HTMLElement | null)?.title;
+    if (path) entries.push({ label: "Copy path", onClick: () => void copyText(path, toast, "Path copied") });
+    const chat = target.closest(".chat-list");
+    if (chat) entries.push({ label: "Copy whole conversation", onClick: () => void copyText(conversationText(chat), toast, "Conversation copied") });
+    if (inEditor) entries.push(entries.length ? "sep" : null, { label: "Select all  Ctrl+A", onClick: () => ed!.selectAll() });
+    else if (field) entries.push(entries.length ? "sep" : null, { label: "Select all  Ctrl+A", onClick: () => { field.focus(); field.select(); } });
+    if (!entries.length) return;
+    const anchor = (target instanceof HTMLElement ? target : document.body);
+    openMenu(anchor, entries, { x: e.clientX, y: e.clientY });
+  });
+
+  document.addEventListener("mouseup", (e) => {
+    if ((e.target as Element).closest(".sel-bar, .ctx-menu, input, textarea, .cm-editor")) return;
+    setTimeout(() => {
+      const text = selectionText();
+      const s = window.getSelection();
+      if (!text.trim() || !s || !s.rangeCount) { hideBar(); return; }
+      const node = s.anchorNode instanceof Element ? s.anchorNode : s.anchorNode?.parentElement;
+      if (!node?.closest(".chat-list, .side, .changes-list, .modal, .drawer, .dl, .diff-view, main")) { hideBar(); return; }
+      const r = s.getRangeAt(0).getBoundingClientRect();
+      const ed = composer();
+      bar.replaceChildren(h("button", { onmousedown: (ev: Event) => ev.preventDefault(), onclick: () => { void copyText(text, toast); hideBar(); } }, "Copy"));
+      if (ed) bar.append(h("button", { onmousedown: (ev: Event) => ev.preventDefault(), onclick: () => { ed.quote(text); hideBar(); } }, "Quote in message"));
+      bar.hidden = false;
+      const b = bar.getBoundingClientRect();
+      bar.style.top = `${Math.max(4, r.top - b.height - 6)}px`;
+      bar.style.left = `${Math.max(4, Math.min(innerWidth - b.width - 4, r.left + r.width / 2 - b.width / 2))}px`;
+    });
+  });
+  document.addEventListener("selectionchange", () => { if (!selectionText()) hideBar(); });
+  document.addEventListener("scroll", hideBar, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !bar.hidden) { hideBar(); window.getSelection()?.removeAllRanges(); e.preventDefault(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
+      const text = selectionText();
+      if (text) { e.preventDefault(); void copyText(text, toast); }
+    }
+  });
+  return { close: () => { hideBar(); closeMenu(); } };
+}
+
+export function conversationText(list: Element): string {
+  const out: string[] = [];
+  for (const el of list.querySelectorAll(".msg, .chat-system, .chat-divider")) {
+    if (el.closest(".tool")) continue;
+    if (el.classList.contains("msg")) {
+      const who = el.classList.contains("user") ? "You" : "Claude";
+      const parts = [...el.querySelectorAll(":scope > .bubble, :scope .bubble")].map((b) => messageText(b)).filter(Boolean);
+      if (parts.length) out.push(`${who}:\n${parts.join("\n\n")}`);
+    } else out.push(`— ${(el as HTMLElement).innerText.trim()} —`);
+  }
+  return out.join("\n\n");
+}
+
+export function copyButton(getText: () => string, toast: Toast, label = "Copy"): HTMLElement {
+  return h("button", { class: "copy-btn", type: "button", title: label, "aria-label": label, onclick: (e: Event) => { e.stopPropagation(); void copyText(getText(), toast); } });
+}

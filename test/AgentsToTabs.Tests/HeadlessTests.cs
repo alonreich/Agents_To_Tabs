@@ -315,4 +315,146 @@ public class HeadlessTests
         Assert.Contains("got abc123", all);
         Assert.Equal("text", SignInSession.Clean("\u001b[1mtext\u001b[0m"));
     }
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+
+    [Fact]
+    public async Task PastedImagesAreStoredSealedAndSentToClaudeAsImageBlocks()
+    {
+        var (f, a, m, run, w, written) = Running();
+        using var _f = f;
+        await SessionStart(f, run, m);
+        Assert.False(f.C.AddAttachment(m, Convert.ToBase64String(Encoding.UTF8.GetBytes("not an image"))).Ok);
+        Assert.False(f.C.AddAttachment(m, Convert.ToBase64String(new byte[Coordinator.MaxImageBytes + 1])).Ok);
+        Assert.False(f.C.AddAttachment(m, "%%%").Ok);
+        var added = f.C.AddAttachment(m, Convert.ToBase64String(Png));
+        Assert.True(added.Ok, added.Message);
+        Assert.Equal("image/png", added.Message);
+        var stored = Directory.GetFiles(Path.Combine(f.Data.Path, "attachments"));
+        Assert.Single(stored);
+        Assert.DoesNotContain(Png[..8], File.ReadAllBytes(stored[0]).Chunk(8).Select(c => c.ToArray()), new ByteSeq());
+        var view = f.C.Workspace(a).Tabs.Single().ViewId;
+        Assert.False(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "look", null, attachments: ["img_doesnotexist0"]).Ok);
+        var sent = f.C.Submit(view, f.C.Runs[run].Lease.Generation, "", null, attachments: [added.Id!]);
+        Assert.True(sent.Ok, sent.Message);
+        f.C.Runs[run].State = RunState.Ready;
+        f.C.TickForTests();
+        var user = written.Lines.Last(l => l.GetProperty("type").GetString() == "user");
+        var content = user.GetProperty("message").GetProperty("content");
+        Assert.Equal("image", content[0].GetProperty("type").GetString());
+        Assert.Equal("image/png", content[0].GetProperty("source").GetProperty("media_type").GetString());
+        Assert.Equal(Png, Convert.FromBase64String(content[0].GetProperty("source").GetProperty("data").GetString()!));
+        Assert.Equal("Here is an image.", content[1].GetProperty("text").GetString());
+    }
+
+    private sealed class ByteSeq : IEqualityComparer<byte[]>
+    {
+        public bool Equals(byte[]? x, byte[]? y) => x is not null && y is not null && x.SequenceEqual(y);
+        public int GetHashCode(byte[] o) => o.Length;
+    }
+
+    [Fact]
+    public void AnAttachmentOfAnotherSessionCannotBeSent()
+    {
+        var (f, a, m, run, _, _) = Running();
+        using var _f = f;
+        var other = f.NewMission(a, f.ProjectA.Path);
+        var added = f.C.AddAttachment(other, Convert.ToBase64String(Png));
+        Assert.True(added.Ok);
+        var view = f.C.Workspace(a).Tabs.First(t => t.MissionId == m).ViewId;
+        Assert.False(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "x", null, attachments: [added.Id!]).Ok);
+        Assert.False(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "x", null, attachments: Enumerable.Repeat(added.Id!, Coordinator.MaxImagesPerMessage + 1).ToList()).Ok);
+    }
+
+    [Fact]
+    public void ImagesAreTrimmedFromTheKeptConversationButTheirSizeStays()
+    {
+        var big = Convert.ToBase64String(new byte[30_000]);
+        var line = """{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"BIG"}},{"type":"text","text":"hi"}]}}""".Replace("BIG", big);
+        var slim = StreamWorker.SlimImages(line);
+        Assert.DoesNotContain(big, slim);
+        var src = JsonDocument.Parse(slim).RootElement.GetProperty("message").GetProperty("content")[0].GetProperty("source");
+        Assert.Equal("omitted", src.GetProperty("type").GetString());
+        Assert.Equal(30_000, src.GetProperty("bytes").GetInt32());
+        Assert.Equal("small", StreamWorker.SlimImages("small"));
+        var w = StreamWorker.ForTests("r", _ => { });
+        w.FeedForTests(line);
+        Assert.DoesNotContain(big, Text(w));
+    }
+
+    [Fact]
+    public async Task RenamingASessionAlsoNamesItInClaudeCode()
+    {
+        var (f, _, m, run, w, written) = Running();
+        using var _f = f;
+        await SessionStart(f, run, m);
+        Assert.True(f.C.Rename(m, "  Fix the login page  ").Ok);
+        var req = written.Lines.Last(l => l.GetProperty("type").GetString() == "control_request").GetProperty("request");
+        Assert.Equal("rename_session", req.GetProperty("subtype").GetString());
+        Assert.Equal("Fix the login page", req.GetProperty("title").GetString());
+        Assert.Equal("host", req.GetProperty("source").GetString());
+        Assert.Equal(f.C.GetMission(m)!.ConversationId, req.GetProperty("session_id").GetString());
+        var spec = AgentsToTabs.Core.Claude.LaunchBuilder.Build("claude.exe", "hook.exe", f.C.GetAccount(f.C.GetMission(m)!.AccountId)!, null, f.C.GetMission(m)!, f.ProjectA.Path, true,
+            PermissionMode.Project, [], "run-x", "pipe", Path.Combine(f.Data.Path, "rt"), null);
+        var at = spec.Args.IndexOf("--name");
+        Assert.True(at >= 0 && spec.Args[at + 1] == "Fix the login page");
+    }
+
+    [Fact]
+    public void ClaudeCodeSessionNamesAreReadFromTheTranscript()
+    {
+        using var t = new TempDir();
+        var file = Path.Combine(t.Path, "3f2a.jsonl");
+        File.WriteAllLines(file,
+        [
+            """{"type":"user","cwd":"CWD","message":{"role":"user","content":"please fix the parser"},"timestamp":"2026-01-01T00:00:00Z"}""".Replace("CWD", t.Path.Replace("\\", "\\\\")),
+            """{"type":"custom-title","customTitle":"Old name","sessionId":"3f2a"}""",
+            """{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"ok"}]}}""",
+            """{"type":"custom-title","customTitle":"Parser fix","sessionId":"3f2a"}""",
+        ]);
+        Assert.Equal("Parser fix", AgentsToTabs.Core.Claude.ExternalSessions.CustomTitle(file));
+        Assert.Equal("Parser fix", AgentsToTabs.Core.Claude.ExternalSessions.ReadHead(new FileInfo(file))!.Title);
+        File.WriteAllText(file, """{"type":"user","message":{"role":"user","content":"x"}}""");
+        Assert.Null(AgentsToTabs.Core.Claude.ExternalSessions.CustomTitle(file));
+    }
+
+    [Fact]
+    public void ANameGivenInClaudeCodeIsTakenOverButDoesNotOverwriteTheAppNameAtFirstSight()
+    {
+        var (f, a, m, _, _, _) = Running();
+        using var _f = f;
+        var mission = f.C.GetMission(m)!;
+        var transcript = f.C.TranscriptPathForTests(m);
+        Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+        File.WriteAllLines(transcript, ["""{"type":"custom-title","customTitle":"Old name in Claude","sessionId":"x"}"""]);
+        Assert.True(mission.TitleManual);
+        var named = mission.Title;
+        f.C.SyncTitleFromClaude(m);
+        Assert.Equal(named, f.C.GetMission(m)!.Title);
+        File.AppendAllLines(transcript, ["""{"type":"custom-title","customTitle":"From Claude","sessionId":"x"}"""]);
+        f.C.SyncTitleFromClaude(m);
+        Assert.Equal("From Claude", f.C.GetMission(m)!.Title);
+        Assert.True(f.C.Rename(m, "Mine").Ok);
+        f.C.SyncTitleFromClaude(m);
+        Assert.Equal("Mine", f.C.GetMission(m)!.Title);
+        File.AppendAllLines(transcript, ["""{"type":"custom-title","customTitle":"Renamed in Claude","sessionId":"x"}"""]);
+        f.C.SyncTitleFromClaude(m);
+        Assert.Equal("Renamed in Claude", f.C.GetMission(m)!.Title);
+    }
+
+    [Fact]
+    public void AccountNamesCanBeChangedAndTheNewNameShowsEverywhere()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        f.C.AddAccount(AccountKind.Subscription, "Work");
+        Assert.False(f.C.RenameAccount(a, " ").Ok);
+        Assert.False(f.C.RenameAccount(a, "work").Ok);
+        Assert.False(f.C.RenameAccount("acc_missing", "X").Ok);
+        Assert.True(f.C.RenameAccount(a, "  Home  ").Ok);
+        Assert.Equal("Home", f.C.GetAccount(a)!.Alias);
+        Assert.Contains("\"Home\"", JsonSerializer.Serialize(f.C.Snapshot()));
+        Assert.True(f.C.RenameAccount(a, new string('x', 60)).Ok);
+        Assert.Equal(40, f.C.GetAccount(a)!.Alias.Length);
+    }
 }

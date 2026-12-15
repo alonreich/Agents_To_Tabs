@@ -1,6 +1,7 @@
 import { call, on, send, setViewResolver } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast } from "./dom";
 import { ChatView, setChatToast } from "./chat";
+import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { openSignIn, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
@@ -209,7 +210,38 @@ function projColor(id: string) {
   return PROJECT_COLORS[x % PROJECT_COLORS.length];
 }
 
+const hasTitle = (t: any) => !!t.title && t.title !== "New session";
+let renamingTab = false;
+
+function renameTab(tabEl: HTMLElement, t: any) {
+  const text = tabEl.querySelector(".t-text");
+  if (!text || renamingTab) return;
+  renamingTab = true;
+  const inp = h("input", { class: "t-edit", value: hasTitle(t) ? t.title : "", placeholder: "Session name", maxlength: 80, "aria-label": `Rename tab ${t.number}` }) as HTMLInputElement;
+  let finished = false;
+  const done = async (save: boolean) => {
+    if (finished) return;
+    finished = true;
+    renamingTab = false;
+    const v = inp.value.trim();
+    if (save && v && v !== t.title) await act("rename", { missionId: t.missionId, title: v });
+    renderTabs();
+  };
+  inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false); });
+  inp.addEventListener("click", (e) => e.stopPropagation());
+  inp.addEventListener("dblclick", (e) => e.stopPropagation());
+  const t0 = Date.now();
+  inp.addEventListener("blur", () => {
+    if (Date.now() - t0 < 500 && inp.isConnected) { setTimeout(() => { inp.focus(); inp.select(); }); return; }
+    done(true);
+  });
+  text.replaceWith(inp);
+  inp.focus();
+  inp.select();
+}
+
 function renderTabs() {
+  if (renamingTab) return;
   clear(tabsBar);
   S.tabs.forEach((t: any, i: number) => {
     const el = h("div", {
@@ -219,6 +251,7 @@ function renderTabs() {
       onclick: () => activate(t.viewId),
       onkeydown: (e: KeyboardEvent) => {
         if (e.target !== e.currentTarget) return;
+        if (e.key === "F2") { e.preventDefault(); renameTab(e.currentTarget as HTMLElement, t); return; }
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(t.viewId); }
         else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); openMenu(e.currentTarget as HTMLElement, tabMenuItems(t)); }
       },
@@ -237,7 +270,9 @@ function renderTabs() {
       h("span", { class: "t-proj", "aria-hidden": true }),
       h("span", { class: "t-state", "aria-hidden": true }),
       h("span", { class: "t-num" }, String(t.number)),
-      h("span", { class: "t-label" }, ltr(t.label)),
+      h("span", { class: "t-text" },
+        hasTitle(t) && h("span", { class: "t-title" }, t.title),
+        h("span", { class: "t-label" }, ltr(t.label))),
       t.turbo && h("span", { class: "badge turbo", title: "Turbo: no permission prompts" }, "TURBO"),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
       t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
@@ -245,16 +280,25 @@ function renderTabs() {
     tabsBar.appendChild(el);
   });
   tabsBar.appendChild(h("button", { class: "tab-add", title: "Open or start a session (Ctrl+T)", "aria-label": "Open or start a session", onclick: () => openFinder(S, toast, focusActive) }, "+"));
+  tabsBar.ondblclick = (e: MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
+    if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
+    const t = S.tabs.find((x: any) => "tab-" + x.viewId === el.dataset.fk);
+    if (t) renameTab(el, t);
+  };
   tabsBar.onauxclick = (e: MouseEvent) => { if (e.button === 1 && e.target === tabsBar) openFinder(S, toast, focusActive); };
 }
 
 async function activate(viewId: string) {
+  if (viewId === activeViewId && panes.has(viewId)) { focusActive(); return; }
   activeViewId = viewId;
   pendingHostView = viewId;
   renderAll();
   call("activate", { viewId });
   focusActive();
 }
+
+installCopy({ toast: (text, kind) => toast(text, kind as any), composer: () => { const p = activeViewId ? panes.get(activeViewId) : undefined; return p && !p.editor.el.classList.contains("read-only") ? p.editor : null; } });
 
 function focusActive() {
   const p = activeViewId ? panes.get(activeViewId) : null;
@@ -321,9 +365,9 @@ function ensurePane(t: any): Pane {
   if (p) return p;
   const term = new ChatView(t.viewId, t.missionId);
   const editor = new PromptEditor(t.missionId, {
-    submit: async (text, draftId, correction) => {
+    submit: async (text, draftId, correction, attachments) => {
       const cur = S.tabs.find((x: any) => x.viewId === t.viewId);
-      const r = await call("submit", { viewId: t.viewId, leaseGen: cur?.leaseGen ?? 0, text, draftId, correction });
+      const r = await call("submit", { viewId: t.viewId, leaseGen: cur?.leaseGen ?? 0, text, draftId, correction, attachments });
       if (!r.ok) { toast(r.error ?? "Not sent", "failure"); return false; }
       if (r.message) toast(r.message);
       return true;
@@ -340,7 +384,7 @@ function ensurePane(t: any): Pane {
     toast,
     toastAction,
     viewId: () => t.viewId,
-    commands: () => term.commands,
+    commands: () => [...APP_COMMANDS, ...term.commands.filter((c: any) => !APP_COMMANDS.some((x) => x.name === c.name))],
     local: (text) => localCommand(t.viewId, text),
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
@@ -462,9 +506,33 @@ async function openChange(changeId: number, missionId: string) {
   if (!r.ok) toast(r.error ?? "This change could not be opened.", "failure");
 }
 
+const APP_COMMANDS = [
+  { name: "model", description: "Choose the model for this session", argumentHint: "[name]" },
+  { name: "rename", description: "Rename this session (also in Claude Code's own list)", argumentHint: "<name>" },
+  { name: "resume", description: "Find and open another session" },
+  { name: "config", description: "Open settings" },
+  { name: "permissions", description: "Choose what Claude may do without asking" },
+  { name: "login", description: "Sign in to this account" },
+  { name: "accounts", description: "Accounts and sign-in" },
+  { name: "diff", description: "Watch file changes live (F12)" },
+];
+
 function localCommand(viewId: string, text: string): boolean {
   const t = S.tabs.find((x: any) => x.viewId === viewId);
   if (!t) return false;
+  const r = /^\/rename\s+(.+)$/is.exec(text.trim());
+  if (r) { act("rename", { missionId: t.missionId, viewId: t.viewId, title: r[1].trim() }); return true; }
+  const simple = /^\/(config|settings|permissions|resume|continue|accounts|logout|status|diff|changes)\s*$/i.exec(text.trim());
+  if (simple) {
+    switch (simple[1].toLowerCase()) {
+      case "config": case "settings": openSettings(S, toast); break;
+      case "accounts": case "logout": case "status": openSettings(S, toast, "Accounts"); break;
+      case "permissions": document.querySelector<HTMLElement>(`[data-fk="mode-${t.viewId}"]`)?.click(); break;
+      case "resume": case "continue": openFinder(S, toast, focusActive); break;
+      case "diff": case "changes": void toggleLive(t); break;
+    }
+    return true;
+  }
   const m = /^\/(model|login)(?:\s+(\S+))?\s*$/i.exec(text);
   if (!m) return false;
   if (m[1].toLowerCase() === "login") {
@@ -498,12 +566,19 @@ function openModelPicker(t: any) {
     h("p", { class: "muted small" }, "Applies now if the session is running, and to every later start of this session.")));
 }
 
+async function toggleLive(t: any) {
+  const r = await call("liveChanges", { missionId: t.missionId, viewId: t.viewId });
+  if (!r.ok) toast(r.error ?? "The live changes window did not open.", "failure");
+}
+
 function tabMenuItems(t: any): MenuEntry[] {
   const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
   return [
     { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
-    { label: "Show changes", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
+    { label: "Live changes window  F12", onClick: () => toggleLive(t) },
+    { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
     { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
+    { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     "sep",
     { heading: "Priority" },
@@ -565,6 +640,7 @@ function renderTitle(p: Pane, t: any) {
       t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
     h("div", { class: "tr-right" },
+    h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t) }, "◧ Live changes"),
     mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
@@ -1119,6 +1195,17 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "Tab" && tabs.length) { const n = (idx + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length; activate(tabs[n].viewId); e.preventDefault(); }
   else if (/^[1-9]$/.test(e.key)) { const t = tabs[Number(e.key) - 1]; if (t) activate(t.viewId); e.preventDefault(); }
 }, true);
+
+window.addEventListener("keydown", (e) => {
+  if (document.querySelector(".modal-backdrop")) return;
+  const t = S.tabs.find((x: any) => x.viewId === activeViewId);
+  if (!t) return;
+  if (e.key === "F12" || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "i")) { e.preventDefault(); void toggleLive(t); }
+  else if (e.key === "F2" && !(e.target as HTMLElement)?.closest?.("input, textarea, .cm-editor")) {
+    const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`);
+    if (el) { e.preventDefault(); renameTab(el, t); }
+  }
+});
 
 window.addEventListener("keydown", (e) => {
   if (e.key !== "F6" || document.querySelector(".modal-backdrop")) return;

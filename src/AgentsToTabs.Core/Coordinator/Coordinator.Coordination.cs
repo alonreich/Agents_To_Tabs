@@ -248,7 +248,7 @@ public sealed partial class Coordinator
             {
                 AccountId = accountId, ProjectId = claim.ProjectId!, ConversationId = asCopy ? Guid.NewGuid().ToString() : s.SessionId, External = !asCopy, Started = !asCopy,
                 ExternalTranscript = asCopy ? null : s.TranscriptPath, ForkFromConversationId = asCopy ? s.SessionId : null,
-                Title = (asCopy ? "Copy of " : "") + TitleDeriver.Derive(s.FirstPrompt), Mode = PermissionMode.Project,
+                Title = (asCopy ? "Copy of " : "") + (s.Title ?? TitleDeriver.Derive(s.FirstPrompt)), TitleManual = s.Title is not null, Mode = PermissionMode.Project,
                 TabNumber = ws.NextTabNumber++,
             };
             SaveMission(m);

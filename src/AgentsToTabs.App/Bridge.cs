@@ -260,7 +260,7 @@ public sealed class Bridge : IDisposable
 
     private async Task<object?> Handle(string name, JsonElement a)
     {
-        if (!_isMain && !(name.StartsWith("diff") || name is "fileVersions" or "sessionChanges" or "restorePreview" or "restoreApply" or "markReviewed" or "clipboard.write" or "state" or "theme"))
+        if (!_isMain && !(name.StartsWith("diff") || name is "fileVersions" or "sessionChanges" or "restorePreview" or "restoreApply" or "markReviewed" or "clipboard.write" or "clipboard.read" or "closeWindow" or "liveChanges" or "state" or "theme"))
             throw new UnauthorizedAccessException("Not available in this window.");
         if (Guard(name, a) is { } denied) return OpResult.Fail(denied);
         switch (name)
@@ -282,6 +282,7 @@ public sealed class Bridge : IDisposable
             case "answer": return _c.AnswerAsk(S(a, "missionId"), S(a, "viewId"), L(a, "leaseGen"), SN(a, "opId") ?? Guid.NewGuid().ToString("N"), S(a, "requestId"), B(a, "allow"), a.TryGetProperty("answers", out var answers) ? answers : default, SN(a, "message"));
             case "history": return _c.ConversationHistory(S(a, "missionId"));
             case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
+            case "accounts.rename": return _c.RenameAccount(S(a, "accountId"), S(a, "alias"));
             case "accounts.authStatus": return await _c.AuthStatusAsync(S(a, "accountId"));
             case "accounts.signin": return _c.StartSignIn(S(a, "accountId"), SN(a, "method") ?? "claudeai");
             case "accounts.signinInput": return _c.SignInInput(S(a, "accountId"), S(a, "text"));
@@ -349,7 +350,8 @@ public sealed class Bridge : IDisposable
             case "resolveConflict": return _c.ResolveDraftConflict(S(a, "draftId"), S(a, "text"));
             case "draftConflict": return _c.DraftConflictParts(S(a, "draftId"));
             case "drafts.flushed": FlushAcknowledged(S(a, "token")); return OpResult.Success();
-            case "submit": return _c.Submit(S(a, "viewId"), L(a, "leaseGen"), S(a, "text"), SN(a, "draftId"), B(a, "correction"));
+            case "submit": return _c.Submit(S(a, "viewId"), L(a, "leaseGen"), S(a, "text"), SN(a, "draftId"), B(a, "correction"), SL(a, "attachments"));
+            case "attach.add": return _c.AddAttachment(S(a, "missionId"), SN(a, "data"));
             case "editQueued": return _c.EditQueued(S(a, "queueId"), S(a, "text"));
             case "queuedText":
                 var qd = _c.MissionDetails(S(a, "missionId"));
@@ -383,6 +385,8 @@ public sealed class Bridge : IDisposable
                     more,
                 };
             }
+            case "liveChanges": return ToggleLiveChanges(S(a, "missionId"), SN(a, "viewId"), B(a, "close"));
+            case "closeWindow": _owner.Dispatcher.BeginInvoke(() => { if (!_isMain) _owner.Close(); }); return null;
             case "openChange":
                 OpenDiffWindow(L(a, "changeId"), S(a, "missionId"), SN(a, "viewId"));
                 return null;
@@ -471,6 +475,23 @@ public sealed class Bridge : IDisposable
                 }
                 catch (Exception ex) { return OpResult.Fail("Clipboard unavailable: " + ex.Message); }
 
+            case "clipboard.read":
+                try { return System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : ""; }
+                catch (Exception ex) { return OpResult.Fail("Clipboard unavailable: " + ex.Message); }
+            case "clipboard.readImage":
+                try
+                {
+                    if (!System.Windows.Clipboard.ContainsImage()) return null;
+                    var img = System.Windows.Clipboard.GetImage();
+                    if (img is null) return null;
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                    using var ms = new MemoryStream();
+                    enc.Save(ms);
+                    if (ms.Length > 5 * 1024 * 1024) return OpResult.Fail("The image is larger than 5 MB.");
+                    return new { mediaType = "image/png", data = Convert.ToBase64String(ms.ToArray()), width = img.PixelWidth, height = img.PixelHeight };
+                }
+                catch (Exception ex) { return OpResult.Fail("Clipboard unavailable: " + ex.Message); }
             case "notices.read": _c.MarkNoticesRead(Acc); return null;
             case "notices.resolve": _c.ResolveNotice(S(a, "id")); return null;
 
@@ -680,6 +701,26 @@ public sealed class Bridge : IDisposable
             reason = files.Count == 0 ? "Nothing to undo: the files already match." : blocked.Count > 0 ? $"{blocked.Count} file(s) cannot be restored automatically; nothing will change until they are resolved." : null,
             files,
         };
+    }
+
+    private object? ToggleLiveChanges(string missionId, string? viewId, bool closeOnly)
+    {
+        var m = _c.GetMission(missionId);
+        if (m is null) return OpResult.Fail("This session no longer exists.");
+        if (DiffWindow.LiveFor(missionId) is { } open)
+        {
+            _owner.Dispatcher.BeginInvoke(() => open.Close());
+            return OpResult.Success(message: "closed");
+        }
+        if (closeOnly) return OpResult.Success(message: "closed");
+        if (viewId is not null && _c.ControlProblem(m.AccountId, missionId, viewId) is not null) viewId = null;
+        _owner.Dispatcher.BeginInvoke(() =>
+        {
+            var w = new DiffWindow(_c, m.AccountId, 0, missionId, viewId, null, true, live: true, beside: _owner);
+            if (_owner is MainWindow main) main.TrackChild(w);
+            w.Show();
+        });
+        return OpResult.Success(message: "opened");
     }
 
     public void OpenDiffWindow(long changeId, string missionId, string? viewId, int? line = null, bool exact = true)

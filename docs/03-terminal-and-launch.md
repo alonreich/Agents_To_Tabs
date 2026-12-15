@@ -45,6 +45,14 @@ Read-only scan of `projects/*/*.jsonl` transcripts in the relevant config dir (s
 
 `Mission.Model` (null = Claude Code's default). `LaunchBuilder` adds `--model` when set. `Coordinator.SetModel` (bridge `setModel`, a controller-only mutation) checks the name, saves it, and sends the `set_model` control request to a running session.
 
+## Session names
+
+A session name set in the app (`Rename`, also `/rename`) is passed as `--name` at every start and sent live as the `rename_session` control request (`source: host`, `session_id`), so Claude Code's own list and `/resume` show the same name. After each turn `SyncTitleFromClaude` reads the newest `custom-title` line of the transcript (`ExternalSessions.CustomTitle`, last 512 KB); a name changed on Claude's side is taken over (`Mission.ClaudeTitle` remembers the last one seen, so an app rename made while stopped is not undone). The finder and "open outside session" use that name too.
+
+## Images
+
+`attach.add` stores a pasted image (PNG/JPEG/GIF/WebP by magic bytes, ≤ 5 MB, ≤ 8 per message) sealed under `attachments\` (`Coordinator.Attachments.cs`). `Submit(..., attachments)` checks each belongs to the session; dispatch sends one stream-json user message with `image` blocks (base64) before the text. Images over 4 KB in echoed or historical user lines are replaced by `{type:"omitted", bytes}` (`StreamWorker.SlimImages`) so the output buffer is not filled; a missing image fails the item ("Not sent") instead of sending without it.
+
 ## Sign-in (`Coordinator.SignIn.cs`)
 
 - Only the app's own Subscription profiles are signed in by the app: `claude auth login --claudeai|--console|--sso` runs hidden (`SignInSession` over `PipeProcess`, `CLAUDE_CONFIG_DIR` = the profile) and its cleaned output lines go to the UI (`signin` messages; links clickable). A code pasted in the dialog is written to its stdin (`accounts.signinInput`). When it exits, `claude auth status --json` decides the result; success re-verifies the account and clears a sign-in block (`signinEnd`).

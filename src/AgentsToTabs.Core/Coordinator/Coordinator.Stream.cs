@@ -124,7 +124,7 @@ public sealed partial class Coordinator
                     break;
             }
         }
-        if (type == "result" && run.Worker is IStructuredSession s) _ = RefreshContextAsync(run, s);
+        if (type == "result" && run.Worker is IStructuredSession s) { _ = RefreshContextAsync(run, s); _ = Task.Run(() => SyncTitleFromClaude(run.MissionId)); }
         if (changed) Changed();
     }
 
@@ -133,6 +133,30 @@ public sealed partial class Coordinator
         var usage = await s.RequestAsync("get_context_usage", null, TimeSpan.FromSeconds(15));
         if (usage is not { ValueKind: JsonValueKind.Object } u || Num(u, "percentage") is not { } pct) return;
         lock (_gate) RunContext[run.MissionId] = (Math.Clamp(pct, 0, 100), RunContext.GetValueOrDefault(run.MissionId).Cost);
+        Changed();
+    }
+
+    internal void SyncTitleFromClaude(string missionId)
+    {
+        string? path;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || !Accounts.TryGetValue(m.AccountId, out var acc)) return;
+            path = TranscriptFor(m, acc);
+        }
+        if (path is null || AgentsToTabs.Core.Claude.ExternalSessions.CustomTitle(path) is not { } title) return;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || m.ClaudeTitle == title) return;
+            var firstSight = m.ClaudeTitle is null;
+            m.ClaudeTitle = title;
+            if (m.Title != title && !(firstSight && m.TitleManual))
+            {
+                m.Title = title.Length > 80 ? title[..80] : title;
+                m.TitleManual = true;
+            }
+            SaveMission(m);
+        }
         Changed();
     }
 
@@ -203,6 +227,15 @@ public sealed partial class Coordinator
         return path is null ? [] : ReadHistory(path, HistoryBytes);
     }
 
+    internal string TranscriptPathForTests(string missionId)
+    {
+        lock (_gate)
+        {
+            var m = Missions[missionId];
+            return Path.Combine(Accounts[m.AccountId].ConfigDir!, "projects", "test-project", m.ConversationId + ".jsonl");
+        }
+    }
+
     private static string? TranscriptFor(Mission m, Account acc)
     {
         if (m.ExternalTranscript is { } ext && File.Exists(ext)) return ext;
@@ -236,7 +269,7 @@ public sealed partial class Coordinator
                     if (r.TryGetProperty("isSidechain", out var sc) && sc.ValueKind == JsonValueKind.True) continue;
                     if (r.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True) continue;
                     if (type == "system" && Str(r, "subtype") != "compact_boundary") continue;
-                    lines.Add(line);
+                    lines.Add(StreamWorker.SlimImages(line));
                 }
                 catch (JsonException) { }
             }

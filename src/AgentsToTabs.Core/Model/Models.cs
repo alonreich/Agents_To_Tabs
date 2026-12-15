@@ -132,6 +132,7 @@ public sealed class Mission
     public Priority Priority { get; set; } = Priority.Normal;
     public PermissionMode Mode { get; set; } = PermissionMode.Project;
     public string? Model { get; set; }
+    public string? ClaudeTitle { get; set; }
     public string? TurboRunId { get; set; }
     public bool TurboLaunchApproved { get; set; }
     public string? ForkFromConversationId { get; set; }
@@ -192,6 +193,7 @@ public sealed class QueueItem
     public string? Origin { get; set; }
     public string? DraftId { get; set; }
     public long PeerRevision { get; set; }
+    public List<string>? Attachments { get; set; }
 }
 
 public sealed class Draft
@@ -276,7 +278,7 @@ public sealed class WorkspaceView
     public string MissionId { get; set; } = "";
     public ViewRole Role { get; set; } = ViewRole.Controller;
     public double EditorHeight { get; set; } = 180;
-    public bool ChangesOpen { get; set; } = true;
+    public bool ChangesOpen { get; set; }
     public double ChangesWidth { get; set; } = 340;
     public string Focus { get; set; } = "editor";
 }

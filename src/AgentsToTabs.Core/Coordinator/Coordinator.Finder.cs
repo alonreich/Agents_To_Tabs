@@ -65,7 +65,7 @@ public sealed partial class Coordinator
                         var mismatch = ownership != "verified";
                         var quiet = ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow);
                         if (mismatch) unverifiedExternal++;
-                        var title = TitleDeriver.Derive(s.FirstPrompt);
+                        var title = s.Title ?? TitleDeriver.Derive(s.FirstPrompt);
                         var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
                         if (q.Length > 0 && score <= 0) continue;
                         var note = ownership == "different" ? "Started by a different sign-in · can only be opened as a copy"

@@ -7,6 +7,9 @@ Agents To Tabs is a personal, local Windows 11 desktop app. It runs the genuine,
 - **Tabs per mission**: stable tab numbers, folder labels, editable titles, smart close, Ctrl+Shift+T reopen, session finder (Ctrl+T) including sessions started outside the app.
 - **Prompt editor + queue**: **Enter** = send or queue, **Shift+Enter** = new line, **Ctrl+S** = save; priorities (Critical / Normal / Low); Stop & Edit; explicit handling of uncertain delivery; optional two-way Notepad++ sync.
 - **Conversation in the app**: Markdown replies, tool steps with their results and edit diffs, and Claude's questions and permission requests answered with buttons in the conversation.
+- **Easy copy and paste**: right-click anywhere for Copy / Paste / Quote in message; select text for a Copy bar; each message has a copy button; paste or drop images into the message box.
+- **Live changes window**: press **F12** (or the Live changes button) for a separate window that shows each file change as Claude makes it.
+- **Names everywhere**: rename a session by double-clicking its tab (or F2); the name is also Claude Code's own session name, so search and resume find it. Rename an account by clicking its name in Settings › Accounts.
 - **Sign-in in the app**: Settings › Accounts › Sign in… opens the browser sign-in for an account's private profile; **/model** and the tab's More › Model… choose the model; typing **/** suggests Claude's commands; **Esc** stops Claude.
 - **Permission modes**: Restricted (Claude asks in the app), **Project** (default; risky or out-of-project actions are denied quietly by a blocking hook; policy-enforced, *not* an OS sandbox), Turbo (no prompts, session-only).
 - **Usage awareness**: 5-hour and weekly windows from Claude Code's rate-limit events; pauses for a decision at 95 % (with ≥ 2 h left) and 98 % weekly; resumes after reset if you allow it.

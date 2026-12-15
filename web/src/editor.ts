@@ -15,7 +15,7 @@ export interface DraftView {
 }
 
 export interface EditorHost {
-  submit(text: string, draftId: string, correction: boolean): Promise<boolean>;
+  submit(text: string, draftId: string, correction: boolean, attachments: string[]): Promise<boolean>;
   canSend(): { ok: boolean; reason?: string; label: string };
   focusTerminal(): void;
   toast(text: string, kind?: string): void;
@@ -45,6 +45,9 @@ export class PromptEditor {
   private applying = false;
   private lastSendKey = 0;
   private offDraft: () => void;
+  private images: { id: string; url: string; name: string }[] = [];
+  private imageRow = h("div", { class: "ed-images", hidden: true, "aria-label": "Attached images" });
+  private fileInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true, hidden: true }) as HTMLInputElement;
 
   constructor(private missionId: string, private host: EditorHost, opts: { wrap: boolean; fontSize: number }) {
     this.applied = { ...opts };
@@ -90,9 +93,29 @@ export class PromptEditor {
     });
     this.el = h("div", { class: "editor composer" },
       this.draftTabs,
+      this.imageRow,
       h("div", { class: "composer-box", onmousedown: (e: MouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); this.focus(); } } },
         h("div", { class: "ed-body" }, this.view.dom),
-        h("div", { class: "composer-actions" }, this.status, this.moreBtn, this.sendBtn)));
+        h("div", { class: "composer-actions" }, this.status,
+          h("button", { class: "icon composer-attach", title: "Attach an image (or paste one with Ctrl+V)", "aria-label": "Attach an image", onclick: () => this.fileInput.click() }, "📎"),
+          this.moreBtn, this.sendBtn)),
+      this.fileInput);
+    this.fileInput.addEventListener("change", () => { void this.attachFiles([...(this.fileInput.files ?? [])]); this.fileInput.value = ""; });
+    this.view.dom.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+      if (!files.length) return;
+      e.preventDefault();
+      void this.attachFiles(files);
+    }, true);
+    this.el.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.items ?? [])].some((i) => i.type.startsWith("image/"))) { e.preventDefault(); this.el.classList.add("drop"); } });
+    this.el.addEventListener("dragleave", () => this.el.classList.remove("drop"));
+    this.el.addEventListener("drop", (e) => {
+      this.el.classList.remove("drop");
+      const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      e.preventDefault();
+      void this.attachFiles(files);
+    });
     this.offDraft = on("draftChanged", (m) => { if (this.drafts.some((d) => d.id === m.draftId)) this.load(); });
     window.addEventListener("beforeunload", () => save.flush());
   }
@@ -183,7 +206,7 @@ export class PromptEditor {
 
   updateSendState() {
     const s = this.host.canSend();
-    const empty = !this.view.state.doc.toString().trim();
+    const empty = !this.view.state.doc.toString().trim() && !this.images.length;
     this.sendBtn.disabled = !s.ok || this.sending || empty;
     this.sendLabel.textContent = s.label;
     this.sendBtn.classList.toggle("queueing", s.label === "Queue");
@@ -208,14 +231,44 @@ export class PromptEditor {
     };
   }
 
+  async attachFiles(files: File[]) {
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    for (const f of files) {
+      if (this.images.length >= 8) { this.host.toast("At most 8 images per message.", "info"); break; }
+      if (f.size > 5 * 1024 * 1024) { this.host.toast(`${f.name || "The image"} is larger than 5 MB.`, "failure"); continue; }
+      const data = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => rej(r.error); r.readAsDataURL(f); }).catch(() => "");
+      if (!data) { this.host.toast("This image could not be read.", "failure"); continue; }
+      await this.attachData(data, f.name || "Pasted image");
+    }
+  }
+
+  async attachData(base64: string, name: string) {
+    const r = await call<any>("attach.add", { missionId: this.missionId, data: base64 });
+    if (!r.ok || !r.resultId) { this.host.toast(r.error ?? "The image was not attached.", "failure"); return; }
+    this.images.push({ id: r.resultId, url: `data:${r.message ?? "image/png"};base64,${base64}`, name });
+    this.renderImages();
+    this.updateSendState();
+    this.focus();
+  }
+
+  private renderImages() {
+    clear(this.imageRow);
+    this.imageRow.hidden = this.images.length === 0;
+    this.images.forEach((img, i) => this.imageRow.append(h("figure", { class: "ed-image", title: img.name },
+      h("img", { src: img.url, alt: img.name }),
+      h("button", { class: "ed-image-x", title: "Remove image", "aria-label": `Remove ${img.name}`, onclick: () => { this.images.splice(i, 1); this.renderImages(); this.updateSendState(); this.focus(); } }, "×"))));
+  }
+
+  hasImages() { return this.images.length > 0; }
+
   async send(correction: boolean) {
     const now = Date.now();
     if (now - this.lastSendKey < 400 || this.sending) return;
     this.lastSendKey = now;
     const draft = this.draft;
     const text = this.view.state.doc.toString();
-    if (!text.trim() || !draft) return;
-    if (this.host.local?.(text.trim())) {
+    if ((!text.trim() && !this.images.length) || !draft) return;
+    if (!this.images.length && this.host.local?.(text.trim())) {
       this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: "" } });
       await this.save(false);
       return;
@@ -228,7 +281,9 @@ export class PromptEditor {
       const saved = await this.save(false);
       if (!saved || this.draft?.id !== draft.id) { this.host.toast("Nothing was sent: the draft could not be saved first.", "failure"); return; }
       if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
-      const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction");
+      const sentImages = this.images.slice();
+      const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction", sentImages.map((i) => i.id));
+      if (ok) { this.images = this.images.filter((i) => !sentImages.includes(i)); this.renderImages(); }
       if (ok && this.draft?.id === draft.id) {
         const after = this.view.state.doc.toString();
         const typedMeanwhile = after === text ? "" : after.startsWith(text) ? after.slice(text.length).replace(/^\r?\n/, "") : after;
@@ -377,6 +432,21 @@ export class PromptEditor {
     ] });
   }
   focus() { this.view.focus(); }
+  insert(text: string) {
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    const sel = this.view.state.selection.main;
+    this.view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length }, scrollIntoView: true });
+    this.focus();
+  }
+  quote(text: string) {
+    const doc = this.view.state.doc.toString();
+    const block = text.trim().split(/\r?\n/).map((l) => "> " + l).join("\n") + "\n\n";
+    this.view.dispatch({ changes: { from: doc.length, insert: (doc && !doc.endsWith("\n") ? "\n\n" : "") + block }, selection: { anchor: doc.length + block.length + (doc && !doc.endsWith("\n") ? 2 : 0) }, scrollIntoView: true });
+    this.focus();
+  }
+  selectedText() { const s = this.view.state.selection.main; return this.view.state.sliceDoc(s.from, s.to); }
+  replaceSelection(text: string) { this.insert(text); }
+  selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
 }

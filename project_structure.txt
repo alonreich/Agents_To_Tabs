@@ -33,7 +33,9 @@ per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5)
 |   |   |     Coordinator.cs              lifecycle, load/save, recovery after restart, notices, settings, cleanup
 |   |   |     Coordinator.Workspace.cs    accounts, project claim/ownership check, sessions, tabs/views, close/reopen
 |   |   |     Coordinator.Runs.cs         start/stop Claude processes, run I/O, hook event handlers, change attribution
-|   |   |     Coordinator.Stream.cs       headless stream: Claude's questions (answer), result/rate-limit evidence, conversation history
+|   |   |     Coordinator.Stream.cs       headless stream: Claude's questions (answer), result/rate-limit evidence, conversation history, model, name sync
+|   |   |     Coordinator.SignIn.cs       in-app sign-in (claude auth login/status) for the app's own profiles
+|   |   |     Coordinator.Attachments.cs  pasted images: sealed storage, checks, sweep
 |   |   |     Coordinator.Queue.cs        queue submit/edit/cancel, Stop & Edit, pause/resume, completion, usage holds, Tick dispatch
 |   |   |     Coordinator.Drafts.cs       prompt drafts, revisions, Notepad++ two-way sync and merge
 |   |   |     Coordinator.Coordination.cs peers, coordination cards, session finder search, external sessions, grants
@@ -64,7 +66,7 @@ per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5)
 |
 |-- web\                         <- TypeScript UI source (esbuild; CodeMirror 6)
 |     build.mjs, package.json, tsconfig.json
-|     src\main.ts  dialogs.ts  editor.ts  chat.ts  terminal.ts  diffpage.ts  bridge.ts  dom.ts  styles.css  index.html  diff.html
+|     src\main.ts  dialogs.ts  editor.ts  chat.ts  copy.ts  terminal.ts  diffpage.ts  bridge.ts  dom.ts  styles.css  index.html  diff.html
 |
 |-- test\                       <- run-tests.cmd/.ps1, TestLogs.props (results in .\logs\, latest run only), README.md
 |     AgentsToTabs.Tests\        xUnit: DomainTests, InfraTests, CoordinatorTests, AuditRegressionTests, AuditFollowUpTests, AuditRemainingTests, R2*Tests (R2 audit), LiveTests (skipped unless opted in)

@@ -311,6 +311,8 @@ public class RestoreSetTests
         paths.EnsureCreated(harden: false);
         using (new Db(paths.Database)) { }
         Assert.True(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(t.Path));
+        Directory.CreateDirectory(System.IO.Path.Combine(t.Path, "attachments"));
+        Assert.True(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(t.Path));
         File.WriteAllText(System.IO.Path.Combine(t.Path, "someone-elses-file.txt"), "x");
         Assert.False(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(t.Path));
         Assert.False(AgentsToTabs.Core.Coordinator.Coordinator.LooksLikeAppRoot(System.IO.Path.GetPathRoot(t.Path)!));

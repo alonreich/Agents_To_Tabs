@@ -4,7 +4,7 @@ namespace AgentsToTabs.Core.Claude;
 
 public sealed record ExternalSession(
     string SessionId, string? Cwd, string? FirstPrompt, DateTimeOffset? Started, DateTimeOffset LastWrite,
-    string TranscriptPath, string? OwnerAccountUuid, bool PossiblyActive, string? GitBranch, string? Version);
+    string TranscriptPath, string? OwnerAccountUuid, bool PossiblyActive, string? GitBranch, string? Version, string? Title = null);
 
 public static class ExternalSessions
 {
@@ -111,7 +111,31 @@ public static class ExternalSessions
                 if (cwd is not null && prompt is not null && owner is not null) break;
             }
             var possiblyActive = DateTimeOffset.UtcNow - f.LastWriteTimeUtc < ActiveWindow;
-            return new(sessionId!, cwd, prompt, started, f.LastWriteTimeUtc, f.FullName, owner, possiblyActive, branch, version);
+            return new(sessionId!, cwd, prompt, started, f.LastWriteTimeUtc, f.FullName, owner, possiblyActive, branch, version, CustomTitle(f.FullName));
+        }
+        catch { return null; }
+    }
+
+    public static string? CustomTitle(string path, int tailBytes = 512 * 1024)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length > tailBytes) fs.Seek(-tailBytes, SeekOrigin.End);
+            using var sr = new StreamReader(fs);
+            if (fs.Position > 0) sr.ReadLine();
+            string? title = null;
+            while (sr.ReadLine() is { } line)
+            {
+                if (!line.Contains("\"custom-title\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.TryGetProperty("customTitle", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() is { Length: > 0 } v) title = v.Trim();
+                }
+                catch (JsonException) { }
+            }
+            return title;
         }
         catch { return null; }
     }
