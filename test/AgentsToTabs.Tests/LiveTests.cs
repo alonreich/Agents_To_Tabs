@@ -60,13 +60,15 @@ public class LiveTests
         {
             var snap = c.TerminalSnapshot(run!.RunId);
             text = snap is null ? "" : Encoding.UTF8.GetString(snap.Value.Data);
-            if (text.Length > 200) break;
+            if (text.Contains("\"app_init\"") && run!.HooksObserved) break;
             await Task.Delay(250);
         }
         var settingsFile = run!.SettingsPath;
         try
         {
-            Assert.True(text.Length > 0, "No terminal output from Claude Code.");
+            Assert.True(text.Contains("\"app_init\""), "Claude Code did not answer the initialize request in stream mode.");
+            Assert.True(run.HooksObserved, "The SessionStart hook did not reach the app.");
+            Assert.Equal(RunState.Ready, run.State);
             Assert.True(settingsFile is not null && File.Exists(settingsFile), "Generated settings file missing.");
             Assert.StartsWith(data.Path, c.GetAccount(acc)!.ConfigDir ?? "");
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-smoke.txt"), text);

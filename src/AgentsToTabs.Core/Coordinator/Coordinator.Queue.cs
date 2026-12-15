@@ -579,7 +579,7 @@ public sealed partial class Coordinator
                 }
 
                 foreach (var r in Runs.Values.Where(r => r.State == RunState.Opening && Now - r.StartedAt > TimeSpan.FromSeconds(45) && !r.HooksObserved))
-                    r.PendingQuestion ??= "Claude Code is waiting in the terminal (sign-in or folder trust). Answer it there.";
+                    r.PendingQuestion ??= "Claude Code has not answered yet. Check the sign-in in Settings › Accounts, or stop and start the session.";
 
                 var candidates = new List<Candidate>();
                 foreach (var m in Missions.Values.Where(m => m.Status == MissionStatus.Open))

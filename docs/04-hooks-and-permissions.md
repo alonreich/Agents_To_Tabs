@@ -28,13 +28,22 @@ Pipe name `agentstotabs-<SID>-<PID>-<guid>` (≤ 90 chars), `PipeOptions.Current
 | InstructionsLoaded | Instruction evidence (CLAUDE.md / AGENTS.md) |
 | StopFailure / Interrupt / CwdChanged / ConfigChange / PermissionDenied | State and safety notices |
 
-PreToolUse answer format: `hookSpecificOutput { hookEventName: "PreToolUse", permissionDecision: allow|deny, permissionDecisionReason }`. No decision = native prompt.
+PreToolUse answer format: `hookSpecificOutput { hookEventName: "PreToolUse", permissionDecision: allow|deny, permissionDecisionReason }`. No decision or `ask` = Claude asks the app (below).
+
+## Questions answered in the app (Coordinator.Stream.cs)
+
+Claude runs with `--permission-prompt-tool stdio`, so every question it would ask in a terminal arrives as a `can_use_tool` control request:
+
+- `OnControlRequest` denies at once if the session was stopped, the project changed owner or the mission is gone. Otherwise it stores `Run.PendingAsk` (request id, tool, input), sets `PendingQuestion`, moves the run to `AwaitingInput` and raises a "needs your input" notice. The queue holds while a question is open.
+- The chat shows a card (Allow / Deny with an optional note; `AskUserQuestion` shows its options and an Other field). Bridge `answer {missionId, viewId, requestId, allow, answers?, message?}` → `AnswerAsk` checks the request id is the open one and validates the control lease (mirrors and stale lease generations are refused), then writes `{behavior: allow, updatedInput}` (with `answers` merged for `AskUserQuestion`) or `{behavior: deny, message}`.
+- `control_cancel_request` clears the question. Other Claude requests (`hook_callback`, `mcp_message`, …) get an error response.
+- `result` lines: cost (`total_cost_usd`), first-turn context %, and turn end when no Stop/Interrupt hook ended the turn (`ResultsSeen` vs `TurnEndsSeen`); an item still in DispatchAttempted is confirmed by the result because stdin messages are processed in order. `rate_limit_event` lines become usage readings (`Source = "stream"`, utilization 0–1 → %). The status line is not run in print mode.
 
 ## Permission modes
 
 | Mode | CLI flag | Hook behavior |
 |---|---|---|
-| Restricted | `manual` | Allows verified in-project reads; everything else → no decision (Claude asks natively). |
+| Restricted | `manual` | Allows verified in-project reads; everything else → no decision (Claude asks in the app). |
 | Project (default) | `manual` | Allows in-scope work; **denies** what cannot be verified, with `PolicyResult.AgentMessage` telling Claude to report in ≤ 2 lines and continue. |
 | Turbo | `bypassPermissions` | No decision; evidence only. Session-only (reset when the process ends). |
 

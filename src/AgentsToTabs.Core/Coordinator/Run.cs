@@ -42,6 +42,10 @@ public sealed class Run
     public bool SettingsPathCleaned { get; set; }
     public string? SettingsPath { get; set; }
     public List<string> TouchedFiles { get; } = [];
+    public PendingAsk? PendingAsk { get; set; }
+    public string? Model { get; set; }
+    public int ResultsSeen { get; set; }
+    public int TurnEndsSeen { get; set; }
     public bool Busy => State is RunState.Busy or RunState.Stopping;
     public bool Live => State is not (RunState.Stopped or RunState.Failed);
 }

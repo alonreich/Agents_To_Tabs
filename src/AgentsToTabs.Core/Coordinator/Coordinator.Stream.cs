@@ -1,0 +1,226 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Terminal;
+
+namespace AgentsToTabs.Core.Coordinator;
+
+public sealed record PendingAsk(string RequestId, string Tool, string InputJson, string Question);
+
+public sealed partial class Coordinator
+{
+    private void AttachStructured(Run run, ITerminal worker)
+    {
+        if (worker is not IStructuredSession s) return;
+        s.ControlRequest += (id, req) => OnControlRequest(run, s, id, req);
+        s.Message += msg => OnStreamMessage(run, msg);
+    }
+
+    internal static string AskQuestion(string tool, JsonElement input)
+    {
+        if (tool == "AskUserQuestion" && input.ValueKind == JsonValueKind.Object && input.TryGetProperty("questions", out var qs)
+            && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0 && Str(qs[0], "question") is { } q)
+            return q;
+        string? detail = input.ValueKind == JsonValueKind.Object
+            ? Str(input, "command") ?? Str(input, "file_path") ?? Str(input, "notebook_path") ?? Str(input, "url") ?? Str(input, "pattern") ?? Str(input, "path")
+            : null;
+        return detail is null ? $"Allow {tool}?" : $"Allow {tool}: {Trim(Redact(detail), 120)}?";
+    }
+
+    private void OnControlRequest(Run run, IStructuredSession s, string requestId, JsonElement req)
+    {
+        var subtype = Str(req, "subtype");
+        if (subtype != "can_use_tool")
+        {
+            s.Respond(requestId, null, "Agents To Tabs does not support this request.");
+            return;
+        }
+        var tool = Str(req, "tool_name") ?? "a tool";
+        var input = req.TryGetProperty("input", out var i) ? i : default;
+        string? deny = null;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(run.MissionId, out var m) || !Projects.TryGetValue(run.ProjectId, out var project)) deny = "This session no longer exists.";
+            else if (run.StopRequested) deny = "The owner stopped this session.";
+            else if (project.OwnerGeneration != run.OwnerGeneration || project.OwnerAccountId != run.AccountId) deny = "Project ownership changed. This session may not write anymore.";
+            else
+            {
+                var question = AskQuestion(tool, input);
+                run.PendingAsk = new PendingAsk(requestId, tool, input.ValueKind == JsonValueKind.Undefined ? "{}" : input.GetRawText(), question);
+                run.PendingQuestion = question;
+                SetRunState(run, RunState.AwaitingInput);
+                AddNotice(new Notice
+                {
+                    AccountId = m.AccountId, MissionId = m.Id, Kind = "info", Actionable = true, GroupKey = "input-" + m.Id,
+                    Headline = $"Tab {m.TabNumber} needs your input", Sentence = Trim(question, 140), ActionLabel = "Go to tab", Action = "open:" + m.Id,
+                }, toast: m.AccountId == ActiveAccountId);
+                LogEvent("ask", run.AccountId, run.MissionId, run.RunId, new { tool, requestId });
+            }
+        }
+        if (deny is not null) s.Respond(requestId, new JsonObject { ["behavior"] = "deny", ["message"] = deny });
+        Changed();
+    }
+
+    public OpResult AnswerAsk(string missionId, string viewId, long leaseGen, string opId, string requestId, bool allow, JsonElement answers, string? message)
+    {
+        Run? run;
+        JsonObject response;
+        lock (_gate)
+        {
+            run = RunFor(missionId);
+            if (run is null) return OpResult.Fail("Claude is not running.");
+            if (run.Worker is not IStructuredSession) return OpResult.Fail("This session cannot be answered here.");
+            if (run.PendingAsk is not { } ask || ask.RequestId != requestId) return OpResult.Fail("This question was already answered or withdrawn.");
+            var gen = Projects[run.ProjectId].OwnerGeneration;
+            var err = run.Lease.Validate(new MutationContext(run.RunId, run.AccountId, gen, viewId, leaseGen, opId), gen);
+            if (err is not null) return OpResult.Fail(err);
+            if (allow)
+            {
+                var updated = JsonNode.Parse(ask.InputJson) as JsonObject ?? new JsonObject();
+                if (answers.ValueKind == JsonValueKind.Object) updated["answers"] = JsonNode.Parse(answers.GetRawText());
+                response = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = updated };
+            }
+            else response = new JsonObject { ["behavior"] = "deny", ["message"] = string.IsNullOrWhiteSpace(message) ? "The user declined this action." : Trim(message.Trim(), 2000) };
+            run.PendingAsk = null;
+            run.PendingQuestion = null;
+            SetRunState(run, RunState.Busy);
+            foreach (var n in Notices.Values.Where(n => n.GroupKey == "input-" + missionId && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
+            LogEvent("ask-answered", run.AccountId, run.MissionId, run.RunId, new { requestId, allow });
+        }
+        var sent = ((IStructuredSession)run.Worker!).Respond(requestId, response);
+        Changed();
+        return sent ? OpResult.Success() : OpResult.Fail("Claude Code has ended, so the answer could not be delivered.");
+    }
+
+    private void OnStreamMessage(Run run, JsonElement msg)
+    {
+        var type = Str(msg, "type");
+        var changed = true;
+        lock (_gate)
+        {
+            switch (type)
+            {
+                case "control_cancel_request":
+                    if (run.PendingAsk?.RequestId == Str(msg, "request_id"))
+                    {
+                        run.PendingAsk = null;
+                        run.PendingQuestion = null;
+                        if (run.State == RunState.AwaitingInput) SetRunState(run, RunState.Busy);
+                    }
+                    break;
+                case "system" when Str(msg, "subtype") == "init":
+                    run.StatusObserved = true;
+                    run.Model = Str(msg, "model");
+                    break;
+                case "rate_limit_event":
+                    if (msg.TryGetProperty("rate_limit_info", out var info) && info.ValueKind == JsonValueKind.Object) RecordRateLimit(run, info);
+                    break;
+                case "result":
+                    OnStreamResult(run, msg);
+                    break;
+                default:
+                    changed = false;
+                    break;
+            }
+        }
+        if (changed) Changed();
+    }
+
+    private void RecordRateLimit(Run run, JsonElement info)
+    {
+        var kind = Str(info, "rateLimitType");
+        var pct = Num(info, "utilization") is { } u ? (u <= 1.0 ? u * 100 : u) : (double?)null;
+        var reset = Epoch(info, "resetsAt");
+        var obs = new UsageObservation { AccountId = run.AccountId, ObservedAt = Now, Source = "stream", ProviderRefused = Str(info, "status") == "rejected" };
+        if (kind == "five_hour") { obs.FiveHourPct = pct; obs.FiveHourReset = reset; }
+        else if (kind is "seven_day" or "seven_day_opus" or "seven_day_sonnet") { obs.WeeklyPct = pct; obs.WeeklyReset = reset; }
+        else if (!obs.ProviderRefused) return;
+        RecordUsage(obs);
+    }
+
+    private void OnStreamResult(Run run, JsonElement msg)
+    {
+        run.ResultsSeen++;
+        if (Num(msg, "total_cost_usd") is { } cost) RecordCostLocked(run, cost, Now);
+        if (msg.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object && msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        {
+            var window = mu.EnumerateObject().Select(p => Num(p.Value, "contextWindow") ?? 0).DefaultIfEmpty(0).Max();
+            var used = (Num(usage, "input_tokens") ?? 0) + (Num(usage, "cache_read_input_tokens") ?? 0) + (Num(usage, "cache_creation_input_tokens") ?? 0);
+            if (window > 0 && Num(msg, "num_turns") is 1) RunContext[run.MissionId] = (Math.Min(100, used / window * 100), RunContext.GetValueOrDefault(run.MissionId).Cost);
+        }
+        if (run.ResultsSeen <= run.TurnEndsSeen) return;
+        var m = Missions.GetValueOrDefault(run.MissionId);
+        if (m is not null && run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId)
+        {
+            QueueMachine.Transition(q, QueueState.Submitted, Actor.Evidence);
+            QueueMachine.Transition(q, QueueState.Processing, Actor.Evidence);
+            SaveQueue(q);
+            if (!m.Started) { m.Started = true; SaveMission(m); }
+        }
+        var error = msg.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
+        var interrupted = run.StopRequested || run.StopUnconfirmed || Str(msg, "subtype") == "error_during_execution";
+        var outcome = interrupted ? "Interrupted" : error ? "Failed" : "Finished";
+        var payload = JsonSerializer.SerializeToElement(new { error = error ? Str(msg, "result") ?? Str(msg, "subtype") : null });
+        OnTurnEnd(run, payload, outcome);
+    }
+}
+
+public sealed partial class Coordinator
+{
+    public const int HistoryBytes = 3 * 1024 * 1024;
+
+    public List<string> ConversationHistory(string missionId)
+    {
+        string? path;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m) || !Accounts.TryGetValue(m.AccountId, out var acc)) return [];
+            path = TranscriptFor(m, acc);
+        }
+        return path is null ? [] : ReadHistory(path, HistoryBytes);
+    }
+
+    private static string? TranscriptFor(Mission m, Account acc)
+    {
+        if (m.ExternalTranscript is { } ext && File.Exists(ext)) return ext;
+        var root = Path.Combine(acc.ConfigDir ?? AgentsToTabs.Core.Claude.ExternalSessions.DefaultConfigDir(), "projects");
+        if (!Directory.Exists(root) || string.IsNullOrWhiteSpace(m.ConversationId) || m.ConversationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        try
+        {
+            return new DirectoryInfo(root).EnumerateDirectories().Select(d => Path.Combine(d.FullName, m.ConversationId + ".jsonl")).FirstOrDefault(File.Exists);
+        }
+        catch { return null; }
+    }
+
+    internal static List<string> ReadHistory(string path, int maxBytes)
+    {
+        var lines = new List<string>();
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length > maxBytes) fs.Seek(-maxBytes, SeekOrigin.End);
+            using var reader = new StreamReader(fs, System.Text.Encoding.UTF8);
+            if (fs.Position > 0) reader.ReadLine();
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Length == 0) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var r = doc.RootElement;
+                    var type = Str(r, "type");
+                    if (type is not ("user" or "assistant" or "system")) continue;
+                    if (r.TryGetProperty("isSidechain", out var sc) && sc.ValueKind == JsonValueKind.True) continue;
+                    if (r.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True) continue;
+                    if (type == "system" && Str(r, "subtype") != "compact_boundary") continue;
+                    lines.Add(line);
+                }
+                catch (JsonException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return lines;
+    }
+}

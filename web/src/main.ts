@@ -1,6 +1,6 @@
 import { call, on, send, setViewResolver } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast } from "./dom";
-import { TerminalView, setTerminalTheme } from "./terminal";
+import { ChatView, setChatToast } from "./chat";
 import { PromptEditor, modal } from "./editor";
 import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
@@ -10,7 +10,7 @@ let activeViewId: string | null = null;
 interface Pane {
   viewId: string; missionId: string; root: HTMLElement; title: HTMLElement; holds: HTMLElement; termHost: HTMLElement;
   edHost: HTMLElement; queue: HTMLElement; cards: HTMLElement; side: HTMLElement; changes: HTMLElement; peers: HTMLElement;
-  term: TerminalView; editor: PromptEditor; changeScope: "session" | "project"; editingTitle: boolean;
+  term: ChatView; editor: PromptEditor; changeScope: "session" | "project"; editingTitle: boolean;
 }
 const panes = new Map<string, Pane>();
 
@@ -26,6 +26,7 @@ app.append(header, tabsBar, banner, work, drawer, toasts);
 function toast(text: string, kind = "info") {
   showToast(toasts, text, kind);
 }
+setChatToast(toast);
 
 let pendingUndo: { el: HTMLElement; fn: () => void } | null = null;
 
@@ -73,7 +74,6 @@ function applyTheme() {
   const dark = theme === "dark" || theme === "contrast" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   const applied = theme === "contrast" ? "contrast" : dark ? "dark" : "light";
   document.documentElement.dataset.theme = applied;
-  setTerminalTheme(applied);
   if (applied !== lastHostTheme) { lastHostTheme = applied; send("theme", { theme: applied }); }
   document.documentElement.classList.toggle("reduced-motion", !!S?.settings?.reducedMotion);
 }
@@ -319,7 +319,7 @@ function renderBanners() {
 function ensurePane(t: any): Pane {
   let p = panes.get(t.viewId);
   if (p) return p;
-  const term = new TerminalView(t.viewId, t.missionId);
+  const term = new ChatView(t.viewId, t.missionId);
   const editor = new PromptEditor(t.missionId, {
     submit: async (text, draftId, correction) => {
       const cur = S.tabs.find((x: any) => x.viewId === t.viewId);
@@ -343,6 +343,7 @@ function ensurePane(t: any): Pane {
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
+  term.onAccounts = () => openSettings(S, toast, "Accounts");
   const title = h("div", { class: "titlerow" });
   const holds = h("div", { class: "holds" });
   const termHost = h("div", { class: "term-host" });
@@ -528,7 +529,7 @@ function renderTitle(p: Pane, t: any) {
     mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
-    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc in the terminal)" }, "Stop"),
+    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn" }, "Stop"),
     busy && !mirror && h("button", { dataset: { fk: "stopedit-" + t.viewId }, onclick: async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } }, title: "Interrupt and write a correction" }, "Stop & Edit"),
     t.status === "Open"
       ? h("button", { class: "ok", dataset: { fk: "complete-" + t.viewId }, disabled: mirror, title: "Mark session complete", onclick: () => completeMission(t) }, "✓ Complete")
@@ -550,10 +551,10 @@ function renderTitle(p: Pane, t: any) {
   }
   for (const w of t.waitFor) p.holds.append(h("span", { class: `hold dependency ${w.satisfied ? "ok" : ""}` },
     w.tab ? `Waits for tab ${w.tab}${w.satisfied ? " · done" : ""}` : (w.reason ?? "Waits for unavailable work"), h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
-  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => p.term.focus() }, " Answer in terminal")));
+  if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => { p.term.focus(); p.term.el.querySelector(".ask:last-of-type")?.scrollIntoView({ block: "center" }); } }, " Show")));
   if (t.stillStopping) p.holds.append(h("span", { class: "hold needs", role: "status" }, "Still stopping. Claude has not confirmed the stop; nothing more is sent until it does.",
     h("button", { class: "link", title: "Keep waiting for Claude to confirm", onclick: () => p.term.focus() }, " Wait"),
-    h("button", { class: "link", title: "Use this only if the terminal shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId, viewId: t.viewId }) }, " Claude has stopped"),
+    h("button", { class: "link", title: "Use this only if the conversation shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId, viewId: t.viewId }) }, " Claude has stopped"),
     h("button", { class: "link danger", title: "Ends this tab's Claude Code process and its child processes only. Changes already made stay and can be reviewed; the conversation can be resumed.", onclick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }, " Force stop")));
   if (t.identityProblem) p.holds.append(h("span", { class: "hold billing" }, t.identityProblem));
   if (t.interrupted) p.holds.append(h("span", { class: "hold restart" }, t.interruptedNote ?? "Interrupted by restart"));
@@ -738,13 +739,13 @@ function renderWork() {
     const p = ensurePane(t);
     p.root.classList.toggle("hidden", t.viewId !== activeViewId);
     p.term.leaseGen = t.leaseGen;
-    if (p.term.term.options.screenReaderMode !== !!S.settings.screenReader) p.term.term.options.screenReaderMode = !!S.settings.screenReader;
     p.editor.setMirror(t.role === "Mirror");
     p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");
     p.root.classList.toggle("turbo", t.turbo);
     p.term.bind(t.runId ?? null);
+    p.term.setAsk(t.askId ?? null);
     let idle = p.termHost.querySelector<HTMLElement>(".term-idle");
     if (!t.runId && t.status === "Open") {
       if (!idle) {

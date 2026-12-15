@@ -14,6 +14,11 @@ internal static class Native
     public const int JobObjectExtendedLimitInformation = 9;
     public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     public const uint STARTF_USESTDHANDLES = 0x00000100;
+    public const uint CREATE_NO_WINDOW = 0x08000000;
+    public const uint HANDLE_FLAG_INHERIT = 0x00000001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetHandleInformation(SafeHandle hObject, uint dwMask, uint dwFlags);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct COORD { public short X; public short Y; }

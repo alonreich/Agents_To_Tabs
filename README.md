@@ -2,12 +2,13 @@
 
 **Run several Claude Code sessions side by side on Windows — one tab each, with queues, usage-limit awareness, full change history and safe handover.**
 
-Agents To Tabs is a personal, local Windows 11 desktop app. It hosts the genuine, unmodified Claude Code CLI in real terminals (ConPTY) and adds a workspace around it:
+Agents To Tabs is a personal, local Windows 11 desktop app. It runs the genuine, unmodified Claude Code CLI in its JSON streaming mode and shows each conversation in the app itself (no terminal), with a workspace around it:
 
 - **Tabs per mission**: stable tab numbers, folder labels, editable titles, smart close, Ctrl+Shift+T reopen, session finder (Ctrl+T) including sessions started outside the app.
 - **Prompt editor + queue**: **Enter** = send or queue, **Shift+Enter** = new line, **Ctrl+S** = save; priorities (Critical / Normal / Low); Stop & Edit; explicit handling of uncertain delivery; optional two-way Notepad++ sync.
-- **Permission modes**: Restricted (Claude asks), **Project** (default; risky or out-of-project actions are denied quietly by a blocking hook; policy-enforced, *not* an OS sandbox), Turbo (no prompts, session-only).
-- **Usage awareness**: 5-hour and weekly windows from Claude Code's status line; pauses for a decision at 95 % (with ≥ 2 h left) and 98 % weekly; resumes after reset if you allow it.
+- **Conversation in the app**: Markdown replies, tool steps with their results and edit diffs, and Claude's questions and permission requests answered with buttons in the conversation.
+- **Permission modes**: Restricted (Claude asks in the app), **Project** (default; risky or out-of-project actions are denied quietly by a blocking hook; policy-enforced, *not* an OS sandbox), Turbo (no prompts, session-only).
+- **Usage awareness**: 5-hour and weekly windows from Claude Code's rate-limit events; pauses for a decision at 95 % (with ≥ 2 h left) and 98 % weekly; resumes after reset if you allow it.
 - **Change history**: every observed file version, attributed to the session that wrote it; diff windows with Earlier/Later; revert a block or undo a change with preview.
 - **Coordination**: peers in the same folder, review-before-send notes between sessions, Wait for tab dependencies, Mark Complete.
 - **Accounts and ownership**: your regular login, extra subscriptions (isolated profiles) or API keys; one owning account per project; verified `TASK-IN-PROGRESS.md` handover; selective ownership transfer and reclaim.
@@ -48,7 +49,7 @@ Tooling: .NET SDK 11, Node.js/npm, WiX v5 (restored from NuGet automatically), P
 ## Repository layout
 
 ```
-src/AgentsToTabs.Core    coordinator, domain rules, terminal hosting, hooks IPC, storage, history, handover
+src/AgentsToTabs.Core    coordinator, domain rules, Claude process hosting, hooks IPC, storage, history, handover
 src/AgentsToTabs.App     WPF + WebView2 host (agentstotabs.exe), tray, bridge
 src/AgentsToTabs.Hook    agentstotabs-hook.exe (Claude Code hook + status-line bridge, fail-closed)
 web/                     TypeScript UI (xterm.js, CodeMirror 6, esbuild)
@@ -65,7 +66,7 @@ docs/                    topic documentation
 |---|---|
 | Enter / Shift+Enter | Send or queue / new line (composer) |
 | Ctrl+S | Save draft (never sends) |
-| F6 | Editor ↔ terminal |
+| F6 | Message box ↔ conversation |
 | Ctrl+T / Ctrl+K | Open or start a session |
 | Ctrl+W / Ctrl+Shift+T | Smart close / reopen closed tab |
 | Ctrl+Tab, Ctrl+1…9 | Switch tabs |

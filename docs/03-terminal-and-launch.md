@@ -1,15 +1,25 @@
-# 03 · Terminal hosting and Claude launch
+# 03 · Claude process hosting and launch
 
-Source: `src/AgentsToTabs.Core/Terminal/`, `src/AgentsToTabs.Core/Claude/` · Tests: `InfraTests.TerminalTests`, `LiveTests`
+Source: `src/AgentsToTabs.Core/Terminal/`, `src/AgentsToTabs.Core/Claude/` · Tests: `HeadlessTests`, `InfraTests.TerminalTests`, `LiveTests`
 
-## ConPTY + Job Object (`ConPtyProcess.cs`, `Native.cs`)
+Sessions run **headless**: Claude Code speaks JSON lines on stdin/stdout (`StreamWorker` over `PipeProcess`) and the app renders the whole conversation itself (`web/src/chat.ts`). No terminal is shown. `ConPtyProcess`/`TerminalWorker` remain for tests and are no longer used to launch Claude.
+
+## Headless process (`PipeProcess.cs`, `StreamWorker.cs`)
+
+- `PipeProcess.Start`: three anonymous pipes; only the child ends are inheritable and `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limits inheritance to exactly those three handles. Created **suspended** with `CREATE_NO_WINDOW`, assigned to a kill-on-close Job Object, membership verified, then resumed.
+- `StreamWorker.Start` adds `--print --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio`, sets `CLAUDE_CODE_ENTRYPOINT=sdk-ts`, removes `NODE_OPTIONS`, and sends an `initialize` control request (its answer is kept as an `app_init` line: slash commands, models, account).
+- Output: every stdout line is kept in an 8 MB sequence-numbered buffer (`Snapshot`, `Since`) and sent to the UI through the same `out` channel the terminal used. `stream_event` lines (partial text) are dropped from the buffer once the full `assistant` or `result` line arrives. `control_response` lines answer the app's own requests and are not kept. stderr and non-JSON lines become `app_note` lines.
+- Input: `SubmitPrompt` writes one SDK user message (`{"type":"user","message":{...}}`); `WriteUserInput` is refused (no terminal). `Interrupt` sends the `interrupt` control request. `ShutdownAsync`: interrupt → close stdin → wait → terminate job.
+- Claude's own requests (`control_request`) raise `ControlRequest`; `can_use_tool` becomes an app question (doc 04), everything else is refused with an error response. Answers are logged into the buffer as `app_answer` lines so every view shows the outcome.
+
+## ConPTY + Job Object (`ConPtyProcess.cs`, `Native.cs`, tests only)
 
 - `Start`: pipes → `CreatePseudoConsole` → process created **suspended** with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` → assigned to a fresh Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) → membership verified (`IsProcessInJob`) → resumed.
 - **`STARTF_USESTDHANDLES` with null handles is required.** Without it the child inherits the host's redirected stdio (e.g. under `dotnet test`), reads EOF and exits immediately.
 - `ActiveProcessCount` queries `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION`; the buffer length must be exactly 48 bytes (else `ERROR_BAD_LENGTH`).
 - `TerminateTree` terminates the job (never matches processes by name). `BuildCommandLine` implements Windows argument quoting; `BuildEnvironmentBlock` sorts and double-null-terminates.
 
-## TerminalWorker
+## TerminalWorker (tests only)
 
 Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) → `Output` event. Input:
 - `WriteUserInput` (keystrokes from the controller view; tracks `TerminalLineDirty`),
@@ -31,7 +41,11 @@ Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) →
 
 Read-only scan of `projects/*/*.jsonl` transcripts in the relevant config dir (shared file access). A session is shown only if its `session-owner` accountUuid matches the profile's `oauthAccount.accountUuid`; others are counted as unverified. Resuming one creates a managed mission and launches `--resume`.
 
+## Conversation history
+
+`Coordinator.ConversationHistory` (bridge `history`) reads the mission's transcript `projects/*/<conversation>.jsonl` from the account's config dir (or the adopted external transcript), read-only and shared, last 3 MB. Only `user`, `assistant` and `compact_boundary` lines are returned; sidechain and meta lines are skipped. The chat shows them above the live run and drops duplicates by `uuid` and message id.
+
 ## Gotchas
 
-- Never type into login/trust/onboarding screens; readiness comes from hooks only.
+- Readiness still comes from the SessionStart hook, which fires at startup in headless mode before any message. Folder trust is not asked in print mode; the app's project confinement applies instead.
 - On Windows the status line runs through Git Bash: paths use forward slashes.

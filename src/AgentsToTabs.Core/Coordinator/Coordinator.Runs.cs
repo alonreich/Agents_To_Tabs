@@ -64,10 +64,11 @@ public sealed partial class Coordinator
                 run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir));
             run.SettingsPath = spec.SettingsPath;
             run.Nonce = spec.Nonce;
-            var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? TerminalWorker.Start(run.RunId, spec.Exe, spec.Args, spec.Cwd, spec.Env);
+            var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? StreamWorker.Start(run.RunId, spec.Exe, spec.Args, spec.Cwd, spec.Env);
             run.Worker = worker;
             worker.Output += chunk => { try { TerminalOutput?.Invoke(run.RunId, chunk); } catch { } };
             worker.ExitedEvent += code => OnRunExited(run, code);
+            AttachStructured(run, worker);
             LogEvent("run-start", run.AccountId, run.MissionId, run.RunId, new { resume, mode = run.Mode.ToString(), pid = worker.ProcessId, cli = Claude.Version });
         }
         catch (Exception e)
@@ -714,6 +715,7 @@ public sealed partial class Coordinator
             LogEvent("turn-end-ignored", run.AccountId, run.MissionId, run.RunId, new { reason = "other conversation" });
             return HookResponse.Empty;
         }
+        run.TurnEndsSeen = Math.Max(run.TurnEndsSeen + 1, run.ResultsSeen);
         if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
         {
             if (q.State == QueueState.DispatchAttempted)
@@ -732,6 +734,7 @@ public sealed partial class Coordinator
         run.OutstandingOpId = null;
         run.ActivePromptId = null;
         run.PendingQuestion = null;
+        run.PendingAsk = null;
         if (outcome == "Failed")
         {
             var err = Str(p, "error") ?? Str(p, "error_message") ?? p.ToString();

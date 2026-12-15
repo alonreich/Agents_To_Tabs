@@ -477,7 +477,7 @@ export const PRIORITY_HELP: Record<string, string> = {
 export function shortcutSheet(): Node {
   const rows: [string, string][] = [
     ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
-    ["F6", "Move between editor and terminal"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
+    ["F6", "Move between the message box and the conversation"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
     ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Middle-click a tab", "Close it"], ["Right-click a tab", "Tab menu"], ["Esc", "Close the topmost dialog"], ["Ctrl+C (terminal, with selection)", "Copy"],
   ];
