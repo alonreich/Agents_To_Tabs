@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Updated help for recovering interrupted work, retrying unsaved messages and switching accounts.
+
 - See the caret and selected text in every theme, expand the message box, preview images and choose Ctrl+Enter to send.
 
 - Review every undo line, keep selections when switching views, zoom the window and start sessions faster with + or Ctrl+N.

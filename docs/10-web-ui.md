@@ -6,57 +6,178 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 | File | Role |
 |---|---|
-| `bridge.ts` | `call(name, args)` → Promise of `{ok, error, message, data, resultId}`; `send()` fire-and-forget; `on(type, fn)` for host events. |
+| `bridge.ts` | [Requests, events, permissions and draft flush](BRIDGE.md) |
 | `dom.ts` | `h()`, `put()` (append skipping falsy), `clear`, time/byte formatting, `debounce`. All text via `textContent`. |
-| `main.ts` | App shell: header (account select, usage bars, other accounts, bell, settings), tabs, banners, per-tab panes (title row, holds, conversation, queue, cards, editor, changes side panel), notices drawer, keyboard shortcuts, heartbeat. |
-| `chat.ts` | `ChatView`: the app-rendered conversation (no terminal). Loads the transcript (`history`), replays the run's JSON lines (`snapshot`, then `out` by sequence, `since` on gaps; UTF-8 split safe), and renders user bubbles, assistant Markdown (built from DOM nodes, never `innerHTML`), thinking, tool cards with their results and edit diffs, todo lists, dividers (restart, summarized, not kept) and a working indicator. Permission and question cards are enabled only when the host's `askId` matches and the view controls the session; answers go to `answer`. File paths in code become links → `resolveFileLink`. `terminal.ts` (xterm) is no longer used. The composer suggests Claude's slash commands (from `app_init`) when a line starts with `/`; `/model [name]` and `/login` are handled by the app (model picker, sign-in dialog) and never sent. Esc stops a working Claude when no dialog, menu, drawer, suggestion list or Copy bar is open and focus is not in another input, textarea or select (there Esc only closes or cancels that control). Permission cards say Allowed/Denied; question cards say Answered/Skipped. Tab More › Model… opens the model picker. App commands also offered: `/rename <name>`, `/resume`, `/config`, `/permissions`, `/accounts`, `/diff`. Tabs show the session name over the folder, or over a state word (*Needs you*, *Working*, *Paused*, *Done*, `TAB_WORD`) when not idle; a tab that needs you is tinted, the header shows *N need(s) you* (`need-chip`, cycles through those tabs) and the UI sends `attention` (`needs` when the count grows, `clear` at zero) so the host flashes the taskbar. Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *My session notes* (`noteKind`, default `audio`; `text` brings back *+ Note*). In audio mode the title row shows *🎙 Memo* (records at once, `startMemo`; a red *● 0:05 · Save* chip with ✕, auto-save at 2 min, Esc throws it away and never stops Claude), then *▶ Memo 0:24* (`playMemo`; *■ Stop* while playing) with a ▾ menu (play, record again, delete, write a text note); Ctrl+Shift+N starts/saves (`noteShortcut`); More shows *Record a memo* / *My memo ›* and *Write a text note…*. An idle tab's second line shows the text note, else *🎙 memo 0:24*, else the folder. Returning to a tab after 30 min (`trackReturn`, per-run `lastSeen`) shows a *Where you were* strip for 12 s (note, *Play my memo*, Claude's last line). *Simplify session controls* (`simpleMode`, default on) hides Live changes and the mode button (shown again in Turbo; *Permission mode ›* moves into More; `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button) and the context %. Restoring a removed session of another account switches accounts (`accounts.switch`) before `reopenMission`. Each session also has a one-line text note for the user (`Mission.UserNote`, ≤280 chars, newlines folded; request `note`): a dashed chip in the title row (*+ Note* when empty), Ctrl+Shift+N or More › Add a note opens an inline editor (`openNoteEditor`; Enter saves, Esc cancels, blur saves; `renderTitle` skips the title row while it is open so state pushes do not wipe it); 🎤 calls `dictate` (Windows voice typing) and keeps the editor open on blur for 2 minutes; the note is in the tab tooltip, Sessions rows (`userNote`, also searchable) and the start screen. The changes panel is always an overlay (`.side.peek`) opened by the *Changes (n)* title-row button, resizable by its left edge (`splitter-v` inside the panel); below 1000 px (`body.narrow`) it has a fixed width; Live changes becomes *◧ Live* and the mode button drops the word *mode* (`.btn-word` / `.btn-short`). Queue rows show a state chip only when not plainly waiting; the head says *N messages waiting · sends when Claude finishes*. The composer menu button reads *Draft ▾*. The header has a *Sessions* text button instead of ⌕ and usage bars say *resets …*. Below 70% on both (`usageCalm`, fresh reading, no decision) the bars are replaced by a green *Usage OK* dot whose tooltip has the numbers. The reading time (`u-updated`) shows only when there is no reading or it is old (*⚠ usage from …*); the meters' tooltips always have it. While the usage banner is shown, the per-tab `usage*` hold chips are hidden (the banner explains them). double-click a tab, F2 or More › Rename… renames the session (`rename`). The Changes panel starts hidden for new tabs (`View.ChangesOpen` default false). Settings › Accounts › Sign in… opens `openSignIn` (dialogs.ts). Edit/Write/MultiEdit cards show `+added −removed` (`lineDelta`, common prefix/suffix trimmed). |
+| `main.ts` | [Shell](#shell) |
+| `chat.ts` | [Conversation](#conversation) |
 | `editor.ts` | `PromptEditor` (see [09](09-drafts-editor.md)) and the shared `modal()` helper. Images: paste (Ctrl+V), drop or 📎 → `attach.add` → thumbnails above the box; `submit` carries their ids (`attachments`); an image-only message is sent as "Here is an image.". `insert`/`quote`/`selectAll` serve the copy menu. |
-| `copy.ts` | App-wide copy and paste (WebView2 default menus are off): right-click menu (Cut/Copy/Paste/Select all in fields and the message box; Copy, Quote in message, Paste into message box, Copy this message, Copy code, Copy path, Copy whole conversation elsewhere), a Copy / Quote bar over selected text, Ctrl+Shift+C, per-message copy buttons. Clipboard goes through the host (`clipboard.write`, `clipboard.read`, `clipboard.readImage`). |
-| `dialogs.ts` | Finder (*+ New session* first: one click opens the folder picker and starts with the default mode and Normal priority; search box next; opening another account's session asks first and explains that it switches accounts and keeps that account's allowance; Transfer moves work), Turbo confirmation, sign-in (`openSignIn`: numbered steps, three radio choices, status line, *Open the sign-in page again*, code box only after start, log in a collapsed *Messages from Claude Code*), account cards (one column: name, *In use now*, ✓/⚠ sign-in line with its own Sign in… button, *Pays with* line, usage, then actions; *Use <name> now* switches), Add account wizard (Choose → Name and key check → Sign in; suggested names; Paste and Console link for keys; chains into `openSignIn`), account names editable in place (`aliasEditor` → `accounts.rename`), Settings (General/Usage/Appearance/Storage/Components/Accounts/Shortcuts; `History`/`Data` are aliases of Storage; reopens on the last section used in this run; a search box filters rows of every section; sections refresh in place with `show()`, keeping scroll and focus; General starts with *Simplify session controls* and *My session notes* (voice memo or text) and has Advanced (stagger, starts at once); Storage has Backup and reset (`settings.export`, `settings.import`, `settings.resetAll`, all native dialogs in `Bridge.cs`) and ends with a red Danger zone; the Notepad++ path (Choose…, Find automatically) is on the Notepad++ line in Components; help lines with an id stay hidden until their ⓘ button (`infoBtn`, `aria-expanded`) is pressed, help of disabled rows always shows; General has *Resume after Windows restarts* and *Send waiting messages after I reopen the app*; API key accounts have Replace key… → `accounts.setKey`; key fields have a show/hide button `revealButton`), Handover, Transfer, Onboarding. |
-| `diffpage.ts` | Diff window page (`diff.html?change=&mission=&line=&exact=&live=`). `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview. |
+| `copy.ts` | [Clipboard](#clipboard) |
+| `dialogs.ts` | [Dialogs and setup](#dialogs-and-setup) |
+| `diffpage.ts` | [Diff windows](#diff-windows) |
 | `styles.css` | Theme variables (dark slate, light "regular", high contrast), reduced motion, all components. |
+
+## Shell
+
+- App shell: header (account select, usage bars, other accounts, bell, settings), tabs, banners, per-tab panes (title row, holds, conversation, queue, cards, editor, changes side panel), notices drawer, keyboard shortcuts, heartbeat.
+
+## Conversation
+
+- `ChatView`: the app-rendered conversation (no terminal).
+- Loads the transcript (`history`), replays the run's JSON lines (`snapshot`, then `out` by sequence, `since` on gaps; UTF-8 split safe), and renders user bubbles, assistant Markdown (built from DOM nodes, never `innerHTML`), thinking, tool cards with their results and edit diffs, todo lists, dividers (restart, summarized, not kept) and a working indicator.
+- Permission and question cards are enabled only when the host's `askId` matches and the view controls the session; answers go to `answer`.
+- File paths in code become links → `resolveFileLink`.
+- The [terminal fixture](03-terminal-and-launch.md) is separate from production chat.
+
+### Commands and questions
+
+- The composer suggests Claude's slash commands (from `app_init`) when a line starts with `/`; `/model [name]` and `/login` are handled by the app (model picker, sign-in dialog) and never sent.
+- Esc stops a working Claude when no dialog, menu, drawer, suggestion list or Copy bar is open and focus is not in another input, textarea or select (there Esc only closes or cancels that control).
+- Permission cards say Allowed/Denied; question cards say Answered/Skipped.
+- Tab More › Model… opens the model picker.
+- App commands also offered: `/rename <name>`, `/resume`, `/config`, `/permissions`, `/accounts`, `/diff`.
+
+### Tab attention and notes
+
+- Tabs show the session name over the folder, or over a state word (*Needs you*, *Working*, *Paused*, *Done*, `TAB_WORD`) when not idle; a tab that needs you is tinted, the header shows *N need(s) you* (`need-chip`, cycles through those tabs) and the UI sends `attention` (`needs` when the count grows, `clear` at zero) so the host flashes the taskbar.
+- Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *My session notes* (`noteKind`, default `audio`; `text` brings back *+ Note*).
+- In audio mode the title row shows *🎙 Memo* (records at once, `startMemo`; a red *● 0:05 · Save* chip with ✕, auto-save at 2 min, Esc throws it away and never stops Claude), then *▶ Memo 0:24* (`playMemo`; *■ Stop* while playing) with a ▾ menu (play, record again, delete, write a text note); Ctrl+Shift+N starts/saves (`noteShortcut`); More shows *Record a memo* / *My memo ›* and *Write a text note…*.
+- An idle tab's second line shows the text note, else *🎙 memo 0:24*, else the folder.
+- Returning to a tab after 30 min (`trackReturn`, per-run `lastSeen`) shows a *Where you were* strip for 12 s (note, *Play my memo*, Claude's last line).
+- *Simplify session controls* (`simpleMode`, default on) hides Live changes and the mode button (shown again in Turbo; *Permission mode ›* moves into More; `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button) and the context %.
+- Restoring a removed session of another account switches accounts (`accounts.switch`) before `reopenMission`.
+- Each session also has a one-line text note for the user (`Mission.UserNote`, ≤280 chars, newlines folded; request `note`): a dashed chip in the title row (*+ Note* when empty), in text mode Ctrl+Shift+N or More › Add a note opens an inline editor (`openNoteEditor`; Enter saves, Esc cancels, blur saves; `renderTitle` skips the title row while it is open so state pushes do not wipe it); 🎤 calls `dictate` (Windows voice typing) and keeps the editor open on blur for 2 minutes; the note is in the tab tooltip, Sessions rows (`userNote`, also searchable) and the start screen.
+
+### Panels and queues
+
+- The changes panel is always an overlay (`.side.peek`) opened by the *Changes (n)* title-row button, resizable by its left edge (`splitter-v` inside the panel); below 1000 px (`body.narrow`) it has a fixed width; Live changes becomes *◧ Live* and the mode button drops the word *mode* (`.btn-word` / `.btn-short`).
+- Queue rows show a state chip only when not plainly waiting; the head says *N messages waiting · sends when Claude finishes*.
+- The composer menu button reads *Draft ▾*.
+
+### Header and usage
+
+- The header has a *Sessions* text button instead of ⌕ and usage bars say *resets …*.
+- Below 70% on both (`usageCalm`, fresh reading, no decision) the bars are replaced by a green *Usage OK* dot whose tooltip has the numbers.
+- The reading time (`u-updated`) shows only when there is no reading or it is old (*⚠ usage from …*); the meters' tooltips always have it.
+- While the usage banner is shown, the per-tab `usage*` hold chips are hidden (the banner explains them).
+- Double-click a tab, F2 or More › Rename… renames the session (`rename`).
+- The Changes panel starts hidden for new tabs (`View.ChangesOpen` default false).
+- Settings › Accounts › Sign in… opens `openSignIn` (dialogs.ts).
+- Edit/Write/MultiEdit cards show `+added −removed` (`lineDelta`, common prefix/suffix trimmed).
+
+## Clipboard
+
+- App-wide copy and paste (WebView2 default menus are off): right-click menu (Cut/Copy/Paste/Select all in fields and the message box; Copy, Quote in message, Paste into message box, Copy this message, Copy code, Copy path, Copy whole conversation elsewhere), a Copy / Quote bar over selected text, Ctrl+Shift+C, per-message copy buttons.
+- Clipboard goes through the host (`clipboard.write`, `clipboard.read`, `clipboard.readImage`).
+
+## Dialogs and setup
+
+`dialogs.ts` handles onboarding, Turbo confirmation, handover and transfer. In Sessions, **+ New session** opens the folder picker with the default mode and Normal priority. Search follows. Opening another account’s session asks before switching and keeps its allowance. Transfer moves work.
+
+### Accounts
+
+- Cards show the name, current selection, sign-in status and action, billing source, usage and account actions. *Use … now* switches accounts. Rename inline with `aliasEditor` → `accounts.rename`.
+- Add account follows Choose → Name and key check → Sign in where applicable. It suggests names and offers Paste and a Console link for keys. See [creation and switch retries](08-handover-ownership.md).
+- `openSignIn` provides numbered steps, three radio choices, status, **Open the sign-in page again**, a code box after start and a collapsed **Messages from Claude Code** log.
+- API accounts use Replace key → `accounts.setKey`. `revealButton` toggles key visibility.
+
+### Settings navigation
+
+- General, Usage, Appearance, Storage, Components, Accounts and Shortcuts reopen on the last section used during the run. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
+- General includes Simplify session controls, My session notes (voice or text), [restart settings](02-coordinator.md#restart-recovery) and Advanced (stagger and simultaneous starts).
+- Storage contains Backup and reset (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and ends with the red Danger zone.
+- Components offers Choose and Find automatically on the Notepad++ row.
+- Help with an ID opens via `infoBtn` (`aria-expanded`). Disabled rows always show help.
+
+## Diff windows
+
+- Diff window page (`diff.html?change=&mission=&line=&exact=&live=`).
+- `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview.
 
 ## Themes and accounts header
 
 - Palette: slate surfaces from Free Video Studio, but flat: solid buttons (`--btn`, `--primary`, `--danger`, `--okbtn`), no gradients or glow, softened text (`--fg` dark `#d5dde7`, light `#1e293b`). Compact header (~38 px) and a Chrome-style tab strip (`--tabbar`; active tab = `--tab-active`, merges with the title row; separators between inactive tabs; a per-project color bar from `projColor()`).
 - The conversation uses the app's own theme tokens, so it follows dark, light and high contrast with the rest of the app; the composer and the conversation share one 880 px reading column. The UI sends `theme` to the host, which colors the native title bar (`WindowTheme.cs`).
-- Sessions dialog (`openFinder`, Ctrl+T, Ctrl+K, header *Sessions*): a card gallery of the 10 newest sessions of every account on this PC, newest first; *Show more* (or scrolling down) adds 10 more. Each card: title, the account email (alias if none) with its color at the top right, the user's note or the last lines of the session in muted text (`finder.summary` → `Coordinator.SessionSummary`: last three lines of Claude's last reply, else the last prompt, read from the newest 256 KB of the transcript, cached per session and last activity), then folder, *Open in a tab* / *Outside the app* and time. No filter chips and no account select; a quiet *Removed sessions* link at the bottom swaps the gallery to removed sessions (opening one restores it via `reopenMission`). Arrow keys move through the cards from the search box (Up/Down by row); right-click, the ContextMenu key or Shift+F10 opens the shared `openMenu` (open/resume or *Remove from list*: `finder.remove` → `Coordinator.RemoveFromList`, hides the id; Claude Code keeps its transcript; the toast offers Undo for sessions of the current account, which calls `reopenMission`). `openMenu` leaves `aria-expanded` alone on a `role=combobox` anchor. Opening another account's session switches accounts (`finder.open`).
+
+### Sessions
+
+- Sessions dialog (`openFinder`, Ctrl+T, Ctrl+K, header *Sessions*): a card gallery of the 10 newest sessions of every account on this PC, newest first; *Show more* (or scrolling down) adds 10 more.
+- Each card: title, the account email (alias if none) with its color at the top right, the user's note or the last lines of the session in muted text (`finder.summary` → `Coordinator.SessionSummary`: last three lines of Claude's last reply, else the last prompt, read from the newest 256 KB of the transcript, cached per session and last activity), then folder, *Open in a tab* / *Outside the app* and time.
+- No filter chips and no account select; a quiet *Removed sessions* link at the bottom swaps the gallery to removed sessions (opening one restores it via `reopenMission`).
+- Arrow keys move through the cards from the search box (Up/Down by row); right-click, the ContextMenu key or Shift+F10 opens the shared `openMenu` (open/resume or *Remove from list*: `finder.remove` → `Coordinator.RemoveFromList`, hides the id; Claude Code keeps its transcript; the toast offers Undo for sessions of the current account, which calls `reopenMission`).
+- `openMenu` leaves `aria-expanded` alone on a `role=combobox` anchor.
+- Opening another account's session switches accounts (`finder.open`).
+
+### Appearance and switching
+
 - Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button (always shown; it switches to light when dark or high contrast is showing, else to dark). Add new colors as CSS variables in all three theme blocks.
 - Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and weekly meter. `accountWho()` and `weeklyMeter()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, weekly %/reset, 5-hour % and reading age.
 
 ## Rendering model
 
-The host pushes `{t:"state", data: Snapshot}` (throttled to 120 ms). `renderAll()` re-renders header, tabs, banners and the active pane's dynamic parts; conversations and editors are created once per view (`panes` map) and kept alive while hidden. Switching account disposes all panes.
+The host pushes `{t:"state", data: Snapshot}`. `renderAll()` re-renders header, tabs, banners and the active pane's dynamic parts; conversations and editors are created once per view (`panes` map) and kept alive while hidden. Switching account disposes all panes.
 
-## Host events
-
-`state`, `out` (`runId, seq, data` base64), `exit`, `toast`, `navigate` (resumed-tab toast with Go now / Dismiss; switches after the idle time only when `busyReason()` is null), `change` (reload changes list), `draftChanged`, `flushDrafts` (save every pane, answer `drafts.flushed` with `ok`), `command` (`finder`, `settings`, `activity`, `exiting` from the tray).
-
-Replies carry `stale: true` and no data when the account changed while the request ran. Requests missing a required id are refused by the host (`RequestSchema`).
-
-## Requests
-
-Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submit`, `input`, `resize`, `activate`, `newSession`, `queryClose`, `close`, `stop`, `mode`, `priority`, `waitFor`, `complete`, `drafts`, `saveDraft`, `changes`, `openChange`, `diff`, `restorePreview`, `restoreApply`, `usage.answer`, `handover.*`, `transfer.*`, `reclaim`, `accounts.*`, `settings.*`, `components*`, `cards.*`, `notices.*`. Diff windows may call only the read/restore subset.
+See [BRIDGE](BRIDGE.md) for host messages, account scope and window permissions.
 
 ## Shortcuts
 
-Enter send/queue by default (Ctrl+Enter always sends, Shift+Enter adds a line, Settings › Appearance can make Enter add a line), Ctrl+Shift+E expand/collapse message box, Ctrl+S save, F6 composer↔conversation, Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here, Ctrl+Plus/Minus/0 zooms or resets, Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it, Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first), Ctrl+Shift+S save a checkpoint, Ctrl+Shift+N edit this session's note, Alt+Z undo the last removal, right-click / ContextMenu / Shift+F10 on a tab opens the tab menu, middle-click closes a tab. The changes-panel splitter is `role=separator` and resize with the arrow keys (Shift = bigger steps). Menus return focus to their opener by `data-fk` even after a re-render.
+- Enter send/queue by default (Ctrl+Enter always sends, Shift+Enter adds a line, Settings › Appearance can make Enter add a line), Ctrl+Shift+E expand/collapse message box, Ctrl+S save, F6 composer↔conversation
+- Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here, Ctrl+Plus/Minus/0 zooms or resets
+- Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it
+- Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first)
+- Ctrl+Shift+S save a checkpoint, Ctrl+Shift+N start/save a memo or edit the text note according to the note setting, Alt+Z undo the last removal
+- right-click / ContextMenu / Shift+F10 on a tab opens the tab menu, middle-click closes a tab.
+- The changes-panel splitter is `role=separator` and resize with the arrow keys (Shift = bigger steps). Menus return focus to their opener by `data-fk` even after a re-render.
 
 ## Working on the UI
 
-`cd web; npx tsc --noEmit; node build.mjs` (add `--release` to minify). Visual check without the host: a harness HTML that defines a mock `window.chrome.webview` and loads `wwwroot/app.js` can be rendered with headless Edge (`msedge --headless=new --screenshot=…`).
+Use the [UI build commands](12-build-test-install.md#commands). Visual check without the host: a harness HTML that defines a mock `window.chrome.webview` and loads `wwwroot/app.js` can be rendered with headless Edge (`msedge --headless=new --screenshot=…`).
 
 ## Dialogs, menus and wording rules
 
-- `modal()` (`editor.ts`): `role=dialog`, `aria-modal`, Tab focus trap, focus returns to the opener on close (also via `dlg.remove()`); when a state push re-rendered the opener, focus goes to the new element with the same `data-fk`. Pass `dirty: () => boolean` when the dialog holds typed text: an outside click is then ignored and Esc/× asks "Discard your text?". Esc calls the dialog's `requestClose`.
-- Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`). The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Rename, Add/Edit my note, Model, Save checkpoint, Mark complete (or Reopen), three short second menus (*Order and waiting ›*: priority, wait for a tab, auto-resume; *Hand over and share ›*: handover, transfer, reclaim, access; *Advanced ›*: session details, live changes window, rescan, changes panel, pin, folder, process start/stop), Close tab and Remove from list. Complete is no longer a title-row button; the changes panel head has *Undo changes…* and × only.
-- Title row: state label (plain text with a colored dot, pulsing while busy; `tabStatus()` gives the tab and the title row the same word, "Starting…" with the readiness sentence as its tooltip until Claude Code confirms the conversation), the permission button (*🛡 Project mode ▾*), one split *Stop ▾* button while busy (`stopButton`: Stop, or *Stop and correct my message* = Stop & Edit), the project folder (opens it) and the model (opens the picker); the session name is only on the tab. With no tabs, the start screen lists the eight newest sessions of the account with their notes (`fillRecent`, built once per account) and three short tips. Notes from other tabs use normal text; the button says *Put in my message box* for this tab and *Send to tab N* otherwise. Counts use `plural()` from `dom.ts`, never "(s)". The permission-mode menu shows the plain names Restricted / Project / Turbo with a one-line detail each.
-- Changes panel: one row per file (`groupChanges`, case-insensitive path; gaps stay single rows) with the newest time (clock time today, else the date), *N edits* and summed `+added −removed`; clicking opens the newest edit, ▸ (`c-toggle`, per-view `expandedFiles`) lists each edit (`c-sub`). The narrow *Changes (n)* button counts files.
-- Quiet by default: host notices pop up only for `failure`, `safety`, `usage`, `denied` or actionable ones (`LOUD_NOTICES`); the rest only reach the 🔔 list. Local success/info toasts are small, replace each other and leave after 2.5 s; failures stay 9 s. The usage-decision banner is one line (*Weekly limit 98% · 2 sessions paused · resets in …* + Details / Continue / Wait for reset / Hand over…); *Details* (`aria-expanded`) shows the reset time and paused tabs in a line under it; *Wait for reset* answers `usage.answer` with `handover` + `autoResume: true`, so sessions stay paused and resume after the reset without writing a handover file. Banners and the title-row state label are not live regions (they are rebuilt on every push); `announce()` in `main.ts` writes changed text once into two lasting screen-reader regions (`role=status` for the active tab's state, `role=alert` for usage warnings). *Usage OK* carries its numbers in `aria-label`. *Resume automatically after this reset* is inside the Hand over dialog (`openHandover(..., extra)`). Notes from other tabs start as a one-line strip (`card-strip`: text, Open, ✕); Open shows the full card (`openCards`), Fold folds it again. The focused message box shows the active send and newline shortcuts. Its placeholder shortens to *Message Claude* after 3 sent messages (`localStorage` `att.sentCount`).
+- `modal()` (`editor.ts`): `role=dialog`, `aria-modal`, Tab focus trap, focus returns to the opener on close (also via `dlg.remove()`); when a state push re-rendered the opener, focus goes to the new element with the same `data-fk`.
+- Pass `dirty: () => boolean` when the dialog holds typed text: an outside click is then ignored and Esc/× asks "Discard your text?".
+- Esc calls the dialog's `requestClose`.
+- Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`).
+- The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Rename, Add/Edit my note, Model, Save checkpoint, Mark complete (or Reopen), three short second menus (*Order and waiting ›*: priority, wait for a tab, auto-resume; *Hand over and share ›*: handover, transfer, reclaim, access; *Advanced ›*: session details, live changes window, rescan, changes panel, pin, folder, process start/stop), Close tab and Remove from list.
+- Complete is no longer a title-row button; the changes panel head has *Undo changes…* and × only.
+- Title row: state label (plain text with a colored dot, pulsing while busy; `tabStatus()` gives the tab and the title row the same word, "Starting…" with the readiness sentence as its tooltip until Claude Code confirms the conversation), the permission button (*🛡 Project mode ▾*), one split *Stop ▾* button while busy (`stopButton`: Stop, or *Stop and correct my message* = Stop & Edit), the project folder (opens it) and the model (opens the picker); the session name is only on the tab.
+- With no tabs, the start screen lists the eight newest sessions of the account with their notes (`fillRecent`, built once per account) and three short tips.
+- Notes from other tabs use normal text; the button says *Put in my message box* for this tab and *Send to tab N* otherwise.
+- Counts use `plural()` from `dom.ts`, never "(s)".
+- The permission-mode menu shows the plain names Restricted / Project / Turbo with a one-line detail each.
+
+### Changes and notices
+
+- Changes panel: one row per file (`groupChanges`, case-insensitive path; gaps stay single rows) with the newest time (clock time today, else the date), *N edits* and summed `+added −removed`; clicking opens the newest edit, ▸ (`c-toggle`, per-view `expandedFiles`) lists each edit (`c-sub`).
+- The narrow *Changes (n)* button counts files.
+- Quiet by default: host notices pop up only for `failure`, `safety`, `usage`, `denied` or actionable ones (`LOUD_NOTICES`); the rest only reach the 🔔 list.
+- Local success/info toasts are small, replace each other and leave after 2.5 s; failures stay 9 s.
+- The usage-decision banner is one line (*Weekly limit 98% · 2 sessions paused · resets in …* + Details / Continue / Wait for reset / Hand over…); *Details* (`aria-expanded`) shows the reset time and paused tabs in a line under it; *Wait for reset* answers `usage.answer` with `handover` + `autoResume: true`, so sessions stay paused and resume after the reset without writing a handover file.
+- Banners and the title-row state label are not live regions (they are rebuilt on every push); `announce()` in `main.ts` writes changed text once into two lasting screen-reader regions (`role=status` for the active tab's state, `role=alert` for usage warnings).
+- *Usage OK* carries its numbers in `aria-label`.
+- *Resume automatically after this reset* is inside the Hand over dialog (`openHandover(..., extra)`).
+- Notes from other tabs start as a one-line strip (`card-strip`: text, Open, ✕); Open shows the full card (`openCards`), Fold folds it again.
+- The focused message box shows the active send and newline shortcuts.
+- Its placeholder shortens to *Message Claude* after 3 sent messages (`localStorage` `att.sentCount`).
 - Remove from list (title-row menu or Sessions right-click) closes the tab and hides the session; the toast offers Undo, and Sessions › *Removed sessions* lists them (opening one restores it via `reopenMission`).
+
+### Accessibility and settings
+
 - User-facing wording: "session" (never "mission"), "Undo" for every rollback (prompt, change, block, whole file, interrupted restore), "checkpoint" only for undo snapshots ("Handover…" for TASK-IN-PROGRESS.md, "Autosaved" for draft autosaves), destructive buttons name their object ("Remove account"; on account cards it is a quiet red link, the confirm dialog has the red button).
-- Icon-only buttons need an `aria-label` and are at least 24×24 px. Every request result is checked: failures show a `failure` toast, success text only on `ok`. Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus). Destructive Settings › Data removal asks in a confirm dialog that names the categories. Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`.
-- Settings number boxes (`num()` in `dialogs.ts`) refuse empty input and clamp to their min/max with a toast; `Coordinator.UpdateSettings` clamps again (retention 1–168 h, 5-hour threshold 50–99, weekly 50–99.5, minimum time left 0–5 h, stagger 0–60 s, starts at once 1–10, auto-switch 0–120 s, editor font 10–28 px). Settings nav buttons carry `aria-current=page`. Settings rows: `check()`, `num()` (label `for` the input, unit and help linked by `aria-describedby`, Reset outside the label) and `select()` (optional `onPick` veto, e.g. Turbo as default asks `confirmTurbo`); dependent rows are disabled (Start hidden needs Start with Windows; limit numbers need Ask me near usage limits). Esc in a non-empty search box clears it before closing the dialog.
-- Unexpected host exceptions reach the UI only as "Something went wrong. Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
+- Icon-only buttons need an `aria-label` and are at least 24×24 px.
+- Every request result is checked: failures show a `failure` toast, success text only on `ok`.
+- Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus).
+- Destructive Settings › Data removal asks in a confirm dialog that names the categories.
+- Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`.
+- **Settings › Storage › Backup and reset › Export settings** follows the [portable settings contract](05-storage-and-security.md).
+- Settings number boxes (`num()` in `dialogs.ts`) refuse empty input and clamp to their min/max with a toast; `Coordinator.UpdateSettings` clamps again (retention 1–168 h, 5-hour threshold 50–99, weekly 50–99.5, minimum time left 0–5 h, stagger 0–60 s, starts at once 1–10, auto-switch 0–120 s, editor font 10–28 px).
+- Settings nav buttons carry `aria-current=page`.
+- Settings rows: `check()`, `num()` (label `for` the input, unit and help linked by `aria-describedby`, Reset outside the label) and `select()` (optional `onPick` veto, e.g.
+- Turbo as default asks `confirmTurbo`); dependent rows are disabled (Start hidden needs Start with Windows; limit numbers need Ask me near usage limits).
+- Esc in a non-empty search box clears it before closing the dialog.
+- Unexpected host exceptions reach the UI only as "Something went wrong.
+- Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
+
+### Live changes
 
 Live changes pauses following when an undo preview is requested. The approval uses the reviewed change ID and file hash. Large previews show 400 changed lines at a time with Show more. Switching layouts keeps selected lines for the same version. Narrow windows have a collapsible file list and a More menu.

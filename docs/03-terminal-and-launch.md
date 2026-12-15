@@ -34,7 +34,7 @@ Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) →
 ## Launch (`LaunchBuilder.cs`)
 
 - Args: `--session-id <id>` (new) or `--resume <id>`, `--settings <private file>`, `--permission-mode manual|bypassPermissions`, `--add-dir` for folder grants.
-- Env: inherited environment minus `SanitizedVariables` (auth/endpoint/provider overrides). Non-existing-login accounts get `CLAUDE_CONFIG_DIR = %LOCALAPPDATA%\AgentsToTabs\profiles\<account>\claude`; API accounts get `ANTHROPIC_API_KEY` (decrypted only at launch). Plus `AGENTSTOTABS_PIPE/RUN/NONCE/FAILCLOSED/CHAIN_STATUSLINE`.
+- Env: inherited environment minus `SanitizedVariables` (auth/endpoint/provider overrides). Non-existing-login accounts get `CLAUDE_CONFIG_DIR = <data-root>\profiles\<account>\claude`; API accounts get `ANTHROPIC_API_KEY` (decrypted only at launch). Plus `AGENTSTOTABS_PIPE/RUN/NONCE/FAILCLOSED/CHAIN_STATUSLINE`. See [root selection](05-storage-and-security.md).
 - Settings file (in `profiles\<account>\runtime\settings-<run>.json`): every event in `HookEvents` → exec-form handler `agentstotabs-hook.exe hook`; PreToolUse has `onFailure: block` outside Turbo; `statusLine` runs `agentstotabs-hook.exe statusline` with `refreshInterval: 30`. An existing user status line is chained, read-only.
 
 ## External sessions (`ExternalSessions.cs`)

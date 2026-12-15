@@ -4,7 +4,13 @@ Source: `src/AgentsToTabs.Core/Storage/` · Tests: `InfraTests.StorageTests`
 
 ## Folders (`AppPaths`)
 
-Root `%LOCALAPPDATA%\AgentsToTabs` (override: `AGENTSTOTABS_DATA` env var in the app, `new AppPaths(root)` in tests).
+Use the first applicable root. Tests can supply `new AppPaths(root)` directly.
+
+1. Nonblank `AGENTSTOTABS_DATA`.
+2. An existing directory named by readable `%LOCALAPPDATA%\AgentsToTabs.location`.
+3. `%LOCALAPPDATA%\AgentsToTabs`.
+
+If privacy checks fail, choose a private directory or exit. Check the override before relying on a saved choice.
 
 | Folder | Content |
 |---|---|
@@ -27,12 +33,14 @@ Storage budget: `Retention.Inventory()` lists history blobs, recovery copies of 
 
 WAL mode, migrations to `PRAGMA user_version = 3`. Tables: `docs` (kind, id, account, json — all entities), `changes` (file change records), `blobs` (hash, account, sizes, expiry, protected), `draft_revs`, `usage_obs`, `events`, `journal` (durable multi-step operations such as transfers), `manifests` (baseline file hashes). API: `Put/Get/All/Delete`, `Exec/Scalar/Query`, `InTransaction`, `Backup`, `IntegrityOk`; read-only recovery mode when the integrity check fails.
 
-To add a migration: append a step that raises `user_version` by one; never edit existing steps; add a test that opens a fresh DB and checks the new version.
+Run `quick_check` before migration. Failure selects `ReadOnlyRecovery`. Refuse a newer schema to prevent downgrade. Version 0 starts fresh. Back up older nonzero versions with SQLite `BackupDatabase` before migrating. Apply schema changes and set `user_version` in one transaction. Keep five backups. See [recovery](RECOVERY.md).
+
+Append a migration step per version. Keep prior steps intact. `InfraTests.DbMigratesAndStoresDocuments` covers fresh creation and reopening. For upgrades, test copies of older fixtures and verify preserved rows, schema version, integrity and a usable pre-upgrade backup.
 
 ## Encryption (`Protector.cs`)
 
 - `ProtectString/UnprotectString(scope, …)`: AES-GCM with a per-scope (per-account) random key stored DPAPI-wrapped (CurrentUser). Data from one account cannot be decrypted with another's scope.
-- `ProtectSecret/UnprotectSecret`: plain DPAPI, used for API keys.
+- `ProtectSecret/UnprotectSecret` uses Windows DPAPI CurrentUser with entropy and Base64 storage for API keys on creation and replacement (`ReplaceApiKey`).
 - Queue text, drafts and blobs are encrypted at rest.
 
 ## Blobs (`BlobStore.cs`)
@@ -51,4 +59,4 @@ Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified afte
 
 ## Settings backup
 
-Settings › General › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields and applies the rest through `UpdateSettings`, so its clamps apply. Replace key… (`ReplaceApiKey`) overwrites the DPAPI+AES-GCM protected key in place.
+[Settings](10-web-ui.md) › Storage › Backup and reset › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields and applies the rest through `UpdateSettings`, so its clamps apply.

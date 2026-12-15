@@ -4,7 +4,7 @@
 
 | Threat | Mitigation | Residual risk |
 |---|---|---|
-| Another Windows user reads state or drives a session | Data under `%LOCALAPPDATA%\AgentsToTabs` ACL-hardened to the owner + SYSTEM; named pipes `PipeOptions.CurrentUserOnly`; single-instance mutex per user SID; WebView2 data folder private. | Administrators and SYSTEM can still read everything. |
+| Another Windows user reads state or drives a session | [Active data root](05-storage-and-security.md) ACL-hardened to the owner + SYSTEM; named pipes `PipeOptions.CurrentUserOnly`; single-instance mutex per user SID; WebView2 data folder private. | Administrators and SYSTEM can still read everything. |
 | Local process impersonates the hook bridge | Per-run random nonce in the hook environment, compared with `FixedTimeEquals`; pipe name includes SID, PID and a GUID. | A process running as the same user can read the environment of the worker. |
 | Agent writes/reads outside the project in Project Mode | Blocking PreToolUse hook: canonical final-path resolution (junctions/symlinks), device/ADS/UNC denial, redirect and `cd` checks, elevation/system-mutator denylist, network destination + direction heuristics. Fails closed. | Policy, not a sandbox: a tool can still perform effects the hook cannot see (e.g. a script that writes elsewhere when run). Documented in the UI. |
 | Renderer compromise (malicious terminal output, file names) | Strict CSP, `textContent` only, no host objects, origin check on every bridge message, navigation/new-window/download/permission requests denied, coordinator rechecks every request. File links resolve only to recorded changes and open read-only review windows. | WebView2 vulnerabilities. |
@@ -14,5 +14,5 @@
 | Secrets in history/handover | Secret file patterns never captured; title derivation and handover scan for tokens; handover requires review of user-authored content. | Secrets inside ordinary source files are captured (encrypted at rest). |
 | Data at rest | Per-account AES-GCM keys wrapped with DPAPI (CurrentUser); blobs and queued text encrypted. | DPAPI protects against other users, not against malware running as the owner. |
 | Another account's work shown in the wrong place | The Sessions gallery shows every account's session titles, emails and last lines (`finder.summary`, main window only, known sessions only, text never written to logs); opening one still asks before switching accounts and ownership checks are unchanged. | Anyone at the unlocked Windows session can read those lines, as with the transcripts themselves. |
-| Unexpected spend | Usage holds before 95 %/98 %; exhaustion blocks Continue; API accounts labeled as billed; no automatic paid fallback. | Readings depend on Claude Code's status line. |
-| Installer | Per-user MSI, no elevation, no services, no machine-wide changes. | Unsigned binaries. |
+| Unexpected spend | Usage holds before 95 %/98 %; exhaustion blocks Continue; API accounts labeled as billed; no automatic paid fallback. | [Stream readings](07-usage-scheduling.md) can be missing or stale. |
+| Installer | Per-user MSI, no elevation, no services, no machine-wide changes. | [Official builds](RELEASE.md) check signer, timestamp and hash. Self-signing lacks public trust. Dev builds may be unsigned. |
