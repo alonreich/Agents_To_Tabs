@@ -325,6 +325,7 @@ public sealed class AppSettings
     public string Theme { get; set; } = "system";
     public string NoteKind { get; set; } = "audio";
     public bool SimpleMode { get; set; } = true;
+    public bool CtrlEnterToSend { get; set; }
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }

@@ -678,6 +678,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     },
     Appearance: () => [
       select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]]),
+      check("ctrlEnterToSend", "Send with Ctrl+Enter", "Enter adds a new line. Turn off to send with Enter."),
       check("wordWrap", "Wrap long lines in the message box"),
       num("editorFontSize", "Message box text size", { min: 10, max: 28, unit: "px" }),
       check("reducedMotion", "Reduce motion", "Turns off animations. The Windows setting for this is followed too."),
@@ -869,7 +870,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => { dlg.remove(); openAddAccount(S, toast); } }, "Add account")),
       h("p", { class: "muted small" }, "Removing an account keeps project files. Its own isolated profile stays on disk until you delete it yourself."),
     ],
-    Shortcuts: () => [shortcutSheet()],
+    Shortcuts: () => [shortcutSheet(s.ctrlEnterToSend)],
   };
   const sc = () => pane.closest(".modal-body") as HTMLElement | null;
   const show = async (name: string, focus?: string) => {
@@ -926,9 +927,9 @@ export const PRIORITY_HELP: Record<string, string> = {
   Low: "Low: waits until higher-priority work has had a turn. Good for tasks that are not urgent.",
 };
 
-export function shortcutSheet(): Node {
+export function shortcutSheet(ctrlEnter = false): Node {
   const rows: [string, string][] = [
-    ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
+    [ctrlEnter ? "Ctrl+Enter" : "Enter / Ctrl+Enter", "Send or queue the message"], [ctrlEnter ? "Enter / Shift+Enter" : "Shift+Enter", "New line in the message box"], ["Ctrl+Shift+E", "Expand or collapse the message box"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
     ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],

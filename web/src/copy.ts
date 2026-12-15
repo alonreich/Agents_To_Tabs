@@ -6,7 +6,7 @@ export interface Composer {
   quote(text: string): void;
   selectedText(): string;
   selectAll(): void;
-  attachData(base64: string, name: string): Promise<void>;
+  pasteClipboard(read: () => Promise<string>): Promise<boolean>;
   el: HTMLElement;
 }
 
@@ -66,9 +66,11 @@ export function installCopy(opts: { toast: Toast; composer: () => Composer | nul
   const pasteInto = async (target: Element | null) => {
     const ed = composer();
     const inEditor = !!ed && !!target && ed.el.contains(target);
-    if (inEditor || !isField(target)) {
-      const img = await call<any>("clipboard.readImage");
-      if (img.ok && img.data?.data && ed) { await ed.attachData(img.data.data, "Pasted image"); return; }
+    if (ed && (inEditor || !isField(target))) {
+      if (await ed.pasteClipboard(async () => {
+        const img = await call<any>("clipboard.readImage");
+        return img.ok ? img.data?.data ?? "" : "";
+      })) return;
     }
     const text = await readClipboard();
     if (!text) { toast("The clipboard is empty.", "info"); return; }

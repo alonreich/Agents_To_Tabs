@@ -437,7 +437,7 @@ function ensurePane(t: any): Pane {
       if (cur.role === "Mirror") return { ok: false, label: "Mirror", reason: "This view is a live mirror. Take control to write." };
       if (cur.status !== "Open") return { ok: false, label: "Send", reason: "Reopen the session to send." };
       const queueing = cur.runState !== "Ready" || cur.queue.length > 0 || cur.holds.length > 0;
-      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason ?? "Will be queued" : undefined };
+      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason || cur.holds[0]?.text || (cur.queue.length ? "After earlier messages" : cur.runState === "Busy" ? "After Claude finishes" : "When the session is ready") : undefined };
     },
     focusTerminal: () => term.focus(),
     toast,
@@ -1208,7 +1208,7 @@ function renderWork() {
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
         h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
         h("li", null, "Leave yourself a voice memo on each session (🎙 Memo or Ctrl+Shift+N) so you know where you were when you come back.")),
-      h("div", { class: "muted small" }, h("button", { class: "link", onclick: () => modal("Keyboard shortcuts", shortcutSheet()) }, "Keyboard shortcuts"))));
+      h("div", { class: "muted small" }, h("button", { class: "link", onclick: () => modal("Keyboard shortcuts", shortcutSheet(S.settings.ctrlEnterToSend)) }, "Keyboard shortcuts"))));
     void fillRecent(recent);
     return;
   }
@@ -1219,7 +1219,7 @@ function renderWork() {
     if (t.viewId === activeViewId) trackReturn(p, t);
     p.term.leaseGen = t.leaseGen;
     p.editor.setMirror(t.role === "Mirror");
-    p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
+    p.editor.applySettings({ ctrlEnter: S.settings.ctrlEnterToSend, wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");
     p.root.classList.toggle("turbo", t.turbo);

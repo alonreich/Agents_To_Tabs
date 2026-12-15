@@ -83,11 +83,14 @@ function workspace(saveOk = true, respond = () => {}) {
   });
   const { PromptEditor, panes, smartClose } = module.exports;
   const view = {
+    setState(state) { this.state = state; }, focus() {},
     state: EditorState.create({ doc: "typed just now" }), scrollDOM: { scrollTop: 0 },
     dispatch(spec) { this.state = this.state.update(spec).state; },
   };
   const editor = Object.assign(Object.create(PromptEditor.prototype), {
     drafts: structuredClone(drafts), draft: { ...drafts[0] }, saveChain: Promise.resolve(),
+    initialState: EditorState.create(), states: new Map(), pictures: new Map(), loadNumber: 0,
+    configuration: () => [], saveLater: { cancel() {} }, updateSendState() {}, count: new Element(), imageRow: new Element(),
     saveSeq: 0, appliedSeq: 0, view, missionId: "m", images: [],
     status: new Element(), moreBtn: new Element(), draftTabs: new Element(),
     host: { viewId: () => "tab", toastAction() {}, toast() {} },

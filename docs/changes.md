@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Isolate CodeMirror history and attachments by draft, guard pending image submission and external editing, and test composer themes, reflow, shortcuts and recovery.
+
 - Bind restore previews to their targets, guard asynchronous saves and search, recover account and queue errors, preserve review focus and selection, and update ARIA, motion, zoom and session shortcuts.
 
 - Make project records per account: `ClaimProject` no longer refuses folders (or parent/child folders) owned by another account; shared-folder handover ids get an account suffix (`StableId`); `PrepareTransfer` refuses a destination that already has its own record for the folder; `ClaimResult` drops `NeedsTransfer`/`OwnerAlias`; remove the start-with-owner dialog and `newSession` owner data.

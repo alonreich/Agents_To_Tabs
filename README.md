@@ -69,7 +69,9 @@ docs/                    topic documentation
 
 | Key | Action |
 |---|---|
-| Enter / Shift+Enter | Send or queue / new line (composer) |
+| Enter / Shift+Enter | Send or queue / new line by default |
+| Ctrl+Enter | Send or queue in either keyboard mode |
+| Ctrl+Shift+E | Expand or collapse the message box |
 | Ctrl+S | Save draft (never sends) |
 | F6 | Message box ↔ conversation |
 | Ctrl+T / Ctrl+K | Sessions |

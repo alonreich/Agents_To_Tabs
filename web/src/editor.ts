@@ -1,4 +1,4 @@
-import { EditorState, Compartment, Prec } from "@codemirror/state";
+import { EditorState, Compartment, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
@@ -36,7 +36,31 @@ export interface EditorHost {
   local?(text: string): boolean;
 }
 
+interface ImageItem {
+  name: string;
+  id?: string;
+  url?: string;
+  error?: string;
+  pending?: Promise<void>;
+  cancel?: () => void;
+}
+
 export class PromptEditor {
+  private initialState: EditorState;
+  private states = new Map<string, EditorState>();
+  private pictures = new Map<string, ImageItem[]>();
+  private ctrlEnter = false;
+  private expanded = false;
+  private hint = h("span", { class: "composer-hint" });
+  private reason = h("span", { class: "composer-reason" });
+  private count = h("span", { class: "image-count", role: "status" });
+  private attach = h("button", { class: "icon composer-attach", title: "Attach images or paste with Ctrl+V · Up to 8 images, 5 MB each", "aria-label": "Attach images, up to 8, 5 MB each", onclick: () => this.fileInput.click() }, "📎");
+  private expand = h("button", { class: "icon composer-expand", "aria-keyshortcuts": "Control+Shift+E", onclick: () => this.toggleSize() });
+  private help = new Compartment();
+  private statusTimer = 0;
+  private disposed = false;
+  private loadNumber = 0;
+  private saveLater: ReturnType<typeof debounce>;
   readonly el: HTMLDivElement;
   private view: EditorView;
   private draft: DraftView | null = null;
@@ -55,7 +79,7 @@ export class PromptEditor {
   private applying = false;
   private lastSendKey = 0;
   private offDraft: () => void;
-  private images: { id: string; url: string; name: string }[] = [];
+  private images: ImageItem[] = [];
   private imageRow = h("div", { class: "ed-images", hidden: true, "aria-label": "Attached images" });
   private fileInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true, hidden: true }) as HTMLInputElement;
 
@@ -73,23 +97,25 @@ export class PromptEditor {
         "sep",
         { label: "Discard draft", danger: true, onClick: () => this.discard() },
       ]) }, "Draft ▾") as HTMLButtonElement;
-    const save = debounce(() => this.save(false), () => this.checkpointMs);
+    this.updateExpand();
+    const save = this.saveLater = debounce(() => this.save(false), () => this.checkpointMs);
     this.view = new EditorView({
       state: EditorState.create({
         doc: "",
         extensions: [
           history(), drawSelection(), highlightSelectionMatches(),
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          placeholder(sentCount() >= 3 ? "Message Claude" : "Message Claude · Enter to send · Shift+Enter for a new line"),
+          this.help.of(this.placeholder()),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
           autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
           EditorView.contentAttributes.of({ "aria-label": "Prompt" }),
           Prec.highest(keymap.of([
-            { key: "Enter", run: () => { this.send(false); return true; }, preventDefault: true },
+            { key: "Enter", run: (view) => { if (this.ctrlEnter) return insertNewlineAndIndent(view); this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Shift-Enter", run: insertNewlineAndIndent },
             { key: "Mod-s", run: () => { this.save(true); return true; }, preventDefault: true },
+            { key: "Mod-Shift-e", run: () => { this.toggleSize(); return true; } },
             { key: "F6", run: () => { this.host.focusTerminal(); return true; } },
           ])),
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
@@ -101,14 +127,14 @@ export class PromptEditor {
         ],
       }),
     });
+    this.initialState = this.view.state;
     this.el = h("div", { class: "editor composer" },
       this.draftTabs,
       this.imageRow,
       h("div", { class: "composer-box", onmousedown: (e: MouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); this.focus(); } } },
         h("div", { class: "ed-body" }, this.view.dom),
-        h("div", { class: "composer-actions" }, this.status,
-          h("button", { class: "icon composer-attach", title: "Attach an image (or paste one with Ctrl+V)", "aria-label": "Attach an image", onclick: () => this.fileInput.click() }, "📎"),
-          this.moreBtn, this.sendBtn)),
+        h("div", { class: "composer-actions" }, this.expand, this.attach, this.moreBtn, this.sendBtn)),
+      h("div", { class: "composer-meta" }, this.status, this.count, this.reason, this.hint),
       this.fileInput);
     this.fileInput.addEventListener("change", () => { void this.attachFiles([...(this.fileInput.files ?? [])]); this.fileInput.value = ""; });
     this.view.dom.addEventListener("paste", (e) => {
@@ -127,17 +153,58 @@ export class PromptEditor {
       void this.attachFiles(files);
     });
     this.offDraft = on("draftChanged", (m) => { if (this.drafts.some((d) => d.id === m.draftId)) this.load(); });
-    window.addEventListener("beforeunload", () => save.flush());
+    window.addEventListener("beforeunload", this.flush);
+    this.view.dom.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      if (e.isComposing || e.keyCode === 229 || this.view.composing) e.stopImmediatePropagation();
+      else if (e.repeat && !e.shiftKey && (!this.ctrlEnter || e.ctrlKey)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    this.el.addEventListener("focusin", this.reveal);
+    window.addEventListener("resize", this.reveal);
+    this.updateSendState();
+  }
+
+  private reveal = () => {
+    if (innerHeight > 375) return;
+    requestAnimationFrame(() => {
+      if (this.el.contains(document.activeElement)) this.el.querySelector(".composer-box")?.scrollIntoView({ block: "nearest" });
+    });
+  };
+
+  private flush = () => this.saveLater.flush();
+
+  private placeholder() {
+    return placeholder(sentCount() >= 3 ? "Message Claude" : this.ctrlEnter ? "Message Claude · Ctrl+Enter to send · Enter for a new line" : "Message Claude · Enter to send · Shift+Enter for a new line");
+  }
+
+  private updateExpand() {
+    this.expand.title = (this.expanded ? "Collapse" : "Expand") + " message box (Ctrl+Shift+E)";
+    this.expand.setAttribute("aria-label", this.expand.title);
+    this.expand.setAttribute("aria-expanded", String(this.expanded));
+    this.expand.textContent = this.expanded ? "⤡" : "⤢";
+  }
+
+  private toggleSize() {
+    const scroll = this.view.scrollDOM.scrollTop;
+    this.expanded = !this.expanded;
+    this.el.classList.toggle("expanded", this.expanded);
+    this.updateExpand();
+    this.focus();
+    this.view.requestMeasure();
+    requestAnimationFrame(() => { this.view.scrollDOM.scrollTop = scroll; });
   }
 
   async load(preferDraftId?: string) {
+    const number = ++this.loadNumber;
     const r = await call<DraftView[]>("drafts", { missionId: this.missionId });
-    if (!r.ok || !r.data) return;
+    if (!r.ok || !r.data || number !== this.loadNumber || this.disposed) return;
     this.drafts = r.data;
     const preferred = preferDraftId ? this.drafts.find((d) => d.id === preferDraftId) : null;
     const keep = preferred ? null : this.draft ? this.drafts.find((d) => d.id === this.draft!.id) : null;
     const next = preferred ?? keep ?? this.drafts.find((d) => d.kind === "main") ?? this.drafts.find((d) => d.kind === "correction") ?? this.drafts[0] ?? null;
     if (next) this.apply(next, !keep || keep.revision !== this.draft?.revision);
+    for (const id of this.states.keys()) if (!this.drafts.some((d) => d.id === id)) this.states.delete(id);
+    for (const id of this.pictures.keys()) if (!this.drafts.some((d) => d.id === id)) this.pictures.delete(id);
     this.renderDraftTabs();
   }
 
@@ -146,38 +213,54 @@ export class PromptEditor {
     if (this.drafts.length <= 1) return;
     for (const d of this.drafts) {
       const label = d.label ?? (d.kind === "main" ? "Draft" : d.kind === "correction" ? "Correction" : d.kind === "recovered" ? "Recovered edit" : "Card");
-      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: async () => {
-        if (this.draft?.id === d.id) return;
+      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", "aria-pressed": d.id === this.draft?.id, onclick: async () => {
+        if (this.sending) return;
+        if (this.draft?.id === d.id) { this.focus(); return; }
         if (!(await this.saveBeforeLeaving())) return;
         const next = this.drafts.find((x) => x.id === d.id);
         if (!next) return;
         this.apply(next, true);
         this.renderDraftTabs();
+        if (next.externalState !== "conflict") this.focus();
       } }, label));
     }
   }
 
   private apply(d: DraftView, replaceText: boolean) {
+    const switching = this.draft?.id !== d.id;
+    if (switching && this.draft) this.states.set(this.draft.id, this.view.state);
     this.draft = d;
-    if (replaceText && this.view.state.doc.toString() !== d.text) {
-      this.applying = true;
-      const len = d.text.length;
-      this.view.dispatch({
-        changes: { from: 0, to: this.view.state.doc.length, insert: d.text },
-        selection: { anchor: Math.min(d.caret, len), head: Math.min(d.selectionEnd || d.caret, len) },
-      });
-      this.applying = false;
-      requestAnimationFrame(() => { this.view.scrollDOM.scrollTop = d.scroll; });
+    if (switching) {
+      this.images = this.pictures.get(d.id) ?? [];
+      this.pictures.set(d.id, this.images);
+      this.renderImages();
+    }
+    if (switching || (replaceText && this.view.state.doc.toString() !== d.text)) {
+      const clamp = (n: number) => Math.max(0, Math.min(n ?? 0, d.text.length));
+      const cached = this.states.get(d.id);
+      const state = cached?.doc.toString() === d.text ? cached : this.initialState.update({
+        changes: { from: 0, insert: d.text },
+        selection: { anchor: clamp(d.caret), head: clamp(d.selectionEnd ?? d.caret) },
+        annotations: Transaction.addToHistory.of(false),
+      }).state;
+      this.view.setState(state.update({ effects: this.configuration() }).state);
+      this.states.delete(d.id);
+      this.updateSendState();
+      requestAnimationFrame(() => { if (this.draft?.id === d.id) this.view.scrollDOM.scrollTop = d.scroll ?? 0; });
     }
     const ext = d.externalState === "conflict" ? " · Notepad++ conflict" : d.externalState === "synced" ? " · synced with Notepad++" : "";
     this.setStatus((d.revision === d.savedRevision ? "Saved" : "Autosaved") + ext + (d.backedUpUnsaved ? " · recovered after restart" : ""));
     if (d.externalState === "conflict") this.resolveConflict();
   }
 
-  private setStatus(s: string) {
+  private setStatus(s: string, visible = false) {
+    clearTimeout(this.statusTimer);
     this.statusText = s;
     const quiet = /^(Saved|Autosaved|Unsaved|Ready)$/.test(s);
-    this.status.textContent = quiet ? "" : s;
+    this.status.textContent = quiet && !visible ? "" : s;
+    this.status.classList.toggle("saved", s === "Saved");
+    this.status.title = s;
+    if (visible && s === "Saved") this.statusTimer = window.setTimeout(() => { this.status.textContent = ""; }, 2000);
     this.moreBtn.title = `Draft options · ${s}`;
   }
 
@@ -196,6 +279,7 @@ export class PromptEditor {
   }
 
   save(deliberate: boolean): Promise<boolean> {
+    this.saveLater.cancel();
     const sel = this.view.state.selection.main;
     const snap = this.draft ? { draftId: this.draft.id, text: this.view.state.doc.toString(), caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop } : null;
     const run = this.saveChain.then(() => this.saveNow(deliberate, snap));
@@ -209,13 +293,22 @@ export class PromptEditor {
     const known = this.draft?.id === draftId ? this.draft : this.drafts.find((d) => d.id === draftId);
     if (!known) return false;
     const seq = ++this.saveSeq;
+    const pending = window.setTimeout(() => {
+      if (this.draft?.id === draftId && this.view.state.doc.toString() === text) this.setStatus("Saving…");
+    }, 450);
     const r = await call<any>("saveDraft", {
       draftId, text, baseRevision: known.revision, deliberate, viewId: this.host.viewId(),
       caret: snap.caret, selectionEnd: snap.selectionEnd, scroll: snap.scroll,
     });
+    clearTimeout(pending);
     if (!r.ok) {
-      this.setStatus("Not saved · your text is still here");
-      this.host.toastAction(`Not saved: ${r.error ?? "the app could not store the draft"}. Your text stays in the editor.`, "Retry", () => { this.save(deliberate); });
+      if (this.draft?.id === draftId && !this.disposed) {
+        this.setStatus("Not saved");
+        this.status.title = r.error ?? "The app could not store the draft. Your text stays here.";
+        this.status.append(" ", h("button", { class: "link", title: this.status.title, onclick: () => {
+          if (this.draft?.id === draftId) void this.save(deliberate);
+        } }, "Retry"));
+      }
       return false;
     }
     if (r.data) {
@@ -233,19 +326,34 @@ export class PromptEditor {
       else this.apply(merged, false);
       if (merged.externalState === "conflict") return false;
     }
-    if (deliberate) this.setStatus("Saved");
+    if (this.view.state.doc.toString() !== this.draft.text) this.setStatus("Unsaved");
+    else if (deliberate) this.setStatus("Saved", true);
+    else if (this.statusText === "Saving…") this.setStatus("Autosaved");
     return true;
   }
 
   updateSendState() {
     const s = this.host.canSend();
     const empty = !this.view.state.doc.toString().trim() && !this.images.length;
-    this.sendBtn.disabled = !s.ok || this.sending || empty;
+    const pending = this.images.some((i) => i.pending);
+    const failed = this.images.some((i) => i.error);
+    const key = this.ctrlEnter ? "Ctrl+Enter" : "Enter";
+    const action = s.label === "Queue" ? "queue" : "send";
+    const reason = failed ? "Remove failed images to continue" : pending ? "Preparing images…" : s.reason;
+    const hint = key + " to " + action + " · " + (this.ctrlEnter ? "Enter" : "Shift+Enter") + " for a new line";
+    if (this.hint.textContent !== hint) this.hint.textContent = hint;
+    if (this.reason.textContent !== (reason ?? "")) this.reason.textContent = reason ?? "";
+    this.reason.title = reason ?? "";
+    this.moreBtn.disabled = this.mirror || this.sending;
+    this.attach.disabled = this.mirror || this.sending || !this.draft || this.images.length >= 8;
+    this.sendBtn.disabled = !s.ok || !this.draft || this.sending || empty || failed;
+    this.sendBtn.setAttribute("aria-keyshortcuts", this.ctrlEnter ? "Control+Enter" : "Enter");
+    this.sendBtn.setAttribute("aria-busy", String(pending || this.sending));
     this.sendLabel.textContent = s.label;
     this.sendBtn.classList.toggle("queueing", s.label === "Queue");
-    this.sendBtn.title = s.reason ? `${s.reason} (Enter)` : `${s.label} (Enter)`;
+    this.sendBtn.title = (reason || s.label) + " (" + key + ")";
     const verb = s.label === "Mirror" ? "Send (unavailable in a mirror)" : s.label;
-    this.sendBtn.setAttribute("aria-label", `${verb} (Enter)${s.reason ? `. ${s.reason}` : ""}`);
+    this.sendBtn.setAttribute("aria-label", verb + " (" + key + ")" + (reason ? ". " + reason : ""));
   }
 
   private sending = false;
@@ -265,38 +373,90 @@ export class PromptEditor {
   }
 
   async attachFiles(files: File[]) {
-    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
-    for (const f of files) {
-      if (this.images.length >= 8) { this.host.toast("At most 8 images per message.", "info"); break; }
-      if (f.size > 5 * 1024 * 1024) { this.host.toast(`${f.name || "The image"} is larger than 5 MB.`, "failure"); continue; }
-      const data = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => rej(r.error); r.readAsDataURL(f); }).catch(() => "");
-      if (!data) { this.host.toast("This image could not be read.", "failure"); continue; }
-      await this.attachData(data, f.name || "Pasted image");
-    }
+    await Promise.all(files.map((file) => this.addImage(file.name || "Pasted image", async () => {
+      if (file.size > 5 * 1024 * 1024) throw new Error("Image exceeds 5 MB.");
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.onerror = reader.onabort = () => reject(new Error("Could not read the image."));
+        reader.readAsDataURL(file);
+      });
+    })));
   }
 
-  async attachData(base64: string, name: string) {
-    const r = await call<any>("attach.add", { missionId: this.missionId, data: base64 });
-    if (!r.ok || !r.resultId) { this.host.toast(r.error ?? "The image was not attached.", "failure"); return; }
-    this.images.push({ id: r.resultId, url: `data:${r.message ?? "image/png"};base64,${base64}`, name });
+  async pasteClipboard(read: () => Promise<string>) {
+    const draft = this.draft?.id;
+    if (this.images.length >= 8) {
+      if (await read()) { this.host.toast("At most 8 images per message.", "info"); return true; }
+      return this.draft?.id !== draft;
+    }
+    const image = await this.addImage("Pasted image", read, true);
+    return image || this.draft?.id !== draft;
+  }
+
+  private async addImage(name: string, read: () => Promise<string>, optional = false) {
+    if (this.mirror || !this.draft || this.sending) { this.host.toast("Wait for an editable draft before attaching images.", "info"); return true; }
+    const images = this.images;
+    if (images.length >= 8) { this.host.toast("At most 8 images per message.", "info"); return true; }
+    const item: ImageItem = { name };
+    images.push(item);
+    let found = true;
+    const removed = new Promise<void>((resolve) => { item.cancel = resolve; });
+    item.pending = Promise.race([removed, (async () => {
+      const data = await read();
+      if (!images.includes(item) || this.disposed) return;
+      if (!data && optional) { images.splice(images.indexOf(item), 1); found = false; return; }
+      if (!data) throw new Error("Could not read the image.");
+      const r = await call<any>("attach.add", { missionId: this.missionId, data });
+      if (!r.ok || !r.resultId) throw new Error(r.error ?? "The image was not attached.");
+      item.id = r.resultId;
+      item.url = "data:" + (r.message ?? "image/png") + ";base64," + data;
+    })()]).catch((error) => {
+      item.error = error.message || "Image unavailable";
+      if (images.includes(item) && !this.disposed) this.host.toast(name + ": " + item.error, "failure");
+    }).finally(() => {
+      item.pending = undefined;
+      item.cancel = undefined;
+      if (this.images === images && !this.disposed) this.renderImages();
+    });
     this.renderImages();
-    this.updateSendState();
     this.focus();
+    await item.pending;
+    return found;
+  }
+
+  private previewImage(item: ImageItem) {
+    const img = h("img", { src: item.url, alt: item.name });
+    const zoom = h("button", { class: "primary", "aria-pressed": "false", onclick: () => {
+      const full = img.classList.toggle("actual-size");
+      zoom.textContent = full ? "Fit image" : "Actual size";
+      zoom.setAttribute("aria-pressed", String(full));
+    } }, "Actual size");
+    modal(item.name, h("div", null, h("div", { class: "image-preview", tabindex: 0 }, img), h("div", { class: "actions" }, zoom)), { wide: true });
   }
 
   private renderImages() {
     clear(this.imageRow);
     this.imageRow.hidden = this.images.length === 0;
-    this.images.forEach((img, i) => this.imageRow.append(h("figure", { class: "ed-image", title: img.name },
-      h("img", { src: img.url, alt: img.name }),
-      h("button", { class: "ed-image-x", title: "Remove image", "aria-label": `Remove ${img.name}`, onclick: () => { this.images.splice(i, 1); this.renderImages(); this.updateSendState(); this.focus(); } }, "×"))));
+    this.count.textContent = this.images.length ? this.images.length + "/8 images" : "";
+    this.images.forEach((img, i) => this.imageRow.append(h("figure", { class: "ed-image", title: img.error ?? img.name },
+      img.url ? h("button", { class: "image-open", "aria-label": "Preview " + img.name, onclick: () => this.previewImage(img) }, h("img", { src: img.url, alt: img.name }))
+        : h("span", { class: img.error ? "error-text" : "muted" }, img.error ? "Failed" : "Loading…"),
+      h("button", { class: "ed-image-x", title: "Remove image", "aria-label": "Remove " + img.name, onclick: () => {
+        if (this.sending && !img.pending) { this.host.toast("Wait for sending to finish.", "info"); return; }
+        img.cancel?.();
+        this.images.splice(i, 1);
+        this.renderImages();
+        this.focus();
+      } }, "×"))));
+    this.updateSendState();
   }
 
   hasImages() { return this.images.length > 0; }
 
   async send(correction: boolean) {
     const now = Date.now();
-    if (now - this.lastSendKey < 400 || this.sending) return;
+    if (now - this.lastSendKey < 400 || this.sending || this.mirror || this.view.composing) return;
     this.lastSendKey = now;
     const draft = this.draft;
     const text = this.view.state.doc.toString();
@@ -311,12 +471,24 @@ export class PromptEditor {
     this.sending = true;
     this.updateSendState();
     try {
+      const sentImages = this.images.slice();
+      await Promise.all(sentImages.map((i) => i.pending));
+      if (this.disposed || this.draft?.id !== draft.id || this.mirror) return;
+      if (sentImages.some((i) => !i.id) || sentImages.length !== this.images.length) {
+        this.host.toast("Nothing sent. Check the attached images.", "failure");
+        return;
+      }
       const saved = await this.save(false);
       if (!saved || this.draft?.id !== draft.id) { this.host.toast("Nothing was sent: the draft could not be saved first.", "failure"); return; }
       if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
-      const sentImages = this.images.slice();
-      const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction", sentImages.map((i) => i.id));
-      if (ok) { this.images = this.images.filter((i) => !sentImages.includes(i)); this.renderImages(); countSent(); }
+      if (this.disposed || this.mirror || !this.host.canSend().ok) return;
+      const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction", sentImages.map((i) => i.id!));
+      if (ok) {
+        this.pictures.delete(draft.id);
+        this.states.delete(draft.id);
+        if (this.draft?.id === draft.id) { this.images = []; this.renderImages(); }
+        countSent();
+      }
       if (ok && this.draft?.id === draft.id) {
         const after = this.view.state.doc.toString();
         const typedMeanwhile = after === text ? "" : after.startsWith(text) ? after.slice(text.length).replace(/^\r?\n/, "") : after;
@@ -337,20 +509,32 @@ export class PromptEditor {
 
   private async openNpp() {
     if (!this.draft) return;
-    await this.save(true);
+    const draft = this.draft;
+    if (!await this.save(true)) return;
+    if (this.draft?.id !== draft.id || !this.textStored) {
+      this.host.toast("Save the latest message before opening Notepad++.", "failure");
+      return;
+    }
     const r = await call("openNpp", { draftId: this.draft.id, viewId: this.host.viewId() });
     if (!r.ok) this.host.toast(r.error ?? "Notepad++ unavailable", "failure");
   }
 
   private async showHistory() {
     if (!this.draft) return;
-    const r = await call<any[]>("draftHistory", { draftId: this.draft.id });
+    const id = this.draft.id;
+    const r = await call<any[]>("draftHistory", { draftId: id });
+    if (this.draft?.id !== id || this.disposed) return;
     if (!r.ok || !r.data) { this.host.toast(r.error ?? "Draft history is not available.", "failure"); return; }
     const list = h("div", { class: "list" }, r.data.length === 0 ? "No saved revisions yet." : r.data.map((rev: any) =>
-      h("div", { class: "row" },
-        h("span", { class: "muted" }, `#${rev.rev} · ${new Date(rev.at).toLocaleString()} · ${rev.deliberate ? "saved" : "autosave"}`),
-        h("span", { class: "grow ellipsis" }, rev.text.split("\n")[0]),
-        h("button", { onclick: () => { this.applying = false; this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: rev.text } }); dlg.remove(); } }, "Restore into editor"))));
+      h("details", { class: "draft-revision" },
+        h("summary", null, `#${rev.rev} · ${new Date(rev.at).toLocaleString()} · ${rev.deliberate ? "saved" : "autosave"}`),
+        h("pre", { dir: "auto" }, rev.text),
+        h("button", { onclick: () => {
+          if (this.draft?.id !== id || this.mirror || this.disposed) { dlg.remove(); return; }
+          this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: rev.text }, selection: { anchor: rev.text.length }, scrollIntoView: true });
+          dlg.remove();
+          this.focus();
+        } }, "Restore into editor"))));
     const dlg = modal("Draft history", list);
   }
 
@@ -360,6 +544,8 @@ export class PromptEditor {
     const discardedId = this.draft.id;
     const r = await call("discardDraft", { draftId: discardedId, viewId: this.host.viewId() });
     if (!r.ok) { this.host.toast(r.error ?? "Not discarded", "failure"); return; }
+    this.pictures.delete(discardedId);
+    this.states.delete(discardedId);
     this.draft = null;
     await this.load();
     if (text.trim()) this.host.toastAction("Draft discarded.", "Undo", async () => {
@@ -455,14 +641,22 @@ export class PromptEditor {
 
   private checkpointMs = 1500;
 
-  applySettings(opts: { wrap: boolean; fontSize: number; checkpointSeconds?: number }) {
+  private configuration() {
+    return [
+      this.wrap.reconfigure(this.applied.wrap ? EditorView.lineWrapping : []),
+      this.font.reconfigure(fontTheme(this.applied.fontSize)),
+      this.help.reconfigure(this.placeholder()),
+      this.lock.reconfigure(this.mirror ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
+    ];
+  }
+
+  applySettings(opts: { wrap: boolean; fontSize: number; checkpointSeconds?: number; ctrlEnter?: boolean }) {
     if (opts.checkpointSeconds && opts.checkpointSeconds > 0) this.checkpointMs = Math.min(60000, Math.max(300, opts.checkpointSeconds * 1000));
-    if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize) return;
+    if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize && this.ctrlEnter === !!opts.ctrlEnter) return;
+    this.ctrlEnter = !!opts.ctrlEnter;
     this.applied = { ...opts };
-    this.view.dispatch({ effects: [
-      this.wrap.reconfigure(opts.wrap ? EditorView.lineWrapping : []),
-      this.font.reconfigure(fontTheme(opts.fontSize)),
-    ] });
+    this.view.dispatch({ effects: this.configuration() });
+    this.updateSendState();
   }
   focus() { this.view.focus(); }
   insert(text: string) {
@@ -481,7 +675,7 @@ export class PromptEditor {
   replaceSelection(text: string) { this.insert(text); }
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
-  dispose() { this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
+  dispose() { this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
 }
 
 function fontTheme(size: number) {

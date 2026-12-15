@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- See the caret and selected text in every theme, expand the message box, preview images and choose Ctrl+Enter to send.
+
 - Review every undo line, keep selections when switching views, zoom the window and start sessions faster with + or Ctrl+N.
 
 - Every account can now open sessions in any folder, even one another account already uses. Each account keeps its own sessions and history.
