@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Make project records per account: `ClaimProject` no longer refuses folders (or parent/child folders) owned by another account; shared-folder handover ids get an account suffix (`StableId`); `PrepareTransfer` refuses a destination that already has its own record for the folder; `ClaimResult` drops `NeedsTransfer`/`OwnerAlias`; remove the start-with-owner dialog and `newSession` owner data.
+
 ## [v26.12.1519.0] - 2026-12-15
 - Rebuild `openFinder` as a card gallery (all accounts, 10 per page, Show more) with lazy `finder.summary` (`Coordinator.SessionSummary`/`SummaryFrom`, unscoped, main window only, required `kind`/`id`); drop filter chips, account select and the priority/mode panel; `newSession` failures carry `ownerId`/`ownerPath` for a start-with-owner dialog.
 - `SetMode` stores a non-Turbo mode as `Settings.DefaultMode`.

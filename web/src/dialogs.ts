@@ -335,33 +335,10 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   const begin = async (folder: string) => {
     if (String(S.settings?.defaultMode ?? "").toLowerCase() === "turbo" && !(await confirmTurbo())) return;
     const r = await call<any>("newSession", { folder, priority: "Normal" });
-    if (!r.ok) {
-      if (r.data?.needsTransfer && r.data.ownerId && r.data.ownerId !== S.activeAccountId && S.accounts.some((a: any) => a.id === r.data.ownerId)) { ownedElsewhere(folder, r.data); return; }
-      toast(r.error ?? "Could not start", "failure");
-      return;
-    }
+    if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
     if (r.message) toast(r.message, "info");
     dlg.remove();
     onOpened();
-  };
-  const ownedElsewhere = (folder: string, d: any) => {
-    const owner = d.owner ?? "another account";
-    const c = modal(`${owner} already works in this folder`, h("div", null,
-      h("p", null, `${d.ownerPath && d.ownerPath.toLowerCase() !== folder.toLowerCase() ? `${d.ownerPath} belongs to ${owner}, and it overlaps ${folder}.` : `${folder} belongs to ${owner}.`} One folder works with one account, so two accounts never edit the same files.`),
-      h("p", { class: "muted small" }, `To move it to this account later: open a session there, then More › Hand over and share › Transfer ownership.`),
-      h("div", { class: "actions" },
-        h("button", { onclick: () => c.remove() }, "Cancel"),
-        h("button", { class: "primary", onclick: async () => {
-          c.remove();
-          const sw = await call("accounts.switch", { accountId: d.ownerId });
-          if (!sw.ok) { toast(sw.error ?? "Could not switch accounts", "failure"); return; }
-          S.activeAccountId = d.ownerId;
-          const r = await call<any>("newSession", { folder, priority: "Normal" });
-          if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
-          if (r.message) toast(r.message, "info");
-          dlg.remove();
-          onOpened();
-        } }, `Start it with ${owner}`))));
   };
   const startIn = async (folder: string) => {
     if (starting) return;

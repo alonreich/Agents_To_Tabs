@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Every account can now open sessions in any folder, even one another account already uses. Each account keeps its own sessions and history.
+
 ## [v26.12.1519.0] - 2026-12-15
 - Sessions (Ctrl+T) is now a gallery of your 10 newest sessions from all accounts, with the last lines of each one. *+ New session* starts right after you pick a folder.
 - A folder that belongs to another account now offers to start the session with that account instead of stopping you.

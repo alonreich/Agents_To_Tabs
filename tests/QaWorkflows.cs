@@ -203,13 +203,18 @@ public sealed class QaWorkflows : IDisposable
     }
 
     [Fact]
-    public void ReleasedParentStillChecksWhoOwnsTheChild()
+    public void ReleasedParentAndAnotherAccountsChildStaySeparate()
     {
         var child = Directory.CreateDirectory(Path.Combine(Root, "child")).FullName;
         var dest = Receiver();
         Assert.True(C.ReleaseProject(project, account).Ok);
-        Assert.True(C.ClaimProject(child, dest).Ok);
-        Assert.False(C.ClaimProject(Root, account).Ok);
+        var childClaim = C.ClaimProject(child, dest);
+        Assert.True(childClaim.Ok);
+        var parentClaim = C.ClaimProject(Root, account);
+        Assert.True(parentClaim.Ok);
+        Assert.Equal(project, parentClaim.ProjectId);
+        Assert.Equal(account, C.Projects[project].OwnerAccountId);
+        Assert.Equal(dest, C.Projects[childClaim.ProjectId!].OwnerAccountId);
     }
 
     [Fact]

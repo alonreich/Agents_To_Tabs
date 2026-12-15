@@ -98,7 +98,13 @@ public sealed partial class Coordinator
         return legacy.Contains(HandoverPublisher.CurrentHash(p.Path)) ? (null, true) : (new Dictionary<string, string>(), false);
     }
 
-    private static string StableId(Mission m) => "M" + m.TabNumber.ToString("00");
+    private string StableId(Mission m)
+    {
+        var id = "M" + m.TabNumber.ToString("00");
+        if (!Projects.TryGetValue(m.ProjectId, out var p)) return id;
+        var first = Projects.Values.Where(o => o.CanonicalKey == p.CanonicalKey).OrderBy(o => o.Created).ThenBy(o => o.Id, StringComparer.Ordinal).First();
+        return first.Id == p.Id ? id : id + "-" + m.AccountId[^4..];
+    }
 
     private HandoverMission BuildHandoverMission(Mission m, Project p, string? branch, string? commit, ISet<string>? shareable = null)
     {
@@ -289,6 +295,8 @@ public sealed partial class Coordinator
                 block = $"{Accounts[destAccountId].Alias} is not signed in and verified yet. Open a session in that account and sign in first.";
             else if (destAccountId is not null && Accounts[destAccountId].VerifiedPrincipal == Accounts[src].VerifiedPrincipal)
                 block = "Both profiles resolve to the same identity.";
+            else if (destAccountId is not null && Projects.Values.Any(o => o.Id != p.Id && o.CanonicalKey == p.CanonicalKey && o.OwnerAccountId == destAccountId))
+                block = $"{Accounts[destAccountId].Alias} already has its own sessions in this folder. Start new work there instead of moving these.";
             var all = Missions.Values.Where(m => m.ProjectId == projectId && m.AccountId == src && m.Status == MissionStatus.Open).ToList();
             var chosen = all.Where(m => selected.Contains(m.Id)).ToList();
             var left = all.Where(m => !selected.Contains(m.Id)).ToList();

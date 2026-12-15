@@ -60,23 +60,48 @@ public class SessionGalleryTests
     }
 
     [Fact]
-    public void AFolderOfAnotherAccountNamesItsOwnerSoTheUiCanStartThere()
+    public void TwoAccountsWorkInTheSameFolderWithSeparateProjects()
     {
         using var f = new CoordinatorFixture();
         var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
         var b = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
         f.C.SwitchAccount(a);
-        f.NewMission(a, f.ProjectA.Path);
+        var ma = f.NewMission(a, f.ProjectA.Path);
+        var pa = f.C.Missions[ma].ProjectId;
+        var genA = f.C.Projects[pa].OwnerGeneration;
         var sub = Directory.CreateDirectory(Path.Combine(f.ProjectA.Path, "sub")).FullName;
         f.C.SwitchAccount(b);
-        var r = f.C.NewSession(b, sub, Priority.Normal, null);
-        Assert.False(r.Ok);
-        var data = JsonSerializer.SerializeToElement(r.Data);
-        Assert.True(data.GetProperty("needsTransfer").GetBoolean());
-        Assert.Equal(a, data.GetProperty("ownerId").GetString());
-        Assert.Equal("Personal", data.GetProperty("owner").GetString());
+        var rb = f.C.NewSession(b, f.ProjectA.Path, Priority.Normal, null);
+        Assert.True(rb.Ok, rb.Message);
+        var pb = f.C.Missions[rb.Id!].ProjectId;
+        Assert.NotEqual(pa, pb);
+        Assert.Equal(b, f.C.Projects[pb].OwnerAccountId);
+        Assert.Equal(a, f.C.Projects[pa].OwnerAccountId);
+        Assert.Equal(genA, f.C.Projects[pa].OwnerGeneration);
+        Assert.True(f.C.NewSession(b, sub, Priority.Normal, null).Ok);
+        Assert.Equal(pb, f.C.ClaimProject(f.ProjectA.Path, b).ProjectId);
+        Assert.Equal(pa, f.C.ClaimProject(f.ProjectA.Path, a).ProjectId);
+    }
+
+    [Fact]
+    public void SharedFolderHandoverSectionsDoNotCollideAndTransferIntoAnOwnCopyIsRefused()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
         f.C.SwitchAccount(a);
-        Assert.True(f.C.NewSession(a, sub, Priority.Normal, null).Ok);
+        var ma = f.NewMission(a, f.ProjectA.Path);
+        f.C.SwitchAccount(b);
+        var mb = f.C.NewSession(b, f.ProjectA.Path, Priority.Normal, null).Id!;
+        Assert.Equal(f.C.Missions[ma].TabNumber, f.C.Missions[mb].TabNumber);
+        var planA = f.C.PrepareHandover(f.C.Missions[ma].ProjectId, [ma], null);
+        var planB = f.C.PrepareHandover(f.C.Missions[mb].ProjectId, [mb], null);
+        Assert.Contains("agentstotabs:mission M01 begin", planA.Text);
+        Assert.Contains($"agentstotabs:mission M01-{b[^4..]} begin", planB.Text);
+        f.C.Accounts[b].VerifiedPrincipal = "work-principal";
+        f.C.Accounts[a].VerifiedPrincipal = "personal-principal";
+        var t = f.C.PrepareTransfer(f.C.Missions[ma].ProjectId, b, [ma], true);
+        Assert.Contains("already has its own sessions in this folder", t.BlockReason);
     }
 
     [Fact]

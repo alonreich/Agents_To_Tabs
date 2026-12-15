@@ -298,39 +298,32 @@ public sealed partial class Coordinator
         return w;
     }
 
-    public sealed record ClaimResult(bool Ok, string? ProjectId, string? Message, bool NeedsTransfer, string? OwnerAlias);
+    public sealed record ClaimResult(bool Ok, string? ProjectId, string? Message);
 
     public ClaimResult ClaimProject(string folder, string accountId)
     {
         lock (_gate)
         {
             if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
-                return new(false, null, "That folder does not exist. Locate the folder to continue.", false, null);
+                return new(false, null, "That folder does not exist. Locate the folder to continue.");
             string canonical;
             try { canonical = PathPolicy.ResolveFinal(PathPolicy.Normalize(folder)) ?? PathPolicy.Normalize(folder); }
-            catch (Exception e) { return new(false, null, "Invalid folder: " + e.Message, false, null); }
+            catch (Exception e) { return new(false, null, "Invalid folder: " + e.Message); }
             if (canonical.StartsWith(Paths.Root, StringComparison.OrdinalIgnoreCase))
-                return new(false, null, "The workspace's own storage cannot be a project.", false, null);
+                return new(false, null, "The workspace's own storage cannot be a project.");
             var identity = PathPolicy.Identity(canonical);
             var key = canonical.ToLowerInvariant();
-            var existing = Projects.Values.FirstOrDefault(p => p.CanonicalKey == key || (identity is not null && p.FolderIdentity == identity));
-            var overlapping = existing ?? Projects.Values.FirstOrDefault(p => p.OwnerAccountId is not null &&
-                (PathPolicy.IsUnder(canonical, p.Path) || PathPolicy.IsUnder(p.Path, canonical)) && p.OwnerAccountId != accountId);
+            bool Same(Project p) => p.CanonicalKey == key || (identity is not null && p.FolderIdentity == identity);
+            var existing = Projects.Values.Where(Same).OrderBy(p => p.Created).FirstOrDefault(p => p.OwnerAccountId == accountId)
+                ?? Projects.Values.Where(Same).OrderBy(p => p.Created).FirstOrDefault(p => p.OwnerAccountId is null);
             if (existing is not null)
             {
                 if (existing.FolderIdentity is not null && identity is not null && existing.FolderIdentity != identity)
-                    return new(false, existing.Id, "A different folder now exists at this path. Verify it before restoring controls.", false, null);
+                    return new(false, existing.Id, "A different folder now exists at this path. Verify it before restoring controls.");
                 if (existing.TransferState == "ExternalOwner")
-                    return new(false, existing.Id, "This project was handed over to another AI. Reclaim it first.", false, null);
-                if (existing.OwnerAccountId is not null && existing.OwnerAccountId != accountId)
-                    return new(false, existing.Id, "Owned by another account.", true, Accounts.GetValueOrDefault(existing.OwnerAccountId)?.Alias);
+                    return new(false, existing.Id, "This project was handed over to another AI. Reclaim it first.");
                 if (existing.OwnerAccountId is null)
                 {
-                    var nested = Projects.Values.FirstOrDefault(p => p.Id != existing.Id && p.OwnerAccountId is not null && p.OwnerAccountId != accountId &&
-                        (PathPolicy.IsUnder(canonical, p.Path) || PathPolicy.IsUnder(p.Path, canonical)));
-                    if (nested is not null)
-                        return new(false, nested.Id, "This folder overlaps a project owned by another account.", true,
-                            Accounts.GetValueOrDefault(nested.OwnerAccountId!)?.Alias);
                     existing.OwnerAccountId = accountId;
                     existing.OwnerGeneration++;
                 }
@@ -339,17 +332,14 @@ public sealed partial class Coordinator
                 SaveProject(existing);
                 if (Captures.TryGetValue(existing.Id, out var watching) && (watching.AccountId != existing.OwnerAccountId || watching.OwnerGeneration != existing.OwnerGeneration))
                     RestartCaptureLocked(existing.Id);
-                return new(true, existing.Id, null, false, null);
+                return new(true, existing.Id, null);
             }
-            if (overlapping is not null && overlapping.OwnerAccountId != accountId)
-                return new(false, overlapping.Id, "This folder overlaps a project owned by another account.", true,
-                    Accounts.GetValueOrDefault(overlapping.OwnerAccountId!)?.Alias);
             var p = new Project
             {
                 Path = canonical, CanonicalKey = key, FolderIdentity = identity, OwnerAccountId = accountId, OwnerGeneration = 1,
             };
             SaveProject(p);
-            return new(true, p.Id, PathPolicy.IsNetworkOrRemovable(canonical) ? "This folder is on a shared or removable drive; other users may be able to read it." : null, false, null);
+            return new(true, p.Id, PathPolicy.IsNetworkOrRemovable(canonical) ? "This folder is on a shared or removable drive; other users may be able to read it." : null);
         }
     }
 
@@ -380,12 +370,7 @@ public sealed partial class Coordinator
     public OpResult NewSession(string accountId, string folder, Priority priority, PermissionMode? mode, string? title = null, bool start = true)
     {
         var claim = ClaimProject(folder, accountId);
-        if (!claim.Ok)
-        {
-            Project? owned;
-            lock (_gate) owned = claim.ProjectId is { } pid ? Projects.GetValueOrDefault(pid) : null;
-            return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true, owner = claim.OwnerAlias, ownerId = owned?.OwnerAccountId, ownerPath = owned?.Path } : null);
-        }
+        if (!claim.Ok) return new(false, claim.Message, claim.ProjectId);
         string missionId;
         lock (_gate)
         {

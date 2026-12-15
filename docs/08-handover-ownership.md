@@ -8,7 +8,7 @@ Source: `src/AgentsToTabs.Core/Handover/HandoverDocument.cs`, `Coordinator.Owner
 
 ## Ownership
 
-Each project has one `OwnerAccountId` and an `OwnerGeneration`. `ClaimProject` refuses folders owned by another account (and overlapping parent/child folders). Every runtime check (PreToolUse, change recording, restore) compares the generation.
+Each project has one `OwnerAccountId` and an `OwnerGeneration`. Project records are per account: `ClaimProject` reuses the calling account's own record for the folder (or a released one) and otherwise creates a new record, so several accounts can work in the same or nested folders with separate sessions, history, grants and ownership; nothing is shared between their records. When a folder has records of several accounts, handover sections of the non-first record get an account suffix (`M03-1a2b`, `StableId`) so they never replace another account's section in `TASK-IN-PROGRESS.md`; a transfer into an account that already has its own record for the folder is refused. Each record has its own file watcher, so one account's edits appear in the other's history as changes made outside its sessions. Every runtime check (PreToolUse, change recording, restore) compares the generation.
 
 ## TASK-IN-PROGRESS.md
 

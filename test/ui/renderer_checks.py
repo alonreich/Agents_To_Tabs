@@ -637,7 +637,7 @@ window.tick=()=>window.recv({data:{t:'state',data:SX}})})();""")
  w.evaluate("""SX.accounts.push({id:'zz',kind:'Subscription',alias:'Work',email:'work@example.org',color:'#e3a35a'});SX.cards=[];
  window.OVR['finder.search']={results:Array.from({length:13},(_,i)=>({kind:'mission',id:'g'+i,title:'Session '+i,lastActive:new Date(Date.now()-i*60000).toISOString(),accountId:i%2?'zz':'a',accountAlias:i%2?'Work':'Personal',accountEmail:i%2?'work@example.org':'sample@example.org',folder:'Shop',fullPath:'D:/Work/Shop',state:'Idle',canResume:true})),unverified:0};
  window.OVR['finder.summary']='First line\\nLast line of the session';window.OVR.pickFolder='D:/Work/Shared';window.OVR['accounts.switch']=null;
- window.OVRX={newSession:{ok:false,error:'This folder overlaps a project owned by another account.',data:{needsTransfer:true,owner:'Work',ownerId:'zz',ownerPath:'D:/Work'}}};window.args.length=0;tick()""")
+ window.OVRX={newSession:{ok:false,error:'That folder does not exist. Locate the folder to continue.'}};window.args.length=0;tick()""")
  w.wait_for_timeout(150)
  w.keyboard.press("Control+t"); w.locator(".finder-card").first.wait_for(); w.wait_for_timeout(300)
  first=w.locator(".finder-card").first
@@ -648,12 +648,8 @@ window.tick=()=>window.recv({data:{t:'state',data:SX}})})();""")
  check("GAL4 Show more loads the rest",(13,False),(w.locator(".finder-card").count(),w.locator(".finder-more").is_visible()))
  w.locator(".finder-start").click(); w.wait_for_timeout(300)
  ns=[m["args"] for m in w.evaluate("window.args") if m.get("name")=="newSession"]
- owned=w.locator("[role=dialog]",has_text="Work already works in this folder")
  check("NEW1 + New session goes straight to the folder and uses the default mode",(1,"Normal",False),(len(ns),ns[0].get("priority") if ns else None,"mode" in (ns[0] if ns else {"mode":1})))
- check("NEW2 A folder of another account offers to start it there",1,owned.count())
- owned.locator("button",has_text="Start it with Work").click(); w.wait_for_timeout(300)
- sw=[m["args"] for m in w.evaluate("window.args") if m.get("name")=="accounts.switch"]
- check("NEW3 Starting it there switches account and starts again",("zz",2),(sw[-1].get("accountId") if sw else None,len([m for m in w.evaluate("window.args") if m.get("name")=="newSession"])))
+ check("NEW2 A refused start says why and keeps Sessions open without switching accounts",(True,0,1),(w.locator(".toast",has_text="does not exist").count()>0,len([m for m in w.evaluate("window.args") if m.get("name")=="accounts.switch"]),w.locator(".modal",has_text="Recent sessions").count()))
  w.keyboard.press("Escape"); w.wait_for_timeout(150)
  w.evaluate("SX.usage.needsDecision=[{id:'d1',kind:'week',triggerPct:98,resetAt:new Date(Date.now()+3600000).toISOString()}];SX.usage.affected=1;SX.usage.affectedProjects=[{name:'Shop',tabs:[{tab:1}]}];window.OVR['usage.answer']=null;window.args.length=0;tick()"); w.wait_for_timeout(200)
  al=w.evaluate("(()=>{const a=document.querySelector('[role=alert].sr-only');return a?a.textContent:''})()")

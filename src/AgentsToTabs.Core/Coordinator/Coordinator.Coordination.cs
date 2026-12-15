@@ -237,7 +237,7 @@ public sealed partial class Coordinator
             }
         }
         var claim = ClaimProject(s.Cwd!, accountId);
-        if (!claim.Ok) return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true } : null);
+        if (!claim.Ok) return new(false, claim.Message, claim.ProjectId);
         string id;
         lock (_gate)
         {

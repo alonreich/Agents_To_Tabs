@@ -109,14 +109,20 @@ public class CoordinatorTests
     }
 
     [Fact]
-    public void SecondAccountCannotClaimOwnedProject()
+    public void SecondAccountGetsItsOwnProjectAndCannotTouchTheFirst()
     {
         using var f = new CoordinatorFixture();
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
-        f.NewMission(a, f.ProjectA.Path);
+        var ma = f.NewMission(a, f.ProjectA.Path);
+        var pa = f.C.Missions[ma].ProjectId;
         var r = f.C.NewSession(b, f.ProjectA.Path, Priority.Normal, PermissionMode.Project, null, start: false);
-        Assert.False(r.Ok);
+        Assert.True(r.Ok, r.Message);
+        Assert.NotEqual(pa, f.C.Missions[r.Id!].ProjectId);
+        Assert.Equal(a, f.C.Projects[pa].OwnerAccountId);
+        Assert.False(f.C.BelongsTo(b, "project", pa));
+        Assert.False(f.C.BelongsTo(b, "mission", ma));
+        Assert.False(f.C.ReleaseProject(pa, b).Ok);
     }
 
     [Fact]
