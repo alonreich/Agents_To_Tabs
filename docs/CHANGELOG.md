@@ -14,6 +14,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 - Easier to follow: tabs say when they need you, are working or are paused; the taskbar flashes when a session needs you; fewer, clearer buttons; the changes panel folds away in small windows.
 
 ### Fixed
+- Safer work: restores, handovers and transfers stop if the project folder was replaced; typed text is no longer lost when you switch drafts, close a tab or exit while saving fails; failed transfers and messages leave nothing half-done; stopped, transferred or interrupted work no longer starts on its own or stays stuck; images stay attached when you resend; usage limits, history storage limits and file undo behave correctly; /permissions works in Simple view.
 - If Windows restarts, installs updates or loses power while the app is open, the app now opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed. After the PC sleeps, sessions carry on by themselves.
 - Signing in to an account works and is clear: three plain choices, numbered steps, a status line that updates by itself, and nothing cut off. Account cards say who is signed in and what each account pays with.
 - Opening a session that belongs to another account now asks first and explains what happens.

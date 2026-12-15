@@ -652,6 +652,13 @@ public sealed partial class Coordinator
         QueueItem? matched = null;
         var sid = Str(p, "session_id");
         var sameConversation = sid is null || sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase);
+        if (run.OutstandingOpId is { } current && Queue.TryGetValue(current, out var cur) && cur.State == QueueState.Processing && cur.RunId == run.RunId && sameConversation
+            && (run.ActivePromptId is not null && cur.HookPromptId == run.ActivePromptId
+                || run.ActivePromptId is null && PromptPayload.SameAsReceived(Protector.UnprotectString("draft-" + m.AccountId, cur.ProtectedText), prompt)))
+        {
+            LogEvent("prompt-submit-repeated", run.AccountId, run.MissionId, run.RunId, new { item = cur.Id });
+            return HookResponse.Empty;
+        }
         if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId && sameConversation)
         {
             var sent = Protector.UnprotectString("draft-" + m.AccountId, q.ProtectedText);

@@ -303,6 +303,12 @@ public sealed partial class Coordinator : IDisposable
     internal void SaveNotice(Notice n) { Notices[n.Id] = n; Db.Put("notice", n.Id, n.AccountId, n); }
     internal void SaveCard(Card c) { Cards[c.Id] = c; Db.Put("card", c.Id, c.AccountId, c); }
     internal void SaveDecision(UsageDecision d) => Db.Put("usage-decision", d.Id, d.AccountId, d);
+    internal static void CopyInto<T>(T target, T source) where T : class
+    {
+        foreach (var pi in typeof(T).GetProperties().Where(x => x.CanRead && x.CanWrite && x.GetIndexParameters().Length == 0))
+            pi.SetValue(target, pi.GetValue(source));
+    }
+
     internal string? MissionAccount(string missionId) => Missions.TryGetValue(missionId, out var m) ? m.AccountId : null;
 
     public void Changed()
@@ -435,7 +441,13 @@ public sealed partial class Coordinator : IDisposable
                 if (item.Name == "format") continue;
                 var pi = props.FirstOrDefault(p => string.Equals(p.Name, item.Name, StringComparison.OrdinalIgnoreCase));
                 if (pi is null) { skipped++; continue; }
-                try { pi.SetValue(s, JsonSerializer.Deserialize(item.Value.GetRawText(), pi.PropertyType, Json.Options)); applied++; }
+                try
+                {
+                    var value = JsonSerializer.Deserialize(item.Value.GetRawText(), pi.PropertyType, Json.Options);
+                    if (value is null && new System.Reflection.NullabilityInfoContext().Create(pi).WriteState != System.Reflection.NullabilityState.Nullable) { skipped++; continue; }
+                    pi.SetValue(s, value);
+                    applied++;
+                }
                 catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException) { skipped++; }
             }
         });

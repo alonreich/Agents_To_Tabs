@@ -101,6 +101,7 @@ public sealed partial class Coordinator
             }
             a.VerifiedPrincipal = principal;
         }
+        else a.VerifiedPrincipal = null;
         RefreshEmailLocked(a);
         SaveAccount(a);
         return principal;
@@ -242,6 +243,7 @@ public sealed partial class Coordinator
                     }
                 }
             });
+            if (Captures.Remove(projectId, out var capture)) capture.Dispose();
             LogEvent("project-released", accountId, null, null, new { projectId });
         }
         Changed();
@@ -324,12 +326,19 @@ public sealed partial class Coordinator
                     return new(false, existing.Id, "Owned by another account.", true, Accounts.GetValueOrDefault(existing.OwnerAccountId)?.Alias);
                 if (existing.OwnerAccountId is null)
                 {
+                    var nested = Projects.Values.FirstOrDefault(p => p.Id != existing.Id && p.OwnerAccountId is not null && p.OwnerAccountId != accountId &&
+                        (PathPolicy.IsUnder(canonical, p.Path) || PathPolicy.IsUnder(p.Path, canonical)));
+                    if (nested is not null)
+                        return new(false, nested.Id, "This folder overlaps a project owned by another account.", true,
+                            Accounts.GetValueOrDefault(nested.OwnerAccountId!)?.Alias);
                     existing.OwnerAccountId = accountId;
                     existing.OwnerGeneration++;
                 }
                 existing.LastUsed = Now;
                 existing.Path = canonical;
                 SaveProject(existing);
+                if (Captures.TryGetValue(existing.Id, out var watching) && (watching.AccountId != existing.OwnerAccountId || watching.OwnerGeneration != existing.OwnerGeneration))
+                    RestartCaptureLocked(existing.Id);
                 return new(true, existing.Id, null, false, null);
             }
             if (overlapping is not null && overlapping.OwnerAccountId != accountId)
@@ -534,6 +543,7 @@ public sealed partial class Coordinator
             if (ws.ActiveViewId == viewId)
                 ws.ActiveViewId = ws.Tabs.Count == 0 ? null : ws.Tabs[Math.Clamp(idx - 1, 0, ws.Tabs.Count - 1)].ViewId;
             SaveWorkspace(ws);
+            if (choice == "stop" && wasController && run is null) Hold(v.MissionId, HoldKinds.ManualPause);
             if (run is not null)
             {
                 run.Lease.Detach(viewId);

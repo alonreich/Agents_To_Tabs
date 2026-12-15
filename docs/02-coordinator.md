@@ -32,7 +32,8 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 `Approved → Reserved → DispatchAttempted → Submitted → Processing → Finished|Failed|Interrupted`, plus `Blocked`, `Canceled`, `DeliveryUncertain`, `ResultUnknown` (user said "it was sent").
 - `Tick`: expires silent leases, turns dispatches without hook confirmation (25 s) into `DeliveryUncertain` (+ hold), asks `Scheduler.Plan` for candidates (ready = `Ready`, identity verified, no unconfirmed stop), dispatches under `Run.InputLock` after `FinalDispatchCheckLocked` (failure returns the item to `Approved`), then auto-starts missions with approved work and no process (`AutoStart`).
 - `OnUserPromptSubmit` (hook) confirms delivery only for exactly the dispatched text in the same run and conversation; a different prompt makes the pending dispatch `DeliveryUncertain`. `Stop`/`Interrupt` evidence finishes the turn and clears `StopUnconfirmed`.
-- `Stop` sets `StopUnconfirmed` at once; nothing is dispatched until a turn-end event or `ConfirmStopped` (user, clean prompt line only).
+- `Stop` sets `StopUnconfirmed` at once; nothing is dispatched until a turn-end event or `ConfirmStopped` (user, clean prompt line only), which also ends the outstanding item (`interrupted`, or `delivery uncertain` if never confirmed) and clears `OutstandingOpId`.
+- `Submit` writes the queue row before adding it to memory; a failed write sends nothing. Restored (`RestoreQueued`) and resent (`ResolveDelivery resend`) copies keep their attachments. A repeated `UserPromptSubmit` for the item already processing (same `prompt_id`, or same text without one) is ignored. Auto-start ignores the `stop-edit` hold when the head item is the correction, like dispatch. Closing a tab with *Stop* adds a manual pause even when no process runs.
 - `DeliveryUncertain` is resolved only by the user (`ResolveDelivery`: sent → `ResultUnknown` / resend / discard).
 
 ## Restart recovery

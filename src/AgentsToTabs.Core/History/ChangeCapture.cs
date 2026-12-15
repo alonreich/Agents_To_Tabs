@@ -48,7 +48,7 @@ public sealed class ChangeCapture : IDisposable
     public bool IsExcluded(string relPath)
     {
         var parts = relPath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(p => Cfg.ExcludePatterns.Contains(p, StringComparer.OrdinalIgnoreCase))) return true;
+        if (Cfg.ExcludePatterns is { } excluded && parts.Any(p => excluded.Contains(p, StringComparer.OrdinalIgnoreCase))) return true;
         var name = parts.LastOrDefault() ?? "";
         if (name.Equals("TASK-IN-PROGRESS.md", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.StartsWith(".TASK-IN-PROGRESS.md.", StringComparison.OrdinalIgnoreCase)) return true;
@@ -95,8 +95,20 @@ public sealed class ChangeCapture : IDisposable
             var bytes = StableRead(file);
             if (bytes is null || LooksBinary(bytes)) { SkippedFiles++; continue; }
             var now = DateTimeOffset.UtcNow;
+            var known = manifest.TryGetValue(rel, out var prev);
+            if (!(known && prev.Hash == BlobStore.Hash(bytes)) && Reserve is { } reserve && !reserve(bytes.Length))
+            {
+                UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks);
+                if (firstBaseline) SkippedFiles++;
+                else recorded.Add(Record(new ChangeRecord
+                {
+                    Path = rel, Kind = "gap", At = now, Attribution = "gap",
+                    Evidence = $"Capture gap: storage limit reached during {reason} · this version was not saved. Free space or raise the limit in Settings › History.",
+                }));
+                continue;
+            }
             var hash = _blobs.Put(AccountId, bytes, Expires(now));
-            if (manifest.TryGetValue(rel, out var prev) && prev.Hash != hash && !firstBaseline)
+            if (known && prev.Hash != hash && !firstBaseline)
             {
                 recorded.Add(Record(new ChangeRecord
                 {
@@ -265,6 +277,11 @@ public sealed class ChangeCapture : IDisposable
             if (oldRel is not null)
             {
                 _db.Exec("DELETE FROM manifests WHERE project_id=$p AND rel_path=$r", ("$p", Project.Id), ("$r", oldRel));
+                if (prev?.Hash != hash && Reserve is { } full && !full(bytes.Length))
+                {
+                    UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks);
+                    return Record(new ChangeRecord { Path = rel, OldPath = oldRel, Kind = "gap", At = now, Attribution = "gap", Evidence = "Capture gap: storage limit reached · this renamed version was not saved. Free space or raise the limit in Settings › History." });
+                }
                 _blobs.Put(AccountId, bytes, Expires(now));
                 UpsertManifest(rel, hash, fi.Length, fi.LastWriteTimeUtc.Ticks);
                 return Record(new ChangeRecord

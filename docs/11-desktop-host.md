@@ -10,12 +10,12 @@ Source: `src/AgentsToTabs.App/` → `agentstotabs.exe` (WinExe, net11.0-windows,
 - Creates the `Coordinator` (data root override `AGENTSTOTABS_DATA`), the tray and the main window.
 - Run entry = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentsToTabs` (`"<exe>" --startup`). While the app runs it is present when Start with Windows **or** *Pick up after Windows restarts* (`ResumeAfterWindowsRestart`, default on) is set and Never is off (`ApplyRunningRegistration`, on every state change). A user exit (`ExitCompletely`) rewrites it to Start with Windows only, so the app stays closed after a reboot. The app also calls `RegisterApplicationRestart("--startup")` while pick-up is on (Windows Update restarts) and unregisters on a user exit.
 - `SessionEnding` (Windows sign-out, restart, shutdown, update): sets `SystemEnding`, calls `Coordinator.PrepareForSystemShutdown` (saves each run's state, `exit-kind = windows`) and does not run the user exit; `MainWindow.OnClosing` does nothing while `SystemEnding`.
-- `ExitCompletely` (user exit; `MainWindow.OnClosing` posts it with `Dispatcher.BeginInvoke` so the window is not closed from inside its own Closing event): asks the page to save every draft (`MainWindow.FlushDraftsAsync` → `Bridge.FlushDraftsAsync`, acknowledged by `drafts.flushed`, 3 s limit), then coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
+- `ExitCompletely` (user exit; `MainWindow.OnClosing` posts it with `Dispatcher.BeginInvoke` so the window is not closed from inside its own Closing event): asks the page to save every draft (`MainWindow.FlushDraftsAsync` → `Bridge.FlushDraftsAsync`, acknowledged by `drafts.flushed`, 3 s limit; when the page reports `ok: false` a native dialog asks before exiting and Cancel keeps the app open), then coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
 - Errors are logged to `%LOCALAPPDATA%\AgentsToTabs\diagnostics\app.log`.
 
 ## MainWindow
 
-Restores placement (recovering onto a visible monitor), hosts one WebView2 per active account profile (reloaded on account switch; `accounts.switch` and an account-switching `finder.open` first flush every open draft through `flushDrafts`, up to 3 s), closes to the tray when `CloseToTray` and a tray icon exist (otherwise minimizes, never hides unreachably), hides/restores child diff windows with it, and conceals diff windows of other accounts.
+Restores placement (recovering onto a visible monitor), hosts one WebView2 per active account profile (reloaded on account switch; `accounts.switch` and an account-switching `finder.open` first flush every open draft through `flushDrafts`, up to 3 s, and refuse to switch when a draft could not be saved), closes to the tray when `CloseToTray` and a tray icon exist (otherwise minimizes, never hides unreachably), hides/restores child diff windows with it, and conceals diff windows of other accounts.
 
 ## WebHost.cs
 

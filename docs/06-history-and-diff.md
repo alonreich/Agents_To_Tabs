@@ -8,6 +8,7 @@ One capture per owned project while any session runs in it.
 - `Reconcile(reason)`: compares the folder against the last manifest (baseline hashes) and records net changes as "found by scan".
 - `FileSystemWatcher` events are debounced; `StableRead` waits for writes to settle; `Observe` records create/modify/delete/rename.
 - Watcher overflow → `gap` record + reconcile.
+- Storage limit (`Reserve`): observed saves, renames and rescans check it before storing content; when refused they store nothing and record a `gap` for the file (baseline scans just skip it).
 - `IsExcluded`: `AppSettings.ExcludePatterns` (node_modules, bin, obj, .git, …), binary extensions/content, secret files, files above `MaxCaptureFileBytes`, and `.agentstotabs-restore` temp files.
 
 ## Attribution
@@ -20,7 +21,7 @@ One capture per owned project while any session runs in it.
 - `ResolveFileLink` strips quotes and brackets, reads `:line`, follows recorded renames (`OldPath`) to the current name, and reports `NewestInProject` so the chooser marks "latest" only when no later change exists in the project.
 - `PreviewRestore(change, root, hunk?)`: computes the proposed file via `Merge3.Revert(before, after, current)`, so later unrelated edits are kept; conflicts block apply. Undoing a create means deletion.
 - `ApplyRestore`: re-checks the current hash from the preview, stores a recovery blob, writes temp + `File.Replace` (`WriteAtomic`, BOM kept via `ProposedBytes`), records the restore itself as a change (so it can be undone). The UI also blocks restore if ownership changed.
-- Multi-file restores (`ApplyJournaled`, used by restore sets and checkpoints) first store protected original and proposed bytes per file and write a `restore` journal row (`RestoreJournal`, steps with hashes); each finished file is journaled. `ReconcileRestores` at startup: all files restored → `done`; none → `aborted`; mixed or changed elsewhere → `review`, a `review` hold on the project's sessions and a notice with **Finish restore** / **Undo the partial restore** (`ResolveInterruptedRestore`, bridge `restore.recover`). Files changed by someone else are never overwritten. Protected copies are released when the journal ends. `FailRestoreAfter` injects crashes in tests.
+- Multi-file restores (`ApplyJournaled`, used by restore sets and checkpoints) first store protected original and proposed bytes per file and write a `restore` journal row (`RestoreJournal`, steps with hashes); each finished file is journaled. `ReconcileRestores` at startup: all files restored → `done`; none → `aborted`; mixed or changed elsewhere → `review`, a `review` hold on the project's sessions and a notice with **Finish restore** / **Undo the partial restore** (`ResolveInterruptedRestore`, bridge `restore.recover`). Files changed by someone else are never overwritten. A file that cannot be written (locked) keeps the journal in `review` and returns an error so the choice can be retried; `ClearReviewHold` refuses while a restore or transfer review is open. Checkpoint preview/apply refuse when the project folder was replaced (`VerifyProjectIdentity`). A restore that recreated a missing file is undoable like a creation (`IsCreation`). Protected copies are released when the journal ends. `FailRestoreAfter` injects crashes in tests.
 
 ## Diff (`LineDiff.cs`, `Merge3.cs`)
 

@@ -9,7 +9,7 @@
 ```powershell
 cd web; npm ci; npx tsc --noEmit; node build.mjs        # UI -> src/AgentsToTabs.App/wwwroot (add --release to minify)
 dotnet build AgentsToTabs.sln                           # Debug build; App copies agentstotabs-hook.exe next to itself
-.\test\run-tests.cmd                                   # core tests + renderer checks, results in .\logs\ (latest run only)
+.\test\run-tests.cmd                                   # core tests + renderer checks + editor checks, results in .\logs\ (latest run only)
 dotnet test test/AgentsToTabs.Tests                    # unit + integration tests
 $env:AGENTSTOTABS_LIVE=1; dotnet test test/AgentsToTabs.Tests --filter LiveTests   # real claude, isolated temp profile, sends nothing
 .\dev.cmd                                              # sandboxed run: AGENTSTOTABS_DATA=%LOCALAPPDATA%\AgentsToTabs_DEV\data
@@ -29,9 +29,11 @@ The three `.cmd` files run `build/Bootstrap.ps1` -> `build/RepoBuild` (shared wi
 | `CoordinatorTests.cs` | Accounts, queue/pause, ownership claim, usage holds, dependencies, handover, transfer/cancel/reclaim, restart persistence, snapshot privacy (`CoordinatorFixture`: temp data root, `StartTimers=false`, sessions created with `start: false`) |
 | `AuditRegressionTests.cs` | The 15 checks from the implementation audit kit (all failed on the audited code) |
 | `AuditFollowUpTests.cs` | Positive cases for those fixes and checks for the other audit fixes (undo per step, path and encoding safety, rollback, resume rules, account checks, reclaim, notes, peers) |
+| `R3RegressionTests.cs` | Third QA round: replaced project folders, transfer rollback and recovery, queue persistence and holds, interrupted restores, capture storage limit, drafts and Notepad++ |
 | `ResumeTests.cs` | Pick-up after a Windows restart or power loss, user exit stays paused, pick-up off, exit kinds, sleep does not create unknown deliveries, lease given back after sleep, continue after a dropped connection (max 3/h) |
 | `LiveTests.cs` | Opt-in (`AGENTSTOTABS_LIVE=1`): Claude discovery, a real headless launch in an isolated profile, and a permission round trip and an image + session-name round trip with the real CLI against a local fake Anthropic API (`HttpListener` on 127.0.0.1; nothing leaves the PC, no usage); reported as *skipped* otherwise |
 | `test/ui/renderer_checks.py` | Headless Edge against the real bundle with a mocked host (see `test/README.md`) |
+| `test/ui/editor_checks.mjs` | Node test runner: bundles `web/src/main.ts` in memory with simulated DOM/WebView (draft switching, close, flush, Removed restore, `/permissions`) |
 
 Rules: tests use temp folders only, never the user's projects or `~/.claude`, and never send prompts.
 

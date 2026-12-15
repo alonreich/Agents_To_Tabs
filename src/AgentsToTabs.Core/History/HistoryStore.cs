@@ -143,7 +143,7 @@ public sealed class HistoryStore
     {
         if (c.Kind == "gap") return new(c.Id, c.Path, "", "", null, false, 0, "gap", false, "A capture gap cannot be restored.");
         if (c.Kind == "rename") return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "Renames are not undone automatically. Rename the file back yourself, then undo its content changes.");
-        if (c.OldHash is null && c.Kind != "create")
+        if (c.OldHash is null && !IsCreation(c))
             return new(c.Id, c.Path, "", "", null, false, 0, "file", false, "The earlier version of this file was not recorded, so it cannot be restored.");
         var before = c.OldHash is null ? "" : Text(c.AccountId, c.OldHash);
         var after = c.NewHash is null ? "" : Text(c.AccountId, c.NewHash);
@@ -155,7 +155,7 @@ public sealed class HistoryStore
 
         if (wholeFile)
         {
-            if (c.Kind == "create") return new(c.Id, c.Path, current, "", curHash, true, 0, "delete-file", exists, exists ? null : "The file no longer exists.");
+            if (IsCreation(c)) return new(c.Id, c.Path, current, "", curHash, true, 0, "delete-file", exists, exists ? null : "The file no longer exists.");
             var lost = curHash != c.NewHash;
             return new(c.Id, c.Path, current, before, curHash, true, 0, "whole-file", true,
                 lost ? "The whole file goes back to the earlier version. Edits made after this change are also removed (a recovery copy is kept)." : null);
@@ -179,7 +179,7 @@ public sealed class HistoryStore
             return new(c.Id, c.Path, current, lm.Text, curHash, lm.Clean, lm.Conflicts.Count, "lines", lm.Clean,
                 lm.Clean ? null : "Later edits overlap the selected lines. Resolve manually.");
         }
-        if (c.Kind == "create" && hunkIndex is null)
+        if (IsCreation(c) && hunkIndex is null)
         {
             var unchanged = curHash == c.NewHash;
             return new(c.Id, c.Path, current, "", curHash, unchanged, unchanged ? 0 : 1, "delete-file", unchanged && exists,
@@ -197,6 +197,8 @@ public sealed class HistoryStore
             merge.Clean, merge.Clean ? null : "Later edits overlap this change. Resolve manually or restore independent parts.");
     }
 
+    private static bool IsCreation(ChangeRecord c) => c.Kind == "create" || c.Kind == "restore" && c.OldHash is null && c.NewHash is not null;
+
     public List<ChangeRecord> ForSet(string missionId, string? promptId) =>
         _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND attribution='confirmed' AND kind<>'gap' AND expires>$now" +
                   (promptId is null ? "" : " AND prompt_id=$p") + " ORDER BY id", Map,
@@ -210,7 +212,7 @@ public sealed class HistoryStore
             var steps = g.ToList();
             var first = steps[0];
             var last = steps[^1];
-            var createdHere = first.OldHash is null && first.Kind == "create";
+            var createdHere = first.OldHash is null && IsCreation(first);
             if (createdHere && last.NewHash is null) continue;
             var net = new ChangeRecord
             {
@@ -220,7 +222,7 @@ public sealed class HistoryStore
             };
             RestorePreview Blocked(string why, string current = "", string? hash = null) => new(last.Id, last.Path, current, current, hash, false, 0, "file", false, why);
             if (steps.Any(c => c.Kind == "rename")) { result.Add((net, Blocked("Renamed files must be restored one by one."))); continue; }
-            if (steps.Any(c => c.OldHash is null && c.Kind != "create")) { result.Add((net, Blocked("An earlier version of this file was not recorded, so it cannot be restored."))); continue; }
+            if (steps.Any(c => c.OldHash is null && !IsCreation(c))) { result.Add((net, Blocked("An earlier version of this file was not recorded, so it cannot be restored."))); continue; }
             var (currentText, exists, curHash, problem) = ReadCurrent(projectRoot, last.Path);
             if (problem is not null) { result.Add((net, Blocked(problem))); continue; }
             var text = currentText!;

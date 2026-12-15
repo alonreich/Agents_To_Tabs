@@ -156,6 +156,9 @@ public sealed partial class Coordinator
         }
     }
 
+    internal bool RestoreReviewPending(string missionId) =>
+        Missions.TryGetValue(missionId, out var m) && RestoreJournals("review").Any(j => j.ProjectId == m.ProjectId);
+
     internal List<RestoreJournal> RestoreJournals(params string[] states) =>
         Db.Query("SELECT json FROM journal WHERE kind='restore'", r => Json.Deserialize<RestoreJournal>(r.GetString(0))!)
             .Where(j => states.Length == 0 || states.Contains(j.State)).ToList();
@@ -212,6 +215,7 @@ public sealed partial class Coordinator
     public OpResult ResolveInterruptedRestore(string journalId, bool finish, string? actingAccountId = null)
     {
         List<string> skipped = [];
+        List<string> blocked = [];
         lock (_gate)
         {
             var j = RestoreJournals("review").FirstOrDefault(x => x.Id == journalId);
@@ -228,7 +232,13 @@ public sealed partial class Coordinator
                 var bytes = want is null ? null : Blobs.Get(j.AccountId, want);
                 if (want is not null && bytes is null) { skipped.Add(s.Path); continue; }
                 try { HistoryStore.WriteAtomic(HistoryStore.SafeTarget(p.Path, s.Path)!, bytes); }
-                catch { skipped.Add(s.Path); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { blocked.Add(s.Path); }
+            }
+            if (blocked.Count > 0)
+            {
+                SaveJournal(j);
+                RescanProject(p.Id);
+                return OpResult.Fail($"Could not write {string.Join(", ", blocked)}. It may be open in another program. Close it and try again; sessions in this project keep waiting.");
             }
             j.State = finish ? "finished" : "rolled-back";
             FinishJournal(j);

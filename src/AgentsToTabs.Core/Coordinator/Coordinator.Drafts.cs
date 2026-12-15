@@ -30,7 +30,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return [];
-            var drafts = Drafts.Values.Where(d => d.MissionId == missionId).ToList();
+            var drafts = Drafts.Values.Where(d => d.MissionId == missionId && d.Kind != "sent").ToList();
             if (drafts.All(d => d.Kind != "main"))
             {
                 var main = new Draft { MissionId = missionId, AccountId = m.AccountId };
@@ -52,6 +52,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Drafts.TryGetValue(draftId, out var d)) return OpResult.Fail("Unknown draft.");
+            if (d.Kind == "sent") return OpResult.Fail("This draft was already sent. Write your change in a new message.");
             if (viewId is not null)
             {
                 var (_, v) = FindView(viewId);
@@ -328,6 +329,7 @@ public sealed partial class Coordinator
             }
             if (w.Frozen || d.Kind == "sent")
             {
+                if (hash == w.LastWrittenHash) return;
                 var rec = new Draft
                 {
                     MissionId = d.MissionId, AccountId = d.AccountId, Kind = "recovered", Label = "Recovered edit to a previous prompt",
@@ -409,25 +411,33 @@ public sealed partial class Coordinator
     public OpResult ResolveDraftConflict(string draftId, string resolvedText)
     {
         if (HasConflictMarkers(resolvedText)) return OpResult.Fail("The text still has conflict markers (<<<<<<< and >>>>>>>). Choose a version for each part first.");
+        ExternalWatch? unseen = null;
         lock (_gate)
         {
             if (!Drafts.TryGetValue(draftId, out var d)) return OpResult.Fail("Unknown draft.");
-            foreach (var keep in new[] { d.ProtectedConflictMine, d.ProtectedConflictTheirs }.Where(x => x is not null))
+            var disk = d.ExternalPath is not null && File.Exists(d.ExternalPath) ? ChangeCapture.StableRead(d.ExternalPath) : null;
+            if (disk is not null && BlobStore.Hash(disk) != d.ExternalBaseHash)
+                unseen = ExternalWatches.GetValueOrDefault(draftId) ?? new ExternalWatch { DraftId = draftId, Path = d.ExternalPath! };
+            else
             {
-                d.Revision++;
-                Db.Exec("INSERT INTO draft_revs(draft_id, account_id, rev, text, at, deliberate, expires) VALUES($d,$a,$r,$t,$at,0,$x)",
-                    ("$d", d.Id), ("$a", d.AccountId), ("$r", d.Revision), ("$t", keep), ("$at", Now.ToUnixTimeMilliseconds()),
-                    ("$x", Now.AddHours(Settings.RetentionHours).ToUnixTimeMilliseconds()));
+                foreach (var keep in new[] { d.ProtectedConflictMine, d.ProtectedConflictTheirs }.Where(x => x is not null))
+                {
+                    d.Revision++;
+                    Db.Exec("INSERT INTO draft_revs(draft_id, account_id, rev, text, at, deliberate, expires) VALUES($d,$a,$r,$t,$at,0,$x)",
+                        ("$d", d.Id), ("$a", d.AccountId), ("$r", d.Revision), ("$t", keep), ("$at", Now.ToUnixTimeMilliseconds()),
+                        ("$x", Now.AddHours(Settings.RetentionHours).ToUnixTimeMilliseconds()));
+                }
+                d.ExternalState = "resolving";
+                d.ProtectedConflictMine = null;
+                d.ProtectedConflictTheirs = null;
+                if (disk is not null && DecodeExchange(disk) is { } diskText) d.ProtectedExternalBase = P(d.AccountId, diskText);
+                SaveDraft(d);
             }
-            d.ExternalState = "resolving";
-            d.ProtectedConflictMine = null;
-            d.ProtectedConflictTheirs = null;
-            if (d.ExternalPath is not null && File.Exists(d.ExternalPath) && ChangeCapture.StableRead(d.ExternalPath) is { } disk)
-            {
-                d.ExternalBaseHash = BlobStore.Hash(disk);
-                if (DecodeExchange(disk) is { } diskText) d.ProtectedExternalBase = P(d.AccountId, diskText);
-            }
-            SaveDraft(d);
+        }
+        if (unseen is not null)
+        {
+            OnExternalSave(unseen);
+            return new OpResult(false, "Notepad++ saved a newer version while you were resolving. Nothing was overwritten. Review the new version first.", draftId, new { reviewAgain = true });
         }
         var r = SaveDraftText(draftId, resolvedText, Drafts[draftId].Revision, deliberate: true, 0, 0, 0);
         lock (_gate) if (Drafts.TryGetValue(draftId, out var d2) && d2.ExternalState == "resolving") { d2.ExternalState = "synced"; SaveDraft(d2); }

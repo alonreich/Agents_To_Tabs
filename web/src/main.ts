@@ -340,6 +340,11 @@ function focusActive() {
 }
 
 async function smartClose(viewId: string) {
+  const pane = panes.get(viewId);
+  if (pane && !pane.editor.el?.classList.contains("read-only") && !(await pane.editor.save(false))) {
+    toast("The tab stays open: your draft could not be saved. Your text is still in the editor.", "failure");
+    return;
+  }
   const q = await call<any>("queryClose", { viewId });
   if (!q.ok || !q.data) { toast(q.error ?? "This tab could not be closed.", "failure"); return; }
   if (!q.data.needsChoice) { await act("close", { viewId, choice: "auto" }); return; }
@@ -605,7 +610,12 @@ function localCommand(viewId: string, text: string): boolean {
     switch (simple[1].toLowerCase()) {
       case "config": case "settings": openSettings(S, toast); break;
       case "accounts": case "logout": case "status": openSettings(S, toast, "Accounts"); break;
-      case "permissions": document.querySelector<HTMLElement>(`[data-fk="mode-${t.viewId}"]`)?.click(); break;
+      case "permissions": {
+        const picker = document.querySelector<HTMLElement>(`[data-fk="mode-${t.viewId}"]`);
+        if (!picker) { toast(t.role === "Mirror" ? "Take control to change the permission mode." : "Open this tab to change its permission mode.", "info"); return false; }
+        picker.click();
+        break;
+      }
       case "resume": case "continue": openFinder(S, toast, focusActive, toastAction); break;
       case "diff": case "changes": void toggleLive(t); break;
     }
@@ -650,6 +660,13 @@ async function toggleLive(t: any) {
   if (!r.ok) toast(r.error ?? "The live changes window did not open.", "failure");
 }
 
+function modeChoices(t: any): MenuEntry[] {
+  return ["Restricted", "Project", "Turbo"].map((x) => ({
+    label: x, detail: MODE_TIPS[x], checked: x === t.mode,
+    onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); },
+  }));
+}
+
 function tabMenuItems(t: any): MenuEntry[] {
   const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
   const subMenu = (entries: MenuEntry[]) => {
@@ -669,8 +686,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       : { label: t.note ? "Edit my note…" : "Add a note for myself…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     audioNotes() && { label: t.note ? "Edit my text note…" : "Write a text note…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
-    simple() && t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" },
-      ...["Restricted", "Project", "Turbo"].map((x) => ({ label: x, detail: MODE_TIPS[x], checked: x === t.mode, onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); } }))]) },
+    simple() && t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
     { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
       ? { label: "Mark complete", detail: "the work is checked and finished", onClick: () => completeMission(t) }
@@ -904,10 +920,7 @@ function renderTitleRow(p: Pane, t: any) {
     class: `compact mode ${t.mode.toLowerCase()}`, "aria-haspopup": "menu", "aria-expanded": "false", dataset: { fk: "mode-" + t.viewId },
     "aria-label": `Permission mode: ${t.mode}.${t.protection ? " " + t.protection + "." : ""} Change mode`, disabled: mirror,
     title: mirror ? "Take control to change the mode" : [t.protection, ...Object.entries(modeTips).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(" · "),
-    onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, ["Restricted", "Project", "Turbo"].map((x) => ({
-      label: x, detail: modeTips[x], checked: x === t.mode,
-      onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); },
-    }))),
+    onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, modeChoices(t)),
   }, "🛡 ", h("span", { class: "btn-word" }, `${t.mode} mode`), h("span", { class: "btn-short" }, t.mode), " ▾");
   const others = S.tabs.filter((x: any) => x.missionId !== t.missionId && x.projectId === t.projectId);
   const busy = t.runState === "Busy";
@@ -930,6 +943,10 @@ function renderTitleRow(p: Pane, t: any) {
       onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
     !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
     (!simple() || t.mode === "Turbo") && mode,
+    simple() && t.mode !== "Turbo" && !mirror && h("button", {
+      class: "mode-cmd", dataset: { fk: "mode-" + t.viewId }, style: { display: "none" }, tabindex: -1, "aria-hidden": "true",
+      onclick: () => { const anchor = p.title.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (anchor) openMenu(anchor, [{ heading: "Permission mode" }, ...modeChoices(t)]); },
+    }),
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
     busy && !mirror && stopButton(p, t),
@@ -1479,8 +1496,8 @@ on("navigate", (m) => {
   pendingNav = { viewId: t.viewId, el, timer };
 });
 on("flushDrafts", async (m) => {
-  await Promise.all([...panes.values()].map((p) => p.editor.save(false).catch(() => false)));
-  call("drafts.flushed", { token: m.token });
+  const saved = await Promise.all([...panes.values()].map((p) => p.editor.el?.classList.contains("read-only") ? true : p.editor.save(false).catch(() => false)));
+  call("drafts.flushed", { token: m.token, ok: saved.every(Boolean) });
 });
 
 on("command", (m) => {

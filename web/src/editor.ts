@@ -146,7 +146,12 @@ export class PromptEditor {
     if (this.drafts.length <= 1) return;
     for (const d of this.drafts) {
       const label = d.label ?? (d.kind === "main" ? "Draft" : d.kind === "correction" ? "Correction" : d.kind === "recovered" ? "Recovered edit" : "Card");
-      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: () => { this.save(false); this.apply(d, true); this.renderDraftTabs(); } }, label));
+      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: () => {
+        if (this.draft?.id === d.id) return;
+        void this.save(false);
+        this.apply(this.drafts.find((x) => x.id === d.id) ?? d, true);
+        this.renderDraftTabs();
+      } }, label));
     }
   }
 
@@ -179,25 +184,31 @@ export class PromptEditor {
   private saveChain: Promise<unknown> = Promise.resolve();
 
   save(deliberate: boolean): Promise<boolean> {
-    const run = this.saveChain.then(() => this.saveNow(deliberate));
+    const sel = this.view.state.selection.main;
+    const snap = this.draft ? { draftId: this.draft.id, text: this.view.state.doc.toString(), caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop } : null;
+    const run = this.saveChain.then(() => this.saveNow(deliberate, snap));
     this.saveChain = run.catch(() => false);
     return run;
   }
 
-  private async saveNow(deliberate: boolean): Promise<boolean> {
-    if (!this.draft) return false;
-    const draftId = this.draft.id;
-    const text = this.view.state.doc.toString();
-    const sel = this.view.state.selection.main;
+  private async saveNow(deliberate: boolean, snap: { draftId: string; text: string; caret: number; selectionEnd: number; scroll: number } | null): Promise<boolean> {
+    if (!snap) return false;
+    const { draftId, text } = snap;
+    const known = this.draft?.id === draftId ? this.draft : this.drafts.find((d) => d.id === draftId);
+    if (!known) return false;
     const seq = ++this.saveSeq;
     const r = await call<any>("saveDraft", {
-      draftId, text, baseRevision: this.draft.revision, deliberate, viewId: this.host.viewId(),
-      caret: sel.anchor, selectionEnd: sel.head, scroll: this.view.scrollDOM.scrollTop,
+      draftId, text, baseRevision: known.revision, deliberate, viewId: this.host.viewId(),
+      caret: snap.caret, selectionEnd: snap.selectionEnd, scroll: snap.scroll,
     });
     if (!r.ok) {
       this.setStatus("Not saved · your text is still here");
       this.host.toastAction(`Not saved: ${r.error ?? "the app could not store the draft"}. Your text stays in the editor.`, "Retry", () => { this.save(deliberate); });
       return false;
+    }
+    if (r.data) {
+      const i = this.drafts.findIndex((d) => d.id === draftId);
+      if (i >= 0) this.drafts[i] = r.data as DraftView;
     }
     if (seq < this.appliedSeq) return true;
     this.appliedSeq = seq;

@@ -56,7 +56,8 @@ public sealed partial class Coordinator
     public static readonly TimeSpan PlanLifetime = TimeSpan.FromMinutes(15);
 
     private string MissionFingerprint(Mission m) => Hash(string.Join("|", m.Status, m.AccountId, m.Title, m.LastActive.ToUnixTimeMilliseconds(), m.Notes.ExpectedOutcome,
-        string.Join(",", m.Notes.NextSteps), string.Join(",", m.DependsOn.Select(d => d.OnMissionId)),
+        string.Join("\u001f", m.Notes.NextSteps), string.Join("\u001f", m.Notes.Decisions), string.Join("\u001f", m.Notes.CompletionCriteria),
+        string.Join(",", m.DependsOn.Select(d => d.OnMissionId)),
         string.Join(",", Queue.Values.Where(q => q.MissionId == m.Id).OrderBy(q => q.Id, StringComparer.Ordinal).Select(q => q.Id + ":" + q.State + ":" + q.TextHash))));
 
     private long ProjectChangeMark(string projectId) =>
@@ -72,6 +73,7 @@ public sealed partial class Coordinator
     {
         if (Now > e.Plan.ExpiresAt) return "The preview is older than 15 minutes.";
         if (!Projects.TryGetValue(e.Plan.ProjectId, out var p)) return "The project no longer exists.";
+        if (VerifyProjectIdentity(p) is { } moved) return moved;
         var (branch, commit, _) = GitInfo(p.Path);
         if (PlanBinding(p, e.DestAccountId, branch, commit) != e.Binding)
             return "The project, its files, its sessions, the branch or the receiving account changed after the preview.";
@@ -187,7 +189,9 @@ public sealed partial class Coordinator
             var warnings = preview.Warnings.ToList();
             if (tracked) warnings.Add("TASK-IN-PROGRESS.md is tracked by Git. Publishing changes a tracked file; old commits are not erased.");
             if (PathPolicy.IsNetworkOrRemovable(p.Path)) warnings.Add("This project is on a shared or removable drive. Other users may be able to read the handover.");
-            var plan = new HandoverPlan(Ids.New("hov"), projectId, preview.Text, preview.Hash, warnings, preview.Blocked, preview.BlockReason,
+            var notOwner = p.OwnerAccountId is null || missions.Any(m => m.AccountId != p.OwnerAccountId)
+                ? "Only sessions of the account that owns this project now can publish its handover." : null;
+            var plan = new HandoverPlan(Ids.New("hov"), projectId, preview.Text, preview.Hash, warnings, notOwner is not null || preview.Blocked, notOwner ?? preview.BlockReason,
                 HandoverPublisher.CurrentHash(p.Path), missions.Count, 0, 0, [], PathPolicy.IsNetworkOrRemovable(p.Path) ? "Access unknown" : "Anyone with access to the project folder", tracked)
             {
                 Conflicts = preview.Conflicts, Continuations = missions.ToDictionary(m => StableId(m), m => ContinuationPrompt(m.Id)), ExpiresAt = Now + PlanLifetime,
@@ -282,51 +286,65 @@ public sealed partial class Coordinator
             else if (destAccountId is not null && Accounts[destAccountId].VerifiedPrincipal == Accounts[src].VerifiedPrincipal)
                 block = "Both profiles resolve to the same identity.";
             var all = Missions.Values.Where(m => m.ProjectId == projectId && m.AccountId == src && m.Status == MissionStatus.Open).ToList();
-            foreach (var m in all) Hold(m.Id, HoldKinds.Transfer);
             var chosen = all.Where(m => selected.Contains(m.Id)).ToList();
             var left = all.Where(m => !selected.Contains(m.Id)).ToList();
-            var blockedDeps = chosen.SelectMany(m => m.DependsOn.Where(d => left.Any(l => l.Id == d.OnMissionId)).Select(d => $"{StableId(m)} waits for a session left behind · stays paused until you review it")).ToList();
-            var (branch, commit, tracked) = GitInfo(p.Path);
-            var path = Path.Combine(p.Path, HandoverDocument.FileName);
-            var existing = File.Exists(path) ? File.ReadAllText(path) : null;
-            var destLabel = destAccountId is null ? "another AI (outside this workspace)" : Accounts[destAccountId].Alias;
-            var input = new HandoverInput
+            if (block is null && chosen.Count == 0) block = "None of the selected sessions can be transferred. Select at least one open session.";
+            try { return PrepareTransferLocked(p, src, destAccountId, selected, userContentReviewed, choices, block, all, chosen, left); }
+            catch
             {
-                ProjectName = Path.GetFileName(p.Path), ProjectRoot = p.Path,
-                Missions = chosen.Select(m => BuildHandoverMission(m, p, branch, commit, chosen.Select(c => c.Id).ToHashSet())).ToList(),
-                ReadFirst = HandoverDocument.FindReadFirst(p.Path),
-                Dependencies = blockedDeps,
-                OwnershipState = $"Transfer from {Accounts[src].Alias} to {destLabel}",
-                Verified = false, Branch = branch, Commit = commit, HasGit = Directory.Exists(Path.Combine(p.Path, ".git")),
-            };
-            var (bases, _) = HandoverBases(p, existing);
-            var preview = HandoverDocument.BuildTransferEdition(existing, input, userContentReviewed, bases, choices);
-            var busy = Runs.Values.Any(r => r.ProjectId == projectId && r.Busy);
-            var warnings = preview.Warnings.ToList();
-            if (busy) warnings.Add("A session is still writing. Commit waits until it settles.");
-            if (tracked) warnings.Add("TASK-IN-PROGRESS.md is tracked by Git; the recipient and repository history can see it.");
-            warnings.Add("Account separation is application-level. Anyone with project access can read existing files, the handover and Git history.");
-            var xfr = new TransferRecord
-            {
-                ProjectId = projectId, SourceAccountId = src, DestAccountId = destAccountId, Selected = chosen.Select(m => m.Id).ToList(),
-                LeftBehind = left.Select(m => m.Id).ToList(), PreviewHash = preview.Hash, ExpectedFileHash = HandoverPublisher.CurrentHash(p.Path),
-                SourceGeneration = p.OwnerGeneration,
-            };
-            var plan = new HandoverPlan(xfr.Id, projectId, preview.Text, preview.Hash, warnings, block is not null || preview.Blocked, block ?? preview.BlockReason,
-                xfr.ExpectedFileHash, chosen.Count, chosen.Count, left.Count, blockedDeps,
-                PathPolicy.IsNetworkOrRemovable(p.Path) ? "Access unknown" : "Anyone with access to the project folder", tracked)
-            {
-                Conflicts = preview.Conflicts, Continuations = chosen.ToDictionary(m => StableId(m), m => ContinuationPrompt(m.Id)), ExpiresAt = Now + PlanLifetime,
-            };
-            xfr.NewFileHash = preview.Hash;
-            _plans[plan.Id] = new PlanEntry
-            {
-                Plan = plan, Transfer = xfr, MissionIds = selected, DestAccountId = destAccountId, Sections = preview.Sections,
-                Fingerprints = all.ToDictionary(m => m.Id, MissionFingerprint), Binding = PlanBinding(p, destAccountId, branch, commit),
-            };
-            Changed();
-            return plan;
+                if (!_plans.Values.Any(o => o.Transfer?.ProjectId == projectId))
+                    foreach (var m in all) Release(m.Id, HoldKinds.Transfer);
+                throw;
+            }
         }
+    }
+
+    private HandoverPlan PrepareTransferLocked(Project p, string src, string? destAccountId, List<string> selected, bool userContentReviewed, Dictionary<string, string>? choices,
+        string? block, List<Mission> all, List<Mission> chosen, List<Mission> left)
+    {
+        var projectId = p.Id;
+        var blockedDeps = chosen.SelectMany(m => m.DependsOn.Where(d => left.Any(l => l.Id == d.OnMissionId)).Select(d => $"{StableId(m)} waits for a session left behind · stays paused until you review it")).ToList();
+        var (branch, commit, tracked) = GitInfo(p.Path);
+        var path = Path.Combine(p.Path, HandoverDocument.FileName);
+        var existing = File.Exists(path) ? File.ReadAllText(path) : null;
+        var destLabel = destAccountId is null ? "another AI (outside this workspace)" : Accounts[destAccountId].Alias;
+        var input = new HandoverInput
+        {
+            ProjectName = Path.GetFileName(p.Path), ProjectRoot = p.Path,
+            Missions = chosen.Select(m => BuildHandoverMission(m, p, branch, commit, chosen.Select(c => c.Id).ToHashSet())).ToList(),
+            ReadFirst = HandoverDocument.FindReadFirst(p.Path),
+            Dependencies = blockedDeps,
+            OwnershipState = $"Transfer from {Accounts[src].Alias} to {destLabel}",
+            Verified = false, Branch = branch, Commit = commit, HasGit = Directory.Exists(Path.Combine(p.Path, ".git")),
+        };
+        var (bases, _) = HandoverBases(p, existing);
+        var preview = HandoverDocument.BuildTransferEdition(existing, input, userContentReviewed, bases, choices);
+        var busy = Runs.Values.Any(r => r.ProjectId == projectId && r.Busy);
+        var warnings = preview.Warnings.ToList();
+        if (busy) warnings.Add("A session is still writing. Commit waits until it settles.");
+        if (tracked) warnings.Add("TASK-IN-PROGRESS.md is tracked by Git; the recipient and repository history can see it.");
+        warnings.Add("Account separation is application-level. Anyone with project access can read existing files, the handover and Git history.");
+        var xfr = new TransferRecord
+        {
+            ProjectId = projectId, SourceAccountId = src, DestAccountId = destAccountId, Selected = chosen.Select(m => m.Id).ToList(),
+            LeftBehind = left.Select(m => m.Id).ToList(), PreviewHash = preview.Hash, ExpectedFileHash = HandoverPublisher.CurrentHash(p.Path),
+            SourceGeneration = p.OwnerGeneration,
+        };
+        var plan = new HandoverPlan(xfr.Id, projectId, preview.Text, preview.Hash, warnings, block is not null || preview.Blocked, block ?? preview.BlockReason,
+            xfr.ExpectedFileHash, chosen.Count, chosen.Count, left.Count, blockedDeps,
+            PathPolicy.IsNetworkOrRemovable(p.Path) ? "Access unknown" : "Anyone with access to the project folder", tracked)
+        {
+            Conflicts = preview.Conflicts, Continuations = chosen.ToDictionary(m => StableId(m), m => ContinuationPrompt(m.Id)), ExpiresAt = Now + PlanLifetime,
+        };
+        xfr.NewFileHash = preview.Hash;
+        foreach (var m in all) Hold(m.Id, HoldKinds.Transfer);
+        _plans[plan.Id] = new PlanEntry
+        {
+            Plan = plan, Transfer = xfr, MissionIds = selected, DestAccountId = destAccountId, Sections = preview.Sections,
+            Fingerprints = all.ToDictionary(m => m.Id, MissionFingerprint), Binding = PlanBinding(p, destAccountId, branch, commit),
+        };
+        Changed();
+        return plan;
     }
 
     public OpResult CancelTransfer(string planId)
@@ -334,11 +352,16 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (_plans.TryGetValue(planId, out var c) && c.Committing) return OpResult.Fail("The transfer is already being committed and cannot be cancelled now.");
-            if (_plans.Remove(planId, out var e) && e.Transfer is { } x && !_plans.Values.Any(o => o.Transfer?.ProjectId == x.ProjectId))
-                foreach (var id in e.Fingerprints.Keys) Release(id, HoldKinds.Transfer);
+            DropTransferPlan(planId);
         }
         Changed();
         return OpResult.Success();
+    }
+
+    private void DropTransferPlan(string planId)
+    {
+        if (_plans.Remove(planId, out var e) && e.Transfer is { } x && !_plans.Values.Any(o => o.Transfer?.ProjectId == x.ProjectId))
+            foreach (var id in e.Fingerprints.Keys) Release(id, HoldKinds.Transfer);
     }
 
     public async Task<OpResult> CommitTransfer(string planId, string approvedHash, bool resumeSelected, bool resumeRemainingOnReturn)
@@ -351,7 +374,8 @@ public sealed partial class Coordinator
             if (entry.Committing) return OpResult.Fail("This transfer is already being committed.");
             if (entry.Plan.Blocked) return OpResult.Fail(entry.Plan.BlockReason ?? "Transfer blocked.");
             if (entry.Plan.Hash != approvedHash) return OpResult.Fail("The previewed content changed. Review again.");
-            if (PlanDrift(entry, missions: true) is { } drift) { _plans.Remove(planId); return ReviewAgain(drift); }
+            if (PlanDrift(entry, missions: true) is { } drift) { DropTransferPlan(planId); return ReviewAgain(drift); }
+            if (entry.Transfer.Selected.Count == 0) return OpResult.Fail("Select at least one open session. Nothing was transferred.");
             x = entry.Transfer;
             var p = Projects[x.ProjectId];
             if (p.OwnerGeneration != x.SourceGeneration || p.OwnerAccountId != x.SourceAccountId) return OpResult.Fail("Ownership changed during review. Prepare again.");
@@ -408,68 +432,96 @@ public sealed partial class Coordinator
             Db.Put("transfer", x.Id, x.SourceAccountId, x);
             Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
 
-            Db.InTransaction(() => {
-            p.OwnerGeneration++;
-            x.CommittedGeneration = p.OwnerGeneration;
-            p.Grants.Clear();
-            if (x.DestAccountId is null)
+            var projectBefore = Json.Clone(p);
+            var missionsBefore = x.Selected.Concat(x.LeftBehind).Where(Missions.ContainsKey).ToDictionary(id => id, id => Json.Clone(Missions[id]));
+            var missionIdsBefore = Missions.Keys.ToHashSet();
+            var queueBefore = Queue.Keys.ToHashSet();
+            var wsBefore = x.DestAccountId is not null && Workspaces.TryGetValue(x.DestAccountId, out var w0) ? Json.Clone(w0) : null;
+            try
             {
-                p.TransferState = "ExternalOwner";
-                p.ExternalOwnerNote = "Handed over to another AI";
-            }
-            else p.OwnerAccountId = x.DestAccountId;
-            SaveProject(p);
-            RestartCaptureLocked(p.Id);
-
-            foreach (var id in x.Selected)
-            {
-                var src = Missions[id];
-                src.Status = x.DestAccountId is null ? MissionStatus.HandedOver : MissionStatus.Transferred;
-                src.Holds.Remove(HoldKinds.Transfer);
-                src.Holds.Add(HoldKinds.Ownership);
-                SaveMission(src);
-                if (x.DestAccountId is null) continue;
-                var ws = Workspace(x.DestAccountId);
-                var recv = new Mission
+                Db.InTransaction(() => {
+                p.OwnerGeneration++;
+                x.CommittedGeneration = p.OwnerGeneration;
+                p.Grants.Clear();
+                if (x.DestAccountId is null)
                 {
-                    AccountId = x.DestAccountId, ProjectId = p.Id, Title = src.Title, TitleManual = true, Priority = src.Priority,
-                    Mode = PermissionMode.Project, TransferredFromMissionId = src.Id, TabNumber = ws.NextTabNumber++,
-                    ReceiveText = ContinuationPrompt(src.Id), AutoResumeOnReset = src.AutoResumeOnReset,
-                };
-                if (!x.ResumeSelected) recv.Holds.Add(HoldKinds.ManualPause);
-                SaveMission(recv);
-                OpenViewLocked(recv, ViewRole.Controller, activate: false);
-                SaveWorkspace(ws);
-                x.Received[src.Id] = recv.Id;
-                var q = new QueueItem
-                {
-                    MissionId = recv.Id, ProtectedText = P(x.DestAccountId, recv.ReceiveText!), TextHash = Hash(recv.ReceiveText!),
-                    Order = 1, Origin = "transfer", State = QueueState.Approved,
-                };
-                Queue[q.Id] = q;
-                SaveQueue(q);
-            }
-            if (x.DestAccountId is not null)
-                foreach (var (srcId, recvId) in x.Received)
-                {
-                    var recv = Missions[recvId];
-                    recv.DependsOn = Dependencies.Remap(Missions[srcId], x.Received);
-                    Dependencies.Reevaluate(recv, Missions);
-                    SaveMission(recv);
+                    p.TransferState = "ExternalOwner";
+                    p.ExternalOwnerNote = "Handed over to another AI";
                 }
-            foreach (var id in x.LeftBehind)
-            {
-                var m = Missions[id];
-                m.Holds.Remove(HoldKinds.Transfer);
-                m.Holds.Add(HoldKinds.Ownership);
-                SaveMission(m);
+                else p.OwnerAccountId = x.DestAccountId;
+                SaveProject(p);
+                RestartCaptureLocked(p.Id);
+
+                foreach (var id in x.Selected)
+                {
+                    var src = Missions[id];
+                    src.Status = x.DestAccountId is null ? MissionStatus.HandedOver : MissionStatus.Transferred;
+                    src.Holds.Remove(HoldKinds.Transfer);
+                    src.Holds.Add(HoldKinds.Ownership);
+                    SaveMission(src);
+                    if (x.DestAccountId is null) continue;
+                    var ws = Workspace(x.DestAccountId);
+                    var recv = new Mission
+                    {
+                        AccountId = x.DestAccountId, ProjectId = p.Id, Title = src.Title, TitleManual = true, Priority = src.Priority,
+                        Mode = PermissionMode.Project, TransferredFromMissionId = src.Id, TabNumber = ws.NextTabNumber++,
+                        ReceiveText = ContinuationPrompt(src.Id), AutoResumeOnReset = src.AutoResumeOnReset,
+                    };
+                    if (!x.ResumeSelected) recv.Holds.Add(HoldKinds.ManualPause);
+                    SaveMission(recv);
+                    OpenViewLocked(recv, ViewRole.Controller, activate: false);
+                    SaveWorkspace(ws);
+                    x.Received[src.Id] = recv.Id;
+                    var q = new QueueItem
+                    {
+                        MissionId = recv.Id, ProtectedText = P(x.DestAccountId, recv.ReceiveText!), TextHash = Hash(recv.ReceiveText!),
+                        Order = 1, Origin = "transfer", State = QueueState.Approved,
+                    };
+                    Queue[q.Id] = q;
+                    SaveQueue(q);
+                }
+                if (x.DestAccountId is not null)
+                    foreach (var (srcId, recvId) in x.Received)
+                    {
+                        var recv = Missions[recvId];
+                        recv.DependsOn = Dependencies.Remap(Missions[srcId], x.Received);
+                        Dependencies.Reevaluate(recv, Missions);
+                        SaveMission(recv);
+                    }
+                foreach (var id in x.LeftBehind)
+                {
+                    var m = Missions[id];
+                    m.Holds.Remove(HoldKinds.Transfer);
+                    m.Holds.Add(HoldKinds.Ownership);
+                    SaveMission(m);
+                }
+                x.Stage = "committed";
+                Db.Put("transfer", x.Id, x.SourceAccountId, x);
+                Db.Put("handover-base", p.Id, p.OwnerAccountId, entry.Sections);
+                Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
+                if (FailTransferAt == "transaction") throw new IOException("Injected failure inside the commit transaction");
+                });
             }
-            x.Stage = "committed";
-            Db.Put("transfer", x.Id, x.SourceAccountId, x);
-            Db.Put("handover-base", p.Id, p.OwnerAccountId, entry.Sections);
-            Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
-            if (FailTransferAt == "transaction") throw new IOException("Injected failure inside the commit transaction");
-            });
+            catch
+            {
+                CopyInto(p, projectBefore);
+                foreach (var (id, before) in missionsBefore) CopyInto(Missions[id], before);
+                foreach (var id in Missions.Keys.Except(missionIdsBefore).ToList()) Missions.Remove(id);
+                foreach (var id in Queue.Keys.Except(queueBefore).ToList()) Queue.Remove(id);
+                if (x.DestAccountId is not null)
+                {
+                    if (wsBefore is null) Workspaces.Remove(x.DestAccountId);
+                    else if (Workspaces.TryGetValue(x.DestAccountId, out var ws)) CopyInto(ws, wsBefore);
+                }
+                x.Received.Clear();
+                x.CommittedGeneration = 0;
+                x.Stage = "published";
+                _plans.Remove(planId);
+                RestartCaptureLocked(p.Id);
+                try { ReconcileTransfer(x); } catch { }
+                Changed();
+                throw;
+            }
             _plans.Remove(planId);
             AddNotice(new Notice
             {
@@ -502,6 +554,8 @@ public sealed partial class Coordinator
             if (_plans.Values.Any(e => e.Plan.ProjectId == projectId && e.Committing)
                 || Db.All<TransferRecord>("transfer").Any(t => t.ProjectId == projectId && t.Stage is "prepared" or "publishing" or "published"))
                 return OpResult.Fail("A transfer of this project is being committed or needs review. Finish or review it first.");
+            var review = Db.All<TransferRecord>("transfer").Where(t => t.ProjectId == projectId && t.Stage == "review").OrderByDescending(t => t.Created).FirstOrDefault();
+            if (review is not null) return KeepAfterInterruptedTransfer(p, review, toAccountId);
             x = Db.All<TransferRecord>("transfer").Where(t => t.ProjectId == projectId && t.Stage == "committed").OrderByDescending(t => t.Created).FirstOrDefault();
             if (ReclaimProblem(p, x, toAccountId) is { } problem) return OpResult.Fail(problem);
             previousOwner = p.OwnerAccountId;
@@ -556,6 +610,30 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
+    private OpResult KeepAfterInterruptedTransfer(Project p, TransferRecord x, string toAccountId)
+    {
+        if (toAccountId != x.SourceAccountId || p.OwnerAccountId != toAccountId || p.OwnerGeneration != x.SourceGeneration)
+            return OpResult.Fail("Only the account that started this transfer can review it.");
+        foreach (var id in x.Selected.Concat(x.LeftBehind))
+        {
+            Release(id, HoldKinds.Transfer);
+            if (!RestoreReviewPending(id)) Release(id, HoldKinds.Review);
+        }
+        x.Stage = "returned";
+        x.Recovered.Add($"{Now:O} kept-by-source");
+        Db.Put("transfer", x.Id, x.SourceAccountId, x);
+        Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
+        foreach (var n in Notices.Values.Where(n => n.GroupKey == "xfr-recover-" + x.Id && !n.Resolved).ToList()) { n.Resolved = true; SaveNotice(n); }
+        AddNotice(new Notice
+        {
+            AccountId = toAccountId, Kind = "info", GroupKey = "xfr-kept-" + x.Id,
+            Headline = "Transfer cancelled", Sentence = "The project stays with this account and its sessions continue. TASK-IN-PROGRESS.md was left as saved.",
+        });
+        LogEvent("transfer-kept", toAccountId, null, null, new { x.Id });
+        Changed();
+        return OpResult.Success();
+    }
+
     private static string? ReclaimProblem(Project p, TransferRecord? x, string toAccountId)
     {
         if (p.TransferState == "ExternalOwner")
@@ -571,48 +649,52 @@ public sealed partial class Coordinator
 
     internal void ReconcileTransfers()
     {
-        foreach (var x in Db.All<TransferRecord>("transfer").Where(t => t.Stage is "prepared" or "publishing" or "published" or "failed"))
+        foreach (var x in Db.All<TransferRecord>("transfer").Where(t => t.Stage is "prepared" or "publishing" or "published" or "failed")) ReconcileTransfer(x);
+        var reviewing = Db.All<TransferRecord>("transfer").Where(t => t.Stage == "review").SelectMany(t => t.Selected.Concat(t.LeftBehind)).ToHashSet();
+        foreach (var m in Missions.Values.Where(m => m.Holds.Contains(HoldKinds.Transfer) && !reviewing.Contains(m.Id)).ToList()) Release(m.Id, HoldKinds.Transfer);
+    }
+
+    private void ReconcileTransfer(TransferRecord x)
+    {
+        if (!Projects.TryGetValue(x.ProjectId, out var p)) return;
+        var involved = x.Selected.Concat(x.LeftBehind).Where(Missions.ContainsKey).ToList();
+        var file = HandoverPublisher.CurrentHash(p.Path);
+        var committed = p.OwnerGeneration != x.SourceGeneration;
+        string outcome;
+        if (committed)
         {
-            if (!Projects.TryGetValue(x.ProjectId, out var p)) continue;
-            var involved = x.Selected.Concat(x.LeftBehind).Where(Missions.ContainsKey).ToList();
-            var file = HandoverPublisher.CurrentHash(p.Path);
-            var committed = p.OwnerGeneration != x.SourceGeneration;
-            string outcome;
-            if (committed)
-            {
-                outcome = "committed";
-                x.Stage = "committed";
-            }
-            else if (x.Stage == "failed" || file == x.ExpectedFileHash)
-            {
-                outcome = "not-published";
-                foreach (var id in involved) Release(id, HoldKinds.Transfer);
-                x.Stage = "aborted";
-                AddNotice(new Notice
-                {
-                    AccountId = x.SourceAccountId, Kind = "info", GroupKey = "xfr-recover-" + x.Id,
-                    Headline = "Transfer did not happen", Sentence = "The app closed before the handover was saved. Ownership and sessions are unchanged; prepare the transfer again if you still want it.",
-                });
-            }
-            else
-            {
-                outcome = file == x.NewFileHash ? "published-not-committed" : "file-changed";
-                foreach (var id in involved) Hold(id, HoldKinds.Review);
-                x.Stage = "review";
-                AddNotice(new Notice
-                {
-                    AccountId = x.SourceAccountId, Kind = "safety", Actionable = true, GroupKey = "xfr-recover-" + x.Id,
-                    Headline = "Transfer interrupted",
-                    Sentence = outcome == "published-not-committed"
-                        ? "The handover file was saved but ownership did not change. Nothing runs until you review: keep working here (Reclaim) or prepare the transfer again."
-                        : "TASK-IN-PROGRESS.md does not match the old or the new version; it was left as it is. A backup of the old version is in the app's private storage. Review before continuing.",
-                    ActionLabel = "Review", Action = "reclaim:" + p.Id,
-                });
-            }
-            x.Recovered.Add($"{Now:O} {outcome}");
-            Db.Put("transfer", x.Id, x.SourceAccountId, x);
-            Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
-            LogEvent("transfer-recovered", x.SourceAccountId, null, null, new { x.Id, outcome });
+            outcome = "committed";
+            x.Stage = "committed";
         }
+        else if (x.Stage == "failed" || file == x.ExpectedFileHash)
+        {
+            outcome = "not-published";
+            foreach (var id in involved) Release(id, HoldKinds.Transfer);
+            x.Stage = "aborted";
+            AddNotice(new Notice
+            {
+                AccountId = x.SourceAccountId, Kind = "info", GroupKey = "xfr-recover-" + x.Id,
+                Headline = "Transfer did not happen", Sentence = "The app closed before the handover was saved. Ownership and sessions are unchanged; prepare the transfer again if you still want it.",
+            });
+        }
+        else
+        {
+            outcome = file == x.NewFileHash ? "published-not-committed" : "file-changed";
+            foreach (var id in involved) Hold(id, HoldKinds.Review);
+            x.Stage = "review";
+            AddNotice(new Notice
+            {
+                AccountId = x.SourceAccountId, Kind = "safety", Actionable = true, GroupKey = "xfr-recover-" + x.Id,
+                Headline = "Transfer interrupted",
+                Sentence = outcome == "published-not-committed"
+                    ? "The handover file was saved but ownership did not change. Nothing runs until you review: keep working here (Reclaim) or prepare the transfer again."
+                    : "TASK-IN-PROGRESS.md does not match the old or the new version; it was left as it is. A backup of the old version is in the app's private storage. Review before continuing.",
+                ActionLabel = "Review", Action = "reclaim:" + p.Id,
+            });
+        }
+        x.Recovered.Add($"{Now:O} {outcome}");
+        Db.Put("transfer", x.Id, x.SourceAccountId, x);
+        Db.Exec("UPDATE journal SET state=$s, updated=$u WHERE id=$i", ("$s", x.Stage), ("$u", Now.ToUnixTimeMilliseconds()), ("$i", x.Id));
+        LogEvent("transfer-recovered", x.SourceAccountId, null, null, new { x.Id, outcome });
     }
 }

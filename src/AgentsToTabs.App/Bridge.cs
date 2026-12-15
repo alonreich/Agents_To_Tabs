@@ -133,23 +133,26 @@ public sealed class Bridge : IDisposable
         Post(new { t = "change", change = c });
     });
 
-    private readonly Dictionary<string, TaskCompletionSource> _flushes = new();
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _flushes = new();
 
-    public async Task FlushDraftsAsync(TimeSpan timeout)
+    public async Task<bool> FlushDraftsAsync(TimeSpan timeout)
     {
         var token = Guid.NewGuid().ToString("N");
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_flushes) _flushes[token] = tcs;
         Post(new { t = "flushDrafts", token });
-        await Task.WhenAny(tcs.Task, Task.Delay(timeout));
+        var done = await Task.WhenAny(tcs.Task, Task.Delay(timeout));
         lock (_flushes) _flushes.Remove(token);
+        return done != tcs.Task || tcs.Task.Result;
     }
 
-    private Task FlushBeforeSwitchAsync() => _isMain ? FlushDraftsAsync(TimeSpan.FromSeconds(3)) : Task.CompletedTask;
+    private Task<bool> FlushBeforeSwitchAsync() => _isMain ? FlushDraftsAsync(TimeSpan.FromSeconds(3)) : Task.FromResult(true);
 
-    private void FlushAcknowledged(string token)
+    private const string UnsavedDraftsMessage = "A draft could not be saved. Your text is still in the editor. Try again once saving works; nothing was switched.";
+
+    private void FlushAcknowledged(string token, bool ok)
     {
-        lock (_flushes) if (_flushes.Remove(token, out var t)) t.TrySetResult();
+        lock (_flushes) if (_flushes.Remove(token, out var t)) t.TrySetResult(ok);
     }
 
     public void Post(object message)
@@ -248,7 +251,8 @@ public sealed class Bridge : IDisposable
         var acc = _isMain ? _c.ActiveAccountId : BoundAccountId ?? _c.ActiveAccountId;
         if (acc is null) return name.StartsWith("accounts.") || name.StartsWith("onboarding") || name.StartsWith("components") || name.StartsWith("settings") || name is "pickFolder" or "openExternal" or "hide" or "exit" ? null : "Add an account first.";
         foreach (var (arg, kind) in Owned)
-            if (SN(a, arg) is { Length: > 0 } id && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
+            if (SN(a, arg) is { Length: > 0 } id && !(name == "removeWait" && arg == "onMissionId" && id.StartsWith(Dependencies.LeftBehind + "-", StringComparison.Ordinal))
+                && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
         if (L(a, "changeId") is var ch && ch != 0 && !_c.BelongsTo(acc, "change", ch.ToString())) return "This change belongs to another account or expired.";
         if (!Coordinator.MissionMutations.Contains(name)) return null;
         var target = _c.MissionOf(SN(a, "missionId"), SN(a, "draftId"), SN(a, "queueId"), a.TryGetProperty("changeId", out var chProp) && chProp.TryGetInt64(out var chId) ? chId : null, SN(a, "checkpointId"));
@@ -304,7 +308,7 @@ public sealed class Bridge : IDisposable
                 var switched = false;
                 if (target != _c.ActiveAccountId)
                 {
-                    await FlushBeforeSwitchAsync();
+                    if (!await FlushBeforeSwitchAsync()) return OpResult.Fail(UnsavedDraftsMessage);
                     var swr = _c.SwitchAccount(target);
                     if (!swr.Ok) return swr;
                     switched = true;
@@ -371,7 +375,7 @@ public sealed class Bridge : IDisposable
             case "openNpp": return _c.OpenInNotepadPlusPlus(S(a, "draftId"));
             case "resolveConflict": return _c.ResolveDraftConflict(S(a, "draftId"), S(a, "text"));
             case "draftConflict": return _c.DraftConflictParts(S(a, "draftId"));
-            case "drafts.flushed": FlushAcknowledged(S(a, "token")); return OpResult.Success();
+            case "drafts.flushed": FlushAcknowledged(S(a, "token"), BN(a, "ok") ?? true); return OpResult.Success();
             case "submit": return _c.Submit(S(a, "viewId"), L(a, "leaseGen"), S(a, "text"), SN(a, "draftId"), B(a, "correction"), SL(a, "attachments"));
             case "attach.add": return _c.AddAttachment(S(a, "missionId"), SN(a, "data"));
             case "editQueued": return _c.EditQueued(S(a, "queueId"), S(a, "text"));
@@ -452,7 +456,7 @@ public sealed class Bridge : IDisposable
                 if (E(a, "kind", AccountKind.Subscription) == AccountKind.ApiKey && Coordinator.ApiKeyProblem(SN(a, "apiKey")) is { } keyProblem) return OpResult.Fail(keyProblem);
                 return _c.AddAccount(E(a, "kind", AccountKind.Subscription), S(a, "alias"), SN(a, "apiKey"));
             case "accounts.switch":
-                if (S(a, "accountId") != _c.ActiveAccountId) await FlushBeforeSwitchAsync();
+                if (S(a, "accountId") != _c.ActiveAccountId && !await FlushBeforeSwitchAsync()) return OpResult.Fail(UnsavedDraftsMessage);
                 var sw = _c.SwitchAccount(S(a, "accountId"));
                 if (sw.Ok && _owner is MainWindow mw) await mw.OnAccountSwitched();
                 return sw;

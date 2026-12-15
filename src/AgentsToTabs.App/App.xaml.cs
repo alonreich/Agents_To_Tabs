@@ -196,7 +196,18 @@ public partial class App : Application
         ExitRequested = true;
         ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
         ApplyRestartRegistration(false);
-        if (MainWin is not null) { try { await MainWin.FlushDraftsAsync(); } catch (Exception ex) { Log("flush", ex); } }
+        if (MainWin is not null)
+        {
+            var saved = true;
+            try { saved = await MainWin.FlushDraftsAsync(); } catch (Exception ex) { Log("flush", ex); }
+            if (!saved && MessageBox.Show(MainWin, "A draft could not be saved. If you exit now, the text typed since its last save is lost.\n\nExit anyway?", "Agents To Tabs",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            {
+                ExitRequested = false;
+                ShowMain();
+                return;
+            }
+        }
         MainWin?.ShowExiting();
         try { await Coordinator.ShutdownAsync(); } catch (Exception ex) { Log("exit", ex); }
         _activationCts?.Cancel();

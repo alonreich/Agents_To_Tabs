@@ -112,7 +112,7 @@ public sealed class Retention
         expired += _db.Exec("DELETE FROM changes WHERE at<=$c", ("$c", cutoff));
         _db.Exec("""
             DELETE FROM draft_revs WHERE expires<=$n
-              AND rev <> (SELECT MAX(r2.rev) FROM draft_revs r2 WHERE r2.draft_id = draft_revs.draft_id AND r2.deliberate = 1)
+              AND rev <> COALESCE((SELECT MAX(r2.rev) FROM draft_revs r2 WHERE r2.draft_id = draft_revs.draft_id AND r2.deliberate = 1), -1)
               AND rev <> (SELECT MAX(r3.rev) FROM draft_revs r3 WHERE r3.draft_id = draft_revs.draft_id)
             """, ("$n", nowMs));
         _db.Exec("DELETE FROM events WHERE expires<=$n", ("$n", nowMs));

@@ -80,6 +80,7 @@ public sealed partial class Coordinator
             if (c is null || !Projects.TryGetValue(c.ProjectId, out p!)) return ("This checkpoint no longer exists.", []);
             if (p.OwnerAccountId != c.AccountId || p.OwnerGeneration != c.OwnerGeneration) return ("Ownership changed since this checkpoint. Restore is disabled.", []);
             if (CheckpointExpired(c)) return ($"This checkpoint expired on {c.Expires.ToLocalTime():g}. Its saved versions are no longer kept.", []);
+            if (VerifyProjectIdentity(p) is { } moved) return (moved, []);
         }
         var items = new List<CheckpointPreview>();
         foreach (var f in c.Files)

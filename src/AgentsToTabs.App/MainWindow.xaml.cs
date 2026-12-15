@@ -64,7 +64,7 @@ public partial class MainWindow : Window
 
     public void Send(object message) => Dispatcher.BeginInvoke(() => _bridge?.Post(message));
 
-    public Task FlushDraftsAsync() => _bridge?.FlushDraftsAsync(TimeSpan.FromSeconds(3)) ?? Task.CompletedTask;
+    public Task<bool> FlushDraftsAsync() => _bridge?.FlushDraftsAsync(TimeSpan.FromSeconds(3)) ?? Task.FromResult(true);
 
     public void TrackChild(Window w)
     {

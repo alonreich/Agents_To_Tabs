@@ -207,6 +207,11 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     if (!it.canResume && !(copy && it.kind === "external")) { toast(it.note ?? "This session cannot be resumed here.", "failure"); return; }
     if (it.accountId !== S.activeAccountId && !(await confirmOtherAccount(it))) return;
     if (filter === "archived" && it.kind === "mission") {
+      if (it.accountId !== S.activeAccountId) {
+        const sw = await call("accounts.switch", { accountId: it.accountId });
+        if (!sw.ok) { toast(sw.error ?? "Could not switch accounts", "failure"); return; }
+        S.activeAccountId = it.accountId;
+      }
       const x = await call("reopenMission", { missionId: it.id });
       if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
     }

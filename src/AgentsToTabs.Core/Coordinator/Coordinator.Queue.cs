@@ -33,7 +33,11 @@ public sealed partial class Coordinator
             if (string.IsNullOrWhiteSpace(text) && attachments is { Count: > 0 }) text = attachments.Count == 1 ? "Here is an image." : $"Here are {attachments.Count} images.";
             if (string.IsNullOrWhiteSpace(text)) return OpResult.Fail("Nothing to send.");
             if (draftId is not null && Queue.Values.FirstOrDefault(q => q.DraftId == draftId) is { } already)
-                return already.MissionId == m.Id ? OpResult.Success(already.Id, "Already queued · this draft was sent once") : OpResult.Fail("This draft belongs to another session.");
+            {
+                if (already.MissionId != m.Id) return OpResult.Fail("This draft belongs to another session.");
+                return already.TextHash == Hash(text) ? OpResult.Success(already.Id, "Already queued · this draft was sent once")
+                    : OpResult.Fail("This draft was already sent, so the new text was not sent. Write it in a new message.");
+            }
             Draft? sourceDraft = null;
             if (draftId is not null)
             {
@@ -54,8 +58,13 @@ public sealed partial class Coordinator
                 Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
             };
             if (item.Priority) item.Order = Queue.Values.Where(q => q.MissionId == m.Id).Select(q => q.Order).DefaultIfEmpty(1).Min() - 1;
+            try { SaveQueue(item); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                LogEvent("submit-save-failed", m.AccountId, m.Id, null, new { error = e.GetType().Name });
+                return OpResult.Fail("The message could not be saved. Nothing was sent. Try again.");
+            }
             Queue[item.Id] = item;
-            SaveQueue(item);
             if (sourceDraft is not null) FreezeDraftAfterSend(sourceDraft);
             if (item.Priority) { m.StopEditDraftId = null; SaveMission(m); }
             if (run is null && m.Started == false && !m.Holds.Any()) {  }
@@ -84,8 +93,10 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Queue.TryGetValue(queueId, out var q)) return OpResult.Fail("Unknown item.");
+            if (string.IsNullOrWhiteSpace(newText)) return OpResult.Fail("The message cannot be empty. Cancel it instead if you no longer want to send it.");
+            if (HasConflictMarkers(newText)) return OpResult.Fail("Not saved: the text still has conflict markers (<<<<<<< and >>>>>>>). Resolve them first.");
             var acc = MissionAccount(q.MissionId)!;
-            try { QueueMachine.Revise(q, Protector.ProtectString(DraftScope(acc), newText), Hash(newText)); }
+            try { QueueMachine.Revise(q, Protector.ProtectString(DraftScope(acc), newText.TrimEnd()), Hash(newText)); }
             catch (InvalidOperationException e) { return OpResult.Fail(e.Message); }
             SaveQueue(q);
         }
@@ -120,6 +131,7 @@ public sealed partial class Coordinator
             {
                 MissionId = q.MissionId, ProtectedText = q.ProtectedText, TextHash = q.TextHash, Order = q.Order, Origin = q.Origin,
                 Priority = q.Priority, SupersedesId = q.Id, State = QueueState.Approved,
+                Attachments = q.Attachments is { Count: > 0 } ? [.. q.Attachments] : null,
             };
             Queue[copy.Id] = copy;
             SaveQueue(copy);
@@ -160,6 +172,7 @@ public sealed partial class Coordinator
                     {
                         MissionId = q.MissionId, ProtectedText = q.ProtectedText, TextHash = q.TextHash, Order = q.Order,
                         Origin = "resend", SupersedesId = q.Id, State = QueueState.Approved,
+                        Attachments = q.Attachments is { Count: > 0 } ? [.. q.Attachments] : null,
                     };
                     Queue[copy.Id] = copy;
                     SaveQueue(copy);
@@ -228,6 +241,18 @@ public sealed partial class Coordinator
             if (run.Worker?.TerminalLineDirty == true) return OpResult.Fail("Text is still typed at the Claude prompt. Clear it in the terminal first.");
             run.StopUnconfirmed = false;
             run.PendingQuestion = null;
+            if (run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && QueueMachine.IsInFlight(q.State))
+            {
+                if (q.State == QueueState.DispatchAttempted)
+                {
+                    QueueMachine.Transition(q, QueueState.DeliveryUncertain, Actor.Recovery, "Stopped by you before Claude confirmed this message");
+                    Hold(q.MissionId, HoldKinds.DeliveryUncertain);
+                }
+                else QueueMachine.Transition(q, QueueState.Interrupted, Actor.User, "Stopped by you");
+                SaveQueue(q);
+            }
+            run.OutstandingOpId = null;
+            run.ActivePromptId = null;
             if (run.State == RunState.Stopping) SetRunState(run, RunState.Ready);
             LogEvent("stop-confirmed-by-user", run.AccountId, run.MissionId, run.RunId, new { });
         }
@@ -334,6 +359,9 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
+            if (RestoreReviewPending(missionId)) return OpResult.Fail("A restore in this project was interrupted. Choose Finish or Undo for it first.");
+            if (Db.All<TransferRecord>("transfer").Any(t => t.Stage == "review" && (t.Selected.Contains(missionId) || t.LeftBehind.Contains(missionId))))
+                return OpResult.Fail("A transfer of this project was interrupted. Review it first.");
             Release(missionId, HoldKinds.Review);
             if (RunFor(missionId) is { } r) r.IdentityProblem = null;
         }
@@ -728,9 +756,12 @@ public sealed partial class Coordinator
 
     internal static TimeSpan AutoStartBackoff(int failures) => TimeSpan.FromMinutes(Math.Min(16, 2 << Math.Max(0, failures - 1)));
 
+    private bool CorrectionFirst(Mission m) =>
+        Queue.Values.Where(q => q.MissionId == m.Id && q.State == QueueState.Approved).OrderBy(q => q.Order).FirstOrDefault() is { Priority: true };
+
     private string? AutoStartProblem(Mission m)
     {
-        if (m.Holds.Count > 0) return "held";
+        if (m.Holds.Any(h => !(h == HoldKinds.StopEdit && CorrectionFirst(m)))) return "held";
         if (_autoStartAttempts.TryGetValue(m.Id, out var at) && Now < at.NotBefore) return "waiting to retry";
         if (!Queue.Values.Any(q => q.MissionId == m.Id && q.State == QueueState.Approved)) return "nothing queued";
         var p = Projects[m.ProjectId];

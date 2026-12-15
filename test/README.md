@@ -2,7 +2,8 @@
 
 | Suite | Location | What it covers |
 |---|---|---|
-| Core (xUnit) | `test\AgentsToTabs.Tests\` | Domain rules, storage, coordinator flows, snapshot privacy. `AuditRegressionTests` holds the 15 checks from the implementation audit kit (all failed on the audited code); `AuditFollowUpTests` holds the matching positive cases and the checks added with the fixes. `LiveTests` are reported as skipped unless `AGENTSTOTABS_LIVE=1`. |
+| Core (xUnit) | `test\AgentsToTabs.Tests\` | Domain rules, storage, coordinator flows, snapshot privacy. `AuditRegressionTests` holds the 15 checks from the implementation audit kit (all failed on the audited code); `AuditFollowUpTests` holds the matching positive cases and the checks added with the fixes. `R3RegressionTests` holds one check per defect of the third QA round (folder identity, transfer rollback, queue, restore, capture limits, drafts). `LiveTests` are reported as skipped unless `AGENTSTOTABS_LIVE=1`. |
+| Editor checks | `test\ui\editor_checks.mjs` | Node's test runner on the bundled `web/src/main.ts` with simulated DOM and WebView messages: draft switching and closing keep typed text, failed saves block flush acknowledgement, restoring another account's removed session, `/permissions` in simple view. |
 | Renderer checks | `test\ui\renderer_checks.py` | The real bundled page in headless Edge with a mocked host: weekly label, newest change reachable with 401 changes, note and checkbox kept across a refresh, Send/Queue visible at 1200×800, 800×580 and 560×420, host tab selection adopted, no tab change behind an open dialog. |
 
 A failing audit regression marks a still-open defect. Its assertion states the intended behavior: fix the cause, never weaken, skip or delete it.
@@ -10,9 +11,9 @@ A failing audit regression marks a still-open defect. Its assertion states the i
 ## Run
 
 ```powershell
-.\test\run-tests.cmd                      # both suites, Debug
+.\test\run-tests.cmd                      # all suites, Debug
 .\test\run-tests.cmd -Configuration Release
-.\test\run-tests.cmd -SkipUi              # core suite only
+.\test\run-tests.cmd -SkipUi              # core suite only (no renderer or editor checks)
 .\test\run-tests.ps1 -Filter "FullyQualifiedName~AuditRegressionTests|FullyQualifiedName~AuditFollowUpTests"
 dotnet test test\AgentsToTabs.Tests        # core suite only, no transcript
 ```

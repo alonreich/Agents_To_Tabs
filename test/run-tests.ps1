@@ -47,6 +47,13 @@ if (-not $SkipUi) {
     }
     Add-Content -Path $s.Log -Encoding utf8 -Value "[$(Get-Date -Format o)] END $name exit=$code"
     if ($code -ne 0) { $failed++; Write-Host "FAILED: $name (see $($s.Log))" -ForegroundColor Red } else { Write-Host "PASSED: $name" -ForegroundColor Green }
+
+    $name = 'EditorChecks'
+    $s = Start-SuiteLog $name
+    & node --test --test-reporter=spec (Join-Path $PSScriptRoot 'ui\editor_checks.mjs') 2>&1 | ForEach-Object { Write-SuiteLine $s.Log $_ }
+    $code = $LASTEXITCODE
+    Add-Content -Path $s.Log -Encoding utf8 -Value "[$(Get-Date -Format o)] END $name exit=$code"
+    if ($code -ne 0) { $failed++; Write-Host "FAILED: $name (see $($s.Log))" -ForegroundColor Red } else { Write-Host "PASSED: $name" -ForegroundColor Green }
 }
 
 exit $failed

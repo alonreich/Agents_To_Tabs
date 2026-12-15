@@ -67,11 +67,13 @@ public static class UsageEvaluator
         foreach (var d in mine.Where(d => d.State != UsageDecisionState.Cleared))
         {
             if (ev.Stale || d.ResetAt is null || obs.ObservedAt <= d.ResetAt) continue;
+            var fiveHourFresh = obs.FiveHourPct is not null && (obs.FiveHourSeenAt ?? obs.ObservedAt) > d.ResetAt;
+            var weeklyFresh = obs.WeeklyPct is not null && (obs.WeeklySeenAt ?? obs.ObservedAt) > d.ResetAt;
             var freshEnough = d.Kind switch
             {
-                "5h" => obs.FiveHourSeenAt is null || obs.FiveHourSeenAt > d.ResetAt,
-                "week" => obs.WeeklySeenAt is null || obs.WeeklySeenAt > d.ResetAt,
-                _ => (obs.FiveHourSeenAt is null || obs.FiveHourSeenAt > d.ResetAt) && (obs.WeeklySeenAt is null || obs.WeeklySeenAt > d.ResetAt),
+                "5h" => fiveHourFresh,
+                "week" => weeklyFresh,
+                _ => fiveHourFresh && weeklyFresh,
             };
             if (!freshEnough) continue;
             var currentPct = d.Kind switch { "5h" => obs.FiveHourPct, "week" => obs.WeeklyPct, _ => Max(obs.FiveHourPct, obs.WeeklyPct) };

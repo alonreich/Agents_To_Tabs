@@ -13,7 +13,8 @@ public sealed partial class Coordinator
             {
                 "mission" => Missions.TryGetValue(id, out var m) && m.AccountId == accountId,
                 "queue" => Queue.TryGetValue(id, out var q) && Missions.TryGetValue(q.MissionId, out var qm) && qm.AccountId == accountId,
-                "draft" => Drafts.TryGetValue(id, out var d) && d.AccountId == accountId,
+                "draft" => Drafts.TryGetValue(id, out var d) ? d.AccountId == accountId
+                    : Queue.Values.FirstOrDefault(q => q.DraftId == id) is { } sent && Missions.TryGetValue(sent.MissionId, out var sm) && sm.AccountId == accountId,
                 "view" => Workspaces.TryGetValue(accountId, out var w) && w.Tabs.Any(t => t.ViewId == id),
                 "card" => Cards.TryGetValue(id, out var c) && c.AccountId == accountId,
                 "notice" => Notices.TryGetValue(id, out var n) && n.AccountId == accountId,
@@ -58,7 +59,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (missionId is not null) return missionId;
-            if (draftId is not null) return Drafts.TryGetValue(draftId, out var d) ? d.MissionId : null;
+            if (draftId is not null) return Drafts.TryGetValue(draftId, out var d) ? d.MissionId : Queue.Values.FirstOrDefault(q => q.DraftId == draftId)?.MissionId;
             if (queueId is not null) return Queue.TryGetValue(queueId, out var q) ? q.MissionId : null;
             if (changeId is { } cid) return History.Get(cid)?.MissionId;
             if (checkpointId is not null) return Db.Get<Checkpoint>("checkpoint", checkpointId)?.MissionId;
