@@ -40,7 +40,7 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | Q40, Q41 | I | Turbo = `bypassPermissions`, session-only (reset on process exit); default setting. |
 | Q44, Q45 | V | Git compound commands allowed without extra notifications. |
 | Q46 | I | Native CLAUDE.md/AGENTS.md loading; InstructionsLoaded evidence shown in mission details. |
-| Q47, Q48 | I | Close-to-tray, Exit, HKCU Run startup with Never veto. |
+| Q47, Q48 | I | Close-to-tray, Exit, HKCU Run startup with Never veto. Pick-up after a Windows restart, update or power loss: Run entry kept while running, removed to the Start-with-Windows choice on a user exit; `SessionEnding` → `PrepareForSystemShutdown` (tests: `ResumeTests`). |
 | Q49 | P | Detection of Windows/WebView2/Node/npm/Git/Notepad++/Claude; consented visible npm install of Claude only. |
 | Q50 | V / I | Settings › Storage (Danger zone): selective removal (`DataRemovalTests`); full removal after Exit (native confirmation names the folder), only for a recognized app folder. |
 | Q52 | P | Go to tab toast; no automatic switch. |

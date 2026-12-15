@@ -313,7 +313,7 @@ public sealed partial class Coordinator
                 if (m.Holds.Contains(HoldKinds.Restart)) { Release(m.Id, HoldKinds.Restart); n++; }
         }
         Changed();
-        return OpResult.Success(message: n == 0 ? "Nothing was waiting after the restart." : $"{n} session(s) can continue. Sessions you paused stay paused.");
+        return OpResult.Success(message: n == 0 ? "Nothing was waiting after the restart." : $"{Plural(n, "session", "sessions")} can continue. Sessions you paused stay paused.");
     }
 
     public OpResult ResumeAll(string accountId)
@@ -382,7 +382,7 @@ public sealed partial class Coordinator
             {
                 var affected = Missions.Values.Where(x => x.Status == MissionStatus.Open && x.DependsOn.Any(d => d.OnMissionId == missionId))
                     .OrderBy(x => x.TabNumber).Select(x => new { missionId = x.Id, tab = x.TabNumber, title = x.Title }).ToList();
-                var what = busy ? "is still working" : $"still has {pending} queued prompt(s)";
+                var what = busy ? "is still working" : $"still has {Plural(pending, "queued prompt", "queued prompts")}";
                 var effect = affected.Count == 0 ? "No other tab waits for it." : "Completing it now lets these tabs start: " + string.Join(", ", affected.Select(x => $"Tab {x.tab}")) + ".";
                 return new OpResult(false, $"Tab {m.TabNumber} {what}. {effect}", null, new { needsOverride = true, affected, busy, pending });
             }
@@ -411,7 +411,7 @@ public sealed partial class Coordinator
         var first = released.Where(r => r.Holds.Count == 0 && r.Status == MissionStatus.Open).OrderBy(r => r.Priority).ThenBy(r => r.TabNumber).FirstOrDefault();
         if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"Tab {first.TabNumber} resumed"); } catch { }
         Changed();
-        return OpResult.Success(message: released.Count > 0 ? $"{released.Count} waiting tab(s) released" : null);
+        return OpResult.Success(message: released.Count > 0 ? $"{Plural(released.Count, "waiting tab", "waiting tabs")} released" : null);
     }
 
     public OpResult Reopen(string missionId)
@@ -569,6 +569,7 @@ public sealed partial class Coordinator
                 if (RefreshEmailsLocked()) changed = true;
                 foreach (var accId in Accounts.Keys) EvaluateUsageLocked(accId);
 
+                CheckForSleepLocked();
                 foreach (var r in Runs.Values) if (r.Lease.ExpireIfSilent(Now)) changed = true;
 
                 foreach (var q in Queue.Values.Where(q => q.State == QueueState.DispatchAttempted && q.DispatchAttemptAt is { } t && Now - t > DeliveryTimeout).ToList())

@@ -232,8 +232,9 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             var (_, v) = FindView(viewId);
-            if (v is not null && RunFor(v.MissionId) is { } r) r.Lease.Heartbeat(viewId);
+            if (v is null || RunFor(v.MissionId) is not { } r || !r.Lease.Heartbeat(viewId)) return;
         }
+        Changed();
     }
 
     public OpResult TakeControl(string viewId)
@@ -743,6 +744,7 @@ public sealed partial class Coordinator
                 RecordUsage(new UsageObservation { AccountId = run.AccountId, ObservedAt = Now, Source = "provider-refusal", ProviderRefused = true });
             else if (kind != RefusalKind.None)
                 BlockProviderLocked(run.AccountId, kind, retry);
+            ContinueAfterNetworkDropLocked(run, kind);
         }
         if (run.StopRequested && outcome == "Interrupted") { }
         SetRunState(run, RunState.Ready);

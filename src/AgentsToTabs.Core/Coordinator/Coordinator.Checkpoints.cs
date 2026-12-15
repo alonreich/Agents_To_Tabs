@@ -54,7 +54,7 @@ public sealed partial class Coordinator
             Db.Put("checkpoint", cp.Id, cp.AccountId, cp);
         }
         Changed();
-        return OpResult.Success(cp.Id, $"Checkpoint \"{cp.Name}\" saved with {cp.Files.Count} file(s). It is kept until {cp.Expires.ToLocalTime():g}.");
+        return OpResult.Success(cp.Id, $"Checkpoint \"{cp.Name}\" saved with {Plural(cp.Files.Count, "file", "files")}. It is kept until {cp.Expires.ToLocalTime():g}.");
     }
 
     public List<object> ListCheckpoints(string missionId)
@@ -129,7 +129,7 @@ public sealed partial class Coordinator
                 ? $"Stopped at {r.FailPath}: {r.FailMessage} Nothing was changed."
                 : $"Stopped at {r.FailPath}: {r.FailMessage} These files stay restored: {string.Join(", ", r.Unrolled)}. Each can be undone from the timeline.");
         var done = Enumerable.Range(0, r.Done).ToList();
-        return OpResult.Success(message: done.Count == 0 ? "All files already match the checkpoint." : $"Restored {done.Count} file(s) to \"{c.Name}\". Each can be undone from the timeline.");
+        return OpResult.Success(message: done.Count == 0 ? "All files already match the checkpoint." : $"Restored {Plural(done.Count, "file", "files")} to \"{c.Name}\". Each can be undone from the timeline.");
     }
 
     public sealed record FileLinkResult(string? Path, int? Line, List<string>? Ambiguous, bool None, long? OpenId, List<ChangeRecord>? Choose, long? NewestInProject = null);

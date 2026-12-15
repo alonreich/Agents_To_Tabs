@@ -35,6 +35,10 @@ export function clear(el: Element) {
   return el;
 }
 
+export function plural(n: number, one: string, many?: string): string {
+  return `${n} ${n === 1 ? one : many ?? one + "s"}`;
+}
+
 export function relTime(iso?: string | null): string {
   if (!iso) return "";
   const t = new Date(iso).getTime();

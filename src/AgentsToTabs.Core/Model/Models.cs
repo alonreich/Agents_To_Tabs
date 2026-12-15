@@ -299,6 +299,7 @@ public sealed class AppSettings
     public bool StartMinimized { get; set; }
     public bool RestoreTabs { get; set; } = true;
     public bool AutoResumeAfterRestart { get; set; }
+    public bool ResumeAfterWindowsRestart { get; set; } = true;
     public bool CloseToTray { get; set; } = true;
     public PermissionMode DefaultMode { get; set; } = PermissionMode.Project;
     public double FiveHourThreshold { get; set; } = 95;

@@ -35,6 +35,7 @@ per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5)
 |   |   |     Coordinator.Runs.cs         start/stop Claude processes, run I/O, hook event handlers, change attribution
 |   |   |     Coordinator.Stream.cs       headless stream: Claude's questions (answer), result/rate-limit evidence, conversation history, model, name sync
 |   |   |     Coordinator.SignIn.cs       in-app sign-in (claude auth login/status) for the app's own profiles
+|   |   |     Coordinator.Resume.cs       pick up after Windows restart/power loss, sleep detection, continue after a dropped connection
 |   |   |     Coordinator.Attachments.cs  pasted images: sealed storage, checks, sweep
 |   |   |     Coordinator.Queue.cs        queue submit/edit/cancel, Stop & Edit, pause/resume, completion, usage holds, Tick dispatch
 |   |   |     Coordinator.Drafts.cs       prompt drafts, revisions, Notepad++ two-way sync and merge

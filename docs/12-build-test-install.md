@@ -29,6 +29,7 @@ The three `.cmd` files run `build/Bootstrap.ps1` -> `build/RepoBuild` (shared wi
 | `CoordinatorTests.cs` | Accounts, queue/pause, ownership claim, usage holds, dependencies, handover, transfer/cancel/reclaim, restart persistence, snapshot privacy (`CoordinatorFixture`: temp data root, `StartTimers=false`, sessions created with `start: false`) |
 | `AuditRegressionTests.cs` | The 15 checks from the implementation audit kit (all failed on the audited code) |
 | `AuditFollowUpTests.cs` | Positive cases for those fixes and checks for the other audit fixes (undo per step, path and encoding safety, rollback, resume rules, account checks, reclaim, notes, peers) |
+| `ResumeTests.cs` | Pick-up after a Windows restart or power loss, user exit stays paused, pick-up off, exit kinds, sleep does not create unknown deliveries, lease given back after sleep, continue after a dropped connection (max 3/h) |
 | `LiveTests.cs` | Opt-in (`AGENTSTOTABS_LIVE=1`): Claude discovery, a real headless launch in an isolated profile, and a permission round trip and an image + session-name round trip with the real CLI against a local fake Anthropic API (`HttpListener` on 127.0.0.1; nothing leaves the PC, no usage); reported as *skipped* otherwise |
 | `test/ui/renderer_checks.py` | Headless Edge against the real bundle with a mocked host (see `test/README.md`) |
 

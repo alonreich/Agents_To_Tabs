@@ -1,5 +1,5 @@
 import { call, on } from "./bridge";
-import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu } from "./dom";
+import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural } from "./dom";
 import { modal } from "./editor";
 
 export type Toast = (text: string, kind?: string) => void;
@@ -20,24 +20,75 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     return;
   }
   const out = h("div", { class: "signin-out", role: "log", "aria-live": "polite" });
-  const status = h("p", { class: "muted small", role: "status" }, "Choose how this account pays, then continue in the browser that opens.");
-  const method = h("select", { "aria-label": "Sign-in type" },
-    h("option", { value: "claudeai" }, "Claude subscription (Pro, Max, Team)"),
-    h("option", { value: "console" }, "Anthropic Console (billed per use)"),
-    h("option", { value: "sso" }, "Single sign-on (SSO)")) as HTMLSelectElement;
-  const code = h("input", { type: "text", placeholder: "Paste the code from the browser, if it shows one", "aria-label": "Code from the browser", disabled: true }) as HTMLInputElement;
-  const sendCode = h("button", { disabled: true, onclick: async () => {
+  const log = h("details", { class: "signin-log" }, h("summary", null, "Messages from Claude Code"), out);
+  let pageUrl = "";
+  let poll = 0;
+  let finished = false;
+  const methods: [string, string, string][] = [
+    ["claudeai", "Claude subscription", "Pro, Max or Team plan. Uses that plan's allowance."],
+    ["console", "Anthropic Console", "API account, billed per use."],
+    ["sso", "Single sign-on", "Your company's login."],
+  ];
+  const radios = methods.map(([v, title, detail], i) => {
+    const r = h("input", { type: "radio", name: `signin-method-${a.id}`, value: v, checked: i === 0 }) as HTMLInputElement;
+    return { r, el: h("label", { class: "choice" }, r, h("span", null, h("strong", null, title), h("span", { class: "muted small" }, detail))) };
+  });
+  const picked = () => radios.find((x) => x.r.checked)?.r.value ?? "claudeai";
+  const status = h("div", { class: "signin-status", role: "status" });
+  const setStatus = (kind: "idle" | "wait" | "ok" | "bad", text: string) => {
+    status.className = `signin-status ${kind}`;
+    status.textContent = (kind === "wait" ? "⏳ " : kind === "ok" ? "✓ " : kind === "bad" ? "⚠ " : "") + text;
+  };
+  setStatus("idle", `${a.alias} is not signed in yet.`);
+  const reopen = h("button", { class: "link", hidden: true, onclick: () => { if (pageUrl) void call("openExternal", { url: pageUrl }); } }, "Open the sign-in page again");
+  const code = h("input", { type: "text", placeholder: "Paste the code here", "aria-label": "Code from the browser", autocomplete: "off", spellcheck: false }) as HTMLInputElement;
+  const sendCode = h("button", { onclick: async () => {
+    if (!code.value.trim()) { code.focus(); return; }
     const r = await call("accounts.signinInput", { accountId: a.id, text: code.value });
     if (!r.ok) { toast(r.error ?? "Not sent", "failure"); return; }
     code.value = "";
-    status.textContent = "Code sent. Waiting for Claude Code to confirm…";
+    setStatus("wait", "Code sent. Waiting for Claude Code to confirm…");
   } }, "Send code") as HTMLButtonElement;
+  code.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendCode.click(); } });
+  const codeStep = h("div", { class: "signin-step", hidden: true },
+    h("div", { class: "step-title" }, h("span", { class: "step-num" }, "3"), "Only if the browser shows a code: paste it here"),
+    h("div", { class: "row" }, code, sendCode));
+  const stopPolling = () => { if (poll) { clearInterval(poll); poll = 0; } };
+  const succeed = (message: string) => {
+    if (finished) return;
+    finished = true;
+    stopPolling();
+    setStatus("ok", message);
+    codeStep.hidden = true; reopen.hidden = true;
+    start.textContent = "Done"; start.disabled = false; start.onclick = () => dlg.remove();
+    radios.forEach((x) => { x.r.disabled = true; });
+    toast(`${a.alias}: ${message}`, "success");
+    done?.();
+  };
+  const fail = (message: string) => {
+    stopPolling();
+    setStatus("bad", message);
+    codeStep.hidden = true;
+    start.disabled = false; start.textContent = "Try again";
+    radios.forEach((x) => { x.r.disabled = false; });
+  };
+  const checkNow = async (quiet: boolean) => {
+    const r = await call<any>("accounts.authStatus", { accountId: a.id });
+    const st = r.data;
+    if (r.ok && st?.loggedIn) { succeed(`Signed in${st.email ? " as " + st.email : ""}.`); return; }
+    if (!quiet) setStatus(st?.problem ? "bad" : "idle", !r.ok || !st ? r.error ?? "Could not check." : st.problem ?? "Not signed in yet.");
+  };
   const start = h("button", { class: "primary", onclick: async () => {
     start.disabled = true;
-    const r = await call("accounts.signin", { accountId: a.id, method: method.value });
-    if (!r.ok) { start.disabled = false; status.textContent = r.error ?? "Could not start"; status.className = "warn-text small"; return; }
-    status.textContent = r.message ?? "Continue in the browser.";
-    code.disabled = false; sendCode.disabled = false; method.disabled = true;
+    finished = false;
+    const r = await call("accounts.signin", { accountId: a.id, method: picked() });
+    if (!r.ok) { fail(r.error ?? "Could not start the sign-in."); return; }
+    radios.forEach((x) => { x.r.disabled = true; });
+    setStatus("wait", "Finish the sign-in in your browser. This window updates by itself.");
+    start.textContent = "Waiting for the browser…";
+    codeStep.hidden = false;
+    stopPolling();
+    poll = window.setInterval(() => { if (!dlg.isConnected) stopPolling(); else void checkNow(true); }, 4000);
   } }, "Sign in") as HTMLButtonElement;
   const line = (text: string) => {
     const parts: Node[] = [];
@@ -45,6 +96,7 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     for (const m of text.matchAll(/https?:\/\/\S+/g)) {
       parts.push(document.createTextNode(text.slice(last, m.index)));
       const url = m[0];
+      if (!pageUrl) { pageUrl = url; reopen.hidden = false; }
       parts.push(h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url }); } }, url));
       last = (m.index ?? 0) + url.length;
     }
@@ -55,25 +107,21 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
   const offLine = on("signin", (m) => { if (m.accountId === a.id) line(String(m.line ?? "")); });
   const offEnd = on("signinEnd", (m) => {
     if (m.accountId !== a.id) return;
-    status.textContent = m.message;
-    status.className = m.ok ? "ok-text small" : "warn-text small";
-    code.disabled = true; sendCode.disabled = true; start.disabled = false; method.disabled = false;
-    start.textContent = m.ok ? "Sign in again" : "Try again";
-    if (m.ok) { toast(`${a.alias}: ${m.message}`, "success"); done?.(); }
+    if (m.ok) succeed(m.message); else if (!finished) fail(m.message);
   });
-  const check = h("button", { onclick: async () => {
-    const r = await call<any>("accounts.authStatus", { accountId: a.id });
-    const st = r.data;
-    status.textContent = !r.ok || !st ? r.error ?? "Could not check" : st.problem ?? (st.loggedIn ? `Signed in${st.email ? " as " + st.email : ""}.` : "Not signed in.");
-    status.className = st?.loggedIn ? "ok-text small" : "muted small";
-  } }, "Check sign-in");
-  modal(`Sign in · ${a.alias}`, h("div", { class: "signin" },
+  const dlg = modal(`Sign in · ${a.alias}`, h("div", { class: "signin", style: { "--acc": a.color } },
+    h("div", { class: "signin-who" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), h("strong", null, a.alias), h("span", { class: "muted small" }, "· signs in only this account")),
     status,
-    h("div", { class: "row" }, method, start, check),
-    out,
-    h("div", { class: "row" }, code, sendCode),
-    h("p", { class: "muted small" }, "The sign-in is stored only in this account's private profile. Your own Claude Code login is not touched.")),
-    { onClose: () => { offLine(); offEnd(); void call("accounts.signinCancel", { accountId: a.id }); } });
+    h("div", { class: "signin-step" },
+      h("div", { class: "step-title" }, h("span", { class: "step-num" }, "1"), "How does this account pay?"),
+      h("div", { class: "choices", role: "radiogroup", "aria-label": "Sign-in type" }, ...radios.map((x) => x.el))),
+    h("div", { class: "signin-step" },
+      h("div", { class: "step-title" }, h("span", { class: "step-num" }, "2"), "Sign in with your browser"),
+      h("div", { class: "row" }, start, reopen, h("span", { class: "grow" }), h("button", { class: "link", onclick: () => checkNow(false) }, "Already signed in? Check now"))),
+    codeStep,
+    log,
+    h("p", { class: "muted small" }, "Only this account's private profile is signed in. Your own Claude Code login is not touched.")),
+    { onClose: () => { stopPolling(); offLine(); offEnd(); if (!finished) void call("accounts.signinCancel", { accountId: a.id }); } });
 }
 
 export function aliasEditor(a: any, toast: Toast): HTMLElement {
@@ -146,8 +194,18 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       filters.appendChild(h("button", { class: k === filter ? "chip on" : "chip", onclick: () => { filter = k; renderFilters(); search(); } }, label));
     filters.append(h("span", { class: "grow" }), accSel);
   };
+  const confirmOtherAccount = (it: any): Promise<boolean> => new Promise((resolve) => {
+    const cur = S.accounts.find((x: any) => x.id === S.activeAccountId);
+    const c = modal(`This session belongs to ${it.accountAlias}`, h("div", { class: "cross-account" },
+      h("p", null, h("strong", null, `Opening it switches the app to ${it.accountAlias}.`), ` Claude keeps working with ${it.accountAlias}'s sign-in and allowance${cur ? `. ${cur.alias}'s sessions keep running in the background` : ""}.`),
+      cur && h("p", { class: "muted" }, `Claude Code keeps each account's conversations in that account's private profile, so ${cur.alias} cannot pick up this conversation directly. To move the work to ${cur.alias}: open it, then More › Hand over and share › Transfer ownership.`),
+      h("div", { class: "actions" },
+        h("button", { onclick: () => { c.remove(); resolve(false); } }, "Cancel"),
+        h("button", { class: "primary", onclick: () => { c.remove(); resolve(true); } }, `Switch to ${it.accountAlias} and open`))), { onClose: () => resolve(false) });
+  });
   const open = async (it: any, copy = false) => {
     if (!it.canResume && !(copy && it.kind === "external")) { toast(it.note ?? "This session cannot be resumed here.", "failure"); return; }
+    if (it.accountId !== S.activeAccountId && !(await confirmOtherAccount(it))) return;
     if (filter === "archived" && it.kind === "mission") {
       const x = await call("reopenMission", { missionId: it.id });
       if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
@@ -207,7 +265,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     if (v.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Start one in a project folder above."));
     v.slice(0, shown).forEach((it, i) => results.appendChild(row(it, i)));
     markSel();
-    foot.textContent = `${v.length} session(s), newest first · right-click a session for more` + (unverified > 0 ? ` · ${unverified} started by a different sign-in` : "");
+    foot.textContent = `${plural(v.length, "session")}, newest first · right-click a session for more` + (unverified > 0 ? ` · ${unverified} started by a different sign-in` : "");
   };
   results.addEventListener("scroll", () => {
     if (results.scrollTop + results.clientHeight > results.scrollHeight - 120 && shown < visible().length) {
@@ -245,7 +303,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     clear(recent);
     const list = recentFolders();
     if (!list.length) return;
-    recent.append(h("span", { class: "muted small" }, "Recent:"),
+    recent.append(h("span", { class: "muted small" }, "or start in:"),
       ...list.map((f) => h("button", { class: "chip", title: `New session in ${f}`, onclick: () => startIn(f) }, "\u200E" + (f.split(/[\\/]/).filter(Boolean).pop() ?? f))));
   };
   let starting = false;
@@ -275,14 +333,21 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       await begin(f.data);
     } finally { busy(false); }
   };
+  const newPanel = h("div", { class: "finder-new", hidden: true },
+    h("label", { class: "inline" }, "Priority", priority), priorityHelp,
+    h("label", { class: "inline" }, "Mode", mode),
+    h("span", { class: "grow" }),
+    h("button", { class: "primary", onclick: newSession }, "Choose folder…"));
+  const newToggle = h("button", { class: "primary", "aria-expanded": "false", onclick: () => {
+    newPanel.hidden = !newPanel.hidden;
+    newToggle.setAttribute("aria-expanded", String(!newPanel.hidden));
+    if (!newPanel.hidden) newPanel.querySelector<HTMLElement>("button.primary")?.focus();
+  } }, "＋ New session…");
   const dlg = modal("Sessions", h("div", { class: "finder" },
-    h("div", { class: "finder-new" },
-      h("strong", null, "New session"),
-      h("label", { class: "inline" }, "Priority", priority), priorityHelp,
-      h("label", { class: "inline" }, "Mode", mode),
-      h("span", { class: "grow" }),
-      h("button", { class: "primary", onclick: newSession }, "Choose folder…")),
-    recent, input, filters, results, foot), { wide: true, onClose: closeMenu });
+    input,
+    h("div", { class: "finder-bar" }, newToggle, recent),
+    newPanel,
+    filters, results, foot), { wide: true, onClose: closeMenu });
   renderFilters();
   search();
   search.flush();
@@ -443,13 +508,23 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const pane = h("div", { class: "settings-pane", "aria-live": "off" });
   const search = h("input", { type: "search", class: "settings-search", placeholder: "Search settings", "aria-label": "Search settings" }) as HTMLInputElement;
   const helpLine = (id: string | undefined, text?: string) => text ? h("div", { class: "muted small help", id }, text) : null;
+  const infoBtn = (hid: string | undefined, label: string) => {
+    if (!hid) return null;
+    const b = h("button", { type: "button", class: "info-btn", "aria-label": `About: ${label}`, "aria-expanded": "false", "aria-controls": hid, title: "Show what this does",
+      onclick: (e: MouseEvent) => {
+        e.preventDefault(); e.stopPropagation();
+        const open = !!document.getElementById(hid)?.classList.toggle("open");
+        b.setAttribute("aria-expanded", String(open));
+      } }, "ⓘ");
+    return b;
+  };
 
   const check = (name: string, label: string, help?: string, opts: { disabled?: boolean; onChange?: () => void } = {}) => {
-    const hid = help ? nid("h") : undefined;
-    return h("label", { class: "row check" + (opts.disabled ? " is-disabled" : "") },
-      h("input", { type: "checkbox", checked: !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
+    const hid = help ? nid("h") : undefined, cid = nid("c");
+    return h("div", { class: "row check" + (opts.disabled ? " is-disabled" : "") },
+      h("input", { type: "checkbox", id: cid, checked: !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
         onchange: async (e: any) => { s[name] = e.target.checked; await patch({ [name]: s[name] }); opts.onChange?.(); } }),
-      h("div", null, label, helpLine(hid, help)));
+      h("div", null, h("label", { for: cid }, label), infoBtn(hid, label), helpLine(hid, help)));
   };
 
   const num = (name: string, label: string, opts: { min?: number; max?: number; step?: number; scale?: number; unit?: string; help?: string; disabled?: boolean } = {}) => {
@@ -469,7 +544,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       patch({ [name]: s[name] });
     });
     return h("div", { class: "setting" + (opts.disabled ? " is-disabled" : "") },
-      h("div", { class: "row" }, h("label", { class: "grow", for: iid }, label), inp, opts.unit && h("span", { class: "muted unit", id: uid2 }, opts.unit),
+      h("div", { class: "row" }, h("label", { for: iid }, label), infoBtn(hid, label), h("span", { class: "grow" }), inp, opts.unit && h("span", { class: "muted unit", id: uid2 }, opts.unit),
         h("button", {
           class: "link", disabled: opts.disabled, "aria-label": `Reset ${label} to default`, onclick: async () => {
             const r = await reset(name);
@@ -497,7 +572,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       s[name] = opts.numeric ? Number(v) : v;
       patch({ [name]: s[name] });
     });
-    return h("div", { class: "setting" }, h("div", { class: "row" }, h("label", { class: "grow", for: iid }, label), sel), helpLine(hid, opts.help));
+    return h("div", { class: "setting" }, h("div", { class: "row" }, h("label", { for: iid }, label), infoBtn(hid, label), h("span", { class: "grow" }), sel), helpLine(hid, opts.help));
   };
 
   const refresh = async (focus?: string) => {
@@ -517,7 +592,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         }),
         check("closeToTray", "Keep running when closed", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
         check("restoreTabs", "Reopen my tabs", "Opens the tabs you had last time. Applies at the next start."),
-        check("autoResumeAfterRestart", "Resume work after a restart", "After a restart, waiting messages are sent again by themselves. Off: interrupted work waits for you."),
+        check("resumeAfterWindowsRestart", "Pick up after Windows restarts", "If Windows restarts, installs updates or loses power while the app is open, the app opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed."),
+        check("autoResumeAfterRestart", "Send waiting messages after I reopen the app", "After you exit and open the app again, waiting messages are sent by themselves. Off: they wait for you."),
         select("idleNavigateSeconds", "Jump to a resumed tab", [["0", "Never, just suggest"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. It never switches while you type or a dialog is open.",
@@ -527,9 +603,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             type: "checkbox", checked: startsWithWindows, dataset: { setting: "startWithWindows" },
             onchange: async (e: any) => { const on = e.target.checked; s.startWithWindows = on; s.neverStartAutomatically = !on; await patch({ startWithWindows: on, neverStartAutomatically: !on }); rerender('[data-setting="startWithWindows"]'); },
           }),
-          h("div", null, "Start with Windows", h("div", { class: "muted small help" }, "Opens the app when you sign in to Windows."))),
+          h("div", null, "Start with Windows", h("div", { class: "muted small" }, "Opens the app every time you sign in to Windows."))),
         check("startMinimized", "Start hidden when Windows starts", startsWithWindows ? "The app starts in the tray instead of opening a window." : "Turn on Start with Windows first.", { disabled: !startsWithWindows }),
-        h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small help" }, s.notepadPlusPlusPath ?? "Found automatically. Used to edit drafts in Notepad++.")),
+        h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small" }, s.notepadPlusPlusPath ?? "Found automatically. Used to edit drafts in Notepad++.")),
           h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } } }, "Choose…"),
           s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } } }, "Find automatically")),
         h("details", { class: "advanced" }, h("summary", null, "Advanced"),
@@ -679,11 +755,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     Accounts: () => [
       ...S.accounts.map((a: any) => {
         const active = a.id === S.activeAccountId;
-        const kindLabel = a.kind === "ExistingLogin" ? "Regular login" : a.kind === "ApiKey" ? "API key" : "Subscription";
-        return h("div", { class: "acc-card", style: { "--acc": a.color } },
-          h("div", { class: "title" }, aliasEditor(a, toast), h("span", { class: "badge" }, kindLabel), active && h("span", { class: "badge ok" }, "Active"),
+        const pays = a.kind === "ExistingLogin" ? "Pays with: your regular Claude Code login (shared with Claude Code outside this app)"
+          : a.kind === "ApiKey" ? "Pays with: an API key, billed per use" : "Pays with: a Claude subscription, in its own private sign-in";
+        const signedIn = a.kind === "ApiKey" || !!a.email;
+        return h("div", { class: `acc-card ${active ? "is-active" : ""}`, style: { "--acc": a.color } },
+          h("div", { class: "title" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), aliasEditor(a, toast),
+            active ? h("span", { class: "badge ok" }, "In use now") : h("span", { class: "grow" }),
             (a.running + a.waiting) > 0 && h("span", { class: "badge" }, `${a.running} running${a.waiting ? ` · ${a.waiting} waiting` : ""}`)),
-          h("div", { class: `email ${a.email || a.kind === "ApiKey" ? "" : "pending"}` }, accountWho(a)),
+          h("div", { class: `acc-state ${signedIn ? "ok" : "pending"}` },
+            signedIn ? (a.kind === "ApiKey" ? "✓ API key saved" : `✓ Signed in as ${a.email}`) : `⚠ ${accountWho(a)}`,
+            !signedIn && a.kind !== "ApiKey" && h("button", { class: "primary compact", dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in…")),
+          h("div", { class: "muted small" }, pays),
           a.identityChanged && h("div", { class: "banner warn" },
             h("p", null, `This profile was signed in as ${a.previousEmail ?? "another account"} and is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose. If you resume, the new sign-in pays for this profile's sessions from now on.`),
             h("div", { class: "actions" },
@@ -697,8 +779,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             a.kind !== "ApiKey" && h("span", { class: "muted small" }, `5h ${a.fiveHourPct != null ? Math.round(a.fiveHourPct) + "%" : "—"}`),
             h("span", { class: "muted small" }, a.usageAt ? `Updated ${relTime(a.usageAt)}${a.usageStale ? " (old)" : ""}` : "No reading yet")),
           h("div", { class: "btns" },
-            !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, "Switch to"),
-            a.kind !== "ApiKey" && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast) }, a.email ? "Sign in again…" : "Sign in…"),
+            !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, `Use ${a.alias} now`),
+            a.kind !== "ApiKey" && signedIn && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in again…"),
             a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…"),
             h("button", {
               class: "danger", onclick: async () => {
@@ -707,9 +789,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
                 const c = modal(`Remove account ${a.alias}?`, h("div", null,
                   h("p", null, plan.credentials),
                   h("p", { class: "muted" }, plan.keeps),
-                  h("p", { class: "muted small" }, `${plan.openSessions} open session(s) · ${plan.queuedPrompts} queued prompt(s) · ${plan.drafts} draft(s)`),
+                  h("p", { class: "muted small" }, `${plural(plan.openSessions, "open session")} · ${plural(plan.queuedPrompts, "queued prompt")} · ${plural(plan.drafts, "draft")}`),
                   plan.ownedProjects.length > 0 && h("div", null, h("strong", null, "Projects it owns"),
-                    h("ul", null, ...plan.ownedProjects.map((p: any) => h("li", null, `${p.name} · ${p.sessions} open session(s)${p.running ? " · running" : ""} `,
+                    h("ul", null, ...plan.ownedProjects.map((p: any) => h("li", null, `${p.name} · ${plural(p.sessions, "open session")}${p.running ? " · running" : ""} `,
                       a.id === S.activeAccountId && h("button", { class: "link", title: "Give up ownership. Its sessions are archived; the folder is not changed and any account can open it later.", onclick: async () => {
                         const r = await call("projects.release", { projectId: p.projectId });
                         toast(r.ok ? r.message ?? "Released" : r.error ?? "Not released", r.ok ? "success" : "failure");
@@ -1115,11 +1197,11 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
     list.appendChild(h("div", { class: "row" }, h("strong", { class: "grow" }, "Checkpoints"), h("button", { class: "link", onclick: saveCp }, "Save a checkpoint now")));
     if (checkpoints.length === 0) list.appendChild(h("p", { class: "muted small" }, "No checkpoints yet."));
     for (const c of checkpoints)
-      list.appendChild(choice("checkpoint", c.id, c.name, c.expired ? `Expired · its saved versions are no longer kept (${new Date(c.expires).toLocaleString()})` : `${new Date(c.at).toLocaleString()} · ${c.files.length} file(s)`, c.expired));
+      list.appendChild(choice("checkpoint", c.id, c.name, c.expired ? `Expired · its saved versions are no longer kept (${new Date(c.expires).toLocaleString()})` : `${new Date(c.at).toLocaleString()} · ${plural(c.files.length, "file")}`, c.expired));
     list.appendChild(h("strong", null, "Prompts"));
     for (const s of sets.prompts)
       list.appendChild(choice("prompt", s.promptId, s.preview ? `“${s.preview}”` : "Prompt without saved text",
-        `${new Date(s.at).toLocaleString()} · ${s.files} file(s) · +${s.added} −${s.removed}`));
+        `${new Date(s.at).toLocaleString()} · ${plural(s.files, "file")} · +${s.added} −${s.removed}`));
     if (sets.more) list.appendChild(h("button", { class: "link", onclick: async () => {
       const next = (await call<any>("restoreSets", { missionId, skip: sets.nextSkip })).data;
       if (!next) return;
@@ -1128,7 +1210,7 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
       sets.nextSkip = next.nextSkip;
       renderList();
     } }, "Show older prompts"));
-    list.appendChild(choice("all", null, "Everything this session changed", `${sets.sessionFiles} file(s)`));
+    list.appendChild(choice("all", null, "Everything this session changed", plural(sets.sessionFiles, "file")));
   };
   const load = async () => {
     applyBtn.disabled = true;

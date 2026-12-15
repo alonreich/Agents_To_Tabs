@@ -2,10 +2,6 @@ namespace AgentsToTabs.Core.Domain;
 
 public sealed record MutationContext(string RunId, string AccountId, long OwnerGeneration, string ViewId, long LeaseGeneration, string OperationId);
 
-/// <summary>
-/// One controller, many views. A renewable lease with a monotonically increasing generation. Each mutation
-/// supplies run, account, owner generation, view and lease generation; stale, replayed or misdirected commands fail.
-/// </summary>
 public sealed class ControlLease
 {
     private readonly Lock _lock = new();
@@ -28,7 +24,6 @@ public sealed class ControlLease
 
     public bool IsController(string viewId) { lock (_lock) return ControllerViewId == viewId; }
 
-    /// <summary>Adds a view. The first view (or a view reclaiming an unoccupied slot) becomes controller; others mirror.</summary>
     public bool Attach(string viewId)
     {
         lock (_lock)
@@ -52,47 +47,59 @@ public sealed class ControlLease
             Views.Remove(viewId);
             if (ControllerViewId == viewId)
             {
-                // Background keeps the controller slot available; a mirror can explicitly take control.
                 ControllerViewId = null;
+                LastControllerViewId = null;
                 Generation++;
             }
         }
     }
 
-    /// <summary>
-    /// Take Control: the caller must have already frozen the prior writer and saved its drafts.
-    /// Advances the generation and revokes the old writer in one step. Never presses Enter.
-    /// </summary>
     public long TakeControl(string viewId)
     {
         lock (_lock)
         {
             if (!Views.Contains(viewId)) throw new InvalidOperationException("View is not attached to this run.");
             ControllerViewId = viewId;
+            LastControllerViewId = null;
             Generation++;
             LastHeartbeat = DateTimeOffset.UtcNow;
             return Generation;
         }
     }
 
-    public void Heartbeat(string viewId)
+    public string? LastControllerViewId { get; private set; }
+
+    public bool Heartbeat(string viewId)
     {
-        lock (_lock) if (ControllerViewId == viewId) LastHeartbeat = DateTimeOffset.UtcNow;
+        lock (_lock)
+        {
+            if (ControllerViewId == viewId) { LastHeartbeat = DateTimeOffset.UtcNow; return false; }
+            if (ControllerViewId is not null || LastControllerViewId != viewId || !Views.Contains(viewId)) return false;
+            ControllerViewId = viewId;
+            LastControllerViewId = null;
+            Generation++;
+            LastHeartbeat = DateTimeOffset.UtcNow;
+            return true;
+        }
     }
 
-    /// <summary>Revokes control after the grace interval without heartbeat. Returns true if revoked.</summary>
+    public void Touch()
+    {
+        lock (_lock) LastHeartbeat = DateTimeOffset.UtcNow;
+    }
+
     public bool ExpireIfSilent(DateTimeOffset now)
     {
         lock (_lock)
         {
             if (ControllerViewId is null || now - LastHeartbeat <= Grace) return false;
+            LastControllerViewId = ControllerViewId;
             ControllerViewId = null;
             Generation++;
             return true;
         }
     }
 
-    /// <summary>Validates a mutation. Rejects stale generation, wrong view/run/account and replayed operation IDs.</summary>
     public string? Validate(MutationContext ctx, long currentOwnerGeneration)
     {
         lock (_lock)

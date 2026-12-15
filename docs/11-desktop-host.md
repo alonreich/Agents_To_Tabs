@@ -6,10 +6,11 @@ Source: `src/AgentsToTabs.App/` → `agentstotabs.exe` (WinExe, net11.0-windows,
 
 - AppUserModelID `AgentsToTabs.Workspace` (matches the installer shortcuts).
 - Single instance: mutex `Local\AgentsToTabs-<SID>`; a second launch sends `activate` over pipe `agentstotabs-activate-<SID>` and exits. Across logon sessions the data folder's `instance.lock` refuses a second copy with a message (silent when launched at sign-in).
-- `--startup` (sign-in launch) exits immediately if *Never start automatically* is set or startup is off; `--minimized` starts hidden in the tray.
+- `--startup` (sign-in launch) exits immediately if *Never start automatically* is set, or if startup is off and the last exit was by the user (`Coordinator.LastExitByUser`: clean exit and `exit-kind` not `windows`). After a Windows restart, update, power loss or crash it starts and the coordinator picks the sessions up (see [02](02-coordinator.md)). `--minimized` starts hidden in the tray.
 - Creates the `Coordinator` (data root override `AGENTSTOTABS_DATA`), the tray and the main window.
-- Start with Windows = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentsToTabs` (`"<exe>" --startup`), added/removed to match settings on every state change.
-- `ExitCompletely`: asks the page to save every draft (`MainWindow.FlushDraftsAsync` → `Bridge.FlushDraftsAsync`, acknowledged by `drafts.flushed`, 3 s limit), then coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
+- Run entry = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentsToTabs` (`"<exe>" --startup`). While the app runs it is present when Start with Windows **or** *Pick up after Windows restarts* (`ResumeAfterWindowsRestart`, default on) is set and Never is off (`ApplyRunningRegistration`, on every state change). A user exit (`ExitCompletely`) rewrites it to Start with Windows only, so the app stays closed after a reboot. The app also calls `RegisterApplicationRestart("--startup")` while pick-up is on (Windows Update restarts) and unregisters on a user exit.
+- `SessionEnding` (Windows sign-out, restart, shutdown, update): sets `SystemEnding`, calls `Coordinator.PrepareForSystemShutdown` (saves each run's state, `exit-kind = windows`) and does not run the user exit; `MainWindow.OnClosing` does nothing while `SystemEnding`.
+- `ExitCompletely` (user exit; `MainWindow.OnClosing` posts it with `Dispatcher.BeginInvoke` so the window is not closed from inside its own Closing event): asks the page to save every draft (`MainWindow.FlushDraftsAsync` → `Bridge.FlushDraftsAsync`, acknowledged by `drafts.flushed`, 3 s limit), then coordinator `ShutdownAsync` (stops all sessions), dispose tray, close windows, shut down.
 - Errors are logged to `%LOCALAPPDATA%\AgentsToTabs\diagnostics\app.log`.
 
 ## MainWindow

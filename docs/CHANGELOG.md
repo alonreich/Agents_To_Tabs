@@ -6,10 +6,15 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- If Windows restarts, installs updates or loses power while the app is open, the app now opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed. After the PC sleeps, sessions carry on by themselves.
+- Signing in to an account works and is clear: three plain choices, numbered steps, a status line that updates by itself, and nothing cut off. Account cards say who is signed in and what each account pays with.
+- Opening a session that belongs to another account now asks first and explains what happens.
+- Closing the window no longer logs an error.
 - Settings are simpler and safer: Turbo as the default now asks first, settings can be searched, exported, imported and restored, an API key can be replaced, History and Data are one Storage tab with a Danger zone, labels and explanations are plain, and folder exclusions apply at once even to running sessions.
 - Esc no longer stops Claude when you only meant to cancel a rename or close the command list; settings refuse impossible numbers; the Sessions menu works from the keyboard and offers Undo; copy buttons are readable in the light theme; shorter tab menu, complete shortcut list and clearer wording.
 
 ### Changed
+- Simpler screens: the session name shows once (on the tab), the More menu is shorter with three small groups, Sessions puts search first, the start screen lists your recent sessions, edit steps show how many lines changed, notes from other tabs have clear buttons, the Changes header fits one row, a starting session just says "Starting…", and settings show their explanation behind an ⓘ button. Counts read naturally ("1 session", "2 sessions").
 - Claude now talks to you inside the app instead of a terminal: clear formatted replies, each step it takes with its result, and its questions and permission requests answered with buttons right in the conversation. Earlier messages show when you reopen a session.
 - Copy and paste anywhere with a right-click, select text to copy or quote it, and paste or drop images into the message box.
 - Press F12 for a separate Live changes window that follows each file change as it happens. The Changes panel now starts hidden.

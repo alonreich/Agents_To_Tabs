@@ -120,7 +120,7 @@ public sealed partial class Coordinator : IDisposable
             RecoverAfterRestart();
             ReconcileTransfers();
             ReconcileRestores();
-            if (!Settings.RestoreTabs) CloseRestoredTabs();
+            if (!Settings.RestoreTabs && !PickedUpAfterSystemStop) CloseRestoredTabs();
             Scheduler.Stagger = TimeSpan.FromSeconds(Settings.StaggerSeconds);
             Scheduler.MaxConcurrentStarts = Settings.MaxConcurrentStarts;
         }
@@ -185,8 +185,12 @@ public sealed partial class Coordinator : IDisposable
     private void RecoverAfterRestart()
     {
         var clean = Db.Get<string[]>("ui", "clean-exit")?.FirstOrDefault() == "1";
+        var exitKind = Db.Get<string[]>("ui", "exit-kind")?.FirstOrDefault();
         Db.Put("ui", "clean-exit", null, new[] { "0" });
-        int unfinished = 0, queued = 0, uncertain = 0;
+        Db.Put("ui", "exit-kind", null, new[] { ExitRunning });
+        var systemStop = !clean || exitKind == ExitWindows;
+        PickedUpAfterSystemStop = systemStop && Settings.ResumeAfterWindowsRestart;
+        int unfinished = 0, queued = 0, uncertain = 0, continued = 0;
         foreach (var q in Queue.Values)
         {
             if (q.State is QueueState.Reserved) { q.State = QueueState.Approved; SaveQueue(q); }
@@ -204,18 +208,33 @@ public sealed partial class Coordinator : IDisposable
             if (m.LastRunState is "Busy" or "AwaitingInput" or "Stopping")
             {
                 m.Interrupted = true;
-                m.InterruptedNote = clean ? "Stopped at exit while working" : "Workspace interrupted while working";
+                m.InterruptedNote = !systemStop ? "Stopped at exit while working" : exitKind == ExitWindows ? "Windows restarted while Claude was working" : "Workspace interrupted while working";
                 unfinished++;
+                if (PickedUpAfterSystemStop && m.Status == MissionStatus.Open && m.Started && !m.Holds.Contains(HoldKinds.DeliveryUncertain))
+                {
+                    EnqueueContinueLocked(m, ContinueAfterRestartText, "pickup");
+                    continued++;
+                }
             }
             m.LastRunState = "Stopped";
             m.TurboRunId = null;
             var pending = Queue.Values.Count(q => q.MissionId == m.Id && QueueMachine.IsPending(q.State));
             queued += pending;
-            if ((pending > 0 || m.Interrupted) && !Settings.AutoResumeAfterRestart) m.Holds.Add(HoldKinds.Restart);
+            if ((pending > 0 || m.Interrupted) && !Settings.AutoResumeAfterRestart && !PickedUpAfterSystemStop) m.Holds.Add(HoldKinds.Restart);
             SaveMission(m);
         }
-        _uncleanExit = !clean;
-        if (!clean && (unfinished > 0 || queued > 0 || uncertain > 0) && ActiveAccountId is { } acc)
+        _uncleanExit = systemStop;
+        if (PickedUpAfterSystemStop && (unfinished > 0 || queued > 0) && ActiveAccountId is { } pickAcc)
+        {
+            AddNotice(new Notice
+            {
+                AccountId = pickAcc, Kind = "info", GroupKey = "recovery",
+                Headline = exitKind == ExitWindows ? "Picked up after Windows restarted" : "Picked up after an unexpected stop",
+                Sentence = Plural(continued, "session continues", "sessions continue") + " where it stopped · " + Plural(queued, "waiting message is", "waiting messages are") + " sent as usual."
+                    + (uncertain > 0 ? $" {Plural(uncertain, "message needs", "messages need")} your check first." : ""),
+            });
+        }
+        else if (systemStop && (unfinished > 0 || queued > 0 || uncertain > 0) && ActiveAccountId is { } acc)
         {
             AddNotice(new Notice
             {
@@ -260,6 +279,7 @@ public sealed partial class Coordinator : IDisposable
             foreach (var w in ExternalWatches.Values) w.Dispose();
             ExternalWatches.Clear();
             Db.Put("ui", "clean-exit", null, new[] { "1" });
+            Db.Put("ui", "exit-kind", null, new[] { ExitUser });
         }
         Hooks.Dispose();
         _instanceLock.Dispose();

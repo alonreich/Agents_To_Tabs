@@ -1,5 +1,5 @@
 import { call, send, on } from "./bridge";
-import { h, clear, showToast } from "./dom";
+import { h, clear, showToast, plural } from "./dom";
 import { modal } from "./editor";
 
 const params = new URLSearchParams(location.search);
@@ -74,7 +74,7 @@ async function load() {
   const c = d.change;
   picked.clear();
   const go = (id: number | null | undefined) => { if (id == null) return; changeId = id; fromLink = false; load(); };
-  const timeline = h("details", { class: "timeline" }, h("summary", null, `File timeline · ${d.total} version(s)`));
+  const timeline = h("details", { class: "timeline" }, h("summary", null, `File timeline · ${plural(d.total, "version")}`));
   timeline.addEventListener("toggle", async () => {
     if (!(timeline as HTMLDetailsElement).open || timeline.querySelector("ol")) return;
     const v = (await call<any[]>("fileVersions", { missionId, path: c.path })).data ?? [];
@@ -112,7 +112,7 @@ async function load() {
     h("button", { class: "link", onclick: () => { picked.clear(); body.querySelectorAll<HTMLInputElement>("input.pick").forEach((x) => (x.checked = false)); syncPicked(); } }, "Clear"));
   const syncPicked = () => {
     linesBar.classList.toggle("hidden", picked.size === 0);
-    linesBar.firstChild!.textContent = `${picked.size} line(s) selected`;
+    linesBar.firstChild!.textContent = `${plural(picked.size, "line")} selected`;
   };
   root.append(head, h("div", { class: "row small" }, timeline), linesBar);
   if (d.truncated) root.append(h("div", { class: "banner hint" }, d.reason ?? "Shown as a whole-block change."));
@@ -180,7 +180,7 @@ async function restore(hunk: number | null, mode: "change" | "whole" | "lines" =
   const preview = h("div", { class: "diff small-diff" }, ...(p.lines ?? []).filter((l: any) => l.op !== "Equal").slice(0, 400).map((l: any) =>
     h("div", { class: `dl ${l.op.toLowerCase()}` }, h("span", { class: "sig" }, l.op === "Insert" ? "+" : "−"), h("span", { class: "code" }, l.text))));
   const dlg = modal(title, h("div", null,
-    h("p", null, p.canApply ? (p.reason ?? `This changes ${p.path} as shown. Later edits by others are kept${p.conflicts ? `, except ${p.conflicts} conflicting block(s)` : ""}.`) + " A recovery copy of the current file is stored first, and this restore can itself be undone from the timeline." : p.reason),
+    h("p", null, p.canApply ? (p.reason ?? `This changes ${p.path} as shown. Later edits by others are kept${p.conflicts ? `, except ${p.conflicts} ${p.conflicts === 1 ? "conflicting block" : "conflicting blocks"}` : ""}.`) + " A recovery copy of the current file is stored first, and this restore can itself be undone from the timeline." : p.reason),
     preview,
     h("div", { class: "actions" },
       h("button", { onclick: () => dlg.remove() }, "Cancel"),

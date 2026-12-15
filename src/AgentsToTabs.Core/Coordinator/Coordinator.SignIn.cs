@@ -48,21 +48,48 @@ public sealed class SignInSession : IDisposable
     public static string Clean(string line) =>
         System.Text.RegularExpressions.Regex.Replace(line, @"\x1B\[[0-?]*[ -/]*[@-~]|\x1B\][^\x07]*\x07|[\x00-\x08\x0B-\x1F]", "").TrimEnd();
 
+    public static readonly TimeSpan PartialLineWait = TimeSpan.FromMilliseconds(300);
+
+    private void Emit(string raw)
+    {
+        var line = Clean(raw);
+        if (line.Length == 0) return;
+        lock (_lock) { _lines.Add(line); if (_lines.Count > 200) _lines.RemoveAt(0); }
+        try { Line?.Invoke(line); } catch { }
+    }
+
     private void Pump(Stream s)
     {
+        var decoder = new UTF8Encoding(false).GetDecoder();
+        var bytes = new byte[4096];
+        var chars = new char[8192];
+        var pending = new StringBuilder();
         try
         {
-            using var reader = new StreamReader(s, new UTF8Encoding(false));
-            while (reader.ReadLine() is { } raw)
+            while (true)
             {
-                var line = Clean(raw);
-                if (line.Length == 0) continue;
-                lock (_lock) { _lines.Add(line); if (_lines.Count > 200) _lines.RemoveAt(0); }
-                try { Line?.Invoke(line); } catch { }
+                var read = s.ReadAsync(bytes, 0, bytes.Length);
+                if (pending.Length > 0 && !read.Wait(PartialLineWait))
+                {
+                    Emit(pending.ToString());
+                    pending.Clear();
+                }
+                var n = read.GetAwaiter().GetResult();
+                if (n <= 0) break;
+                pending.Append(chars, 0, decoder.GetChars(bytes, 0, n, chars, 0));
+                for (var i = 0; i < pending.Length; i++)
+                {
+                    if (pending[i] != '\n') continue;
+                    Emit(pending.ToString(0, i));
+                    pending.Remove(0, i + 1);
+                    i = -1;
+                }
             }
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
+        catch (AggregateException) { }
+        if (pending.Length > 0) Emit(pending.ToString());
     }
 
     public List<string> Lines() { lock (_lock) return [.. _lines]; }

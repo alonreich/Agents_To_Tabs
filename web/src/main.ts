@@ -1,5 +1,5 @@
 import { call, on, send, setViewResolver } from "./bridge";
-import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast } from "./dom";
+import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast, plural } from "./dom";
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
@@ -11,7 +11,7 @@ let activeViewId: string | null = null;
 interface Pane {
   viewId: string; missionId: string; root: HTMLElement; title: HTMLElement; holds: HTMLElement; termHost: HTMLElement;
   edHost: HTMLElement; queue: HTMLElement; cards: HTMLElement; side: HTMLElement; changes: HTMLElement; peers: HTMLElement;
-  term: ChatView; editor: PromptEditor; changeScope: "session" | "project"; editingTitle: boolean;
+  term: ChatView; editor: PromptEditor; changeScope: "session" | "project";
 }
 const panes = new Map<string, Pane>();
 
@@ -310,7 +310,7 @@ async function smartClose(viewId: string) {
   if (!q.ok || !q.data) { toast(q.error ?? "This tab could not be closed.", "failure"); return; }
   if (!q.data.needsChoice) { await act("close", { viewId, choice: "auto" }); return; }
   const dlg = modal("This session still has work", h("div", null,
-    h("p", null, q.data.queueCount > 0 ? `It has ${q.data.queueCount} queued message(s) that have not been sent yet.` : "Claude is working on a turn or waiting for you."),
+    h("p", null, q.data.queueCount > 0 ? `It has ${plural(q.data.queueCount, "queued message")} that ${q.data.queueCount === 1 ? "has" : "have"} not been sent yet.` : "Claude is working on a turn or waiting for you."),
     h("div", { class: "actions vertical" },
       h("button", { class: "primary", onclick: async () => { dlg.remove(); await act("close", { viewId, choice: "background" }); } }, "Keep running in the background"),
       h("button", { class: "danger", onclick: async () => { dlg.remove(); await act("close", { viewId, choice: "stop" }); } }, "Stop the session and close"),
@@ -334,7 +334,11 @@ function renderBanners() {
     banner.append(h("div", { class: "banner usage-decision", role: "alert" },
       h("div", { class: "grow" },
         h("strong", null, d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} usage at ${Math.round(d.triggerPct)}%`),
-        h("div", null, `${u.affected} session(s) are paused before their next step. ${weekly ? "The weekly allowance" : "The 5-hour window"} resets ${d.resetAt ? `in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()})` : "at an unknown time"}.${more > 0 ? ` ${more} more usage warning(s) wait after this one.` : ""}`),
+        h("div", null, [
+          u.affected > 0 ? `${plural(u.affected, "session")} paused before the next step.` : "No sessions paused yet.",
+          d.resetAt ? `${weekly ? "Weekly allowance" : "5-hour window"} resets in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()}).` : "Reset time not known yet.",
+          more > 0 ? `${plural(more, "more usage warning")} after this one.` : "",
+        ].filter(Boolean).join(" ")),
         (u.affectedProjects ?? []).length > 0 && h("ul", { class: "small affected" }, ...(u.affectedProjects ?? []).map((p: any) => h("li", null,
           h("strong", null, p.name), ": ", p.tabs.map((x: any) => `Tab ${x.tab}${x.background ? " (background)" : ""}`).join(", "),
           p.owned && h("button", { class: "link", title: "Review a handover of this project's work, with a preview", onclick: () => {
@@ -401,7 +405,7 @@ function ensurePane(t: any): Pane {
   const vsplit = h("div", { class: "splitter-v", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize changes panel" });
   const left = h("div", { class: "left" }, termHost, edHost);
   const root = h("section", { class: "pane", dataset: { view: t.viewId } }, title, holds, h("div", { class: "pane-body" }, left, vsplit, side));
-  p = { viewId: t.viewId, missionId: t.missionId, root, title, holds, termHost, edHost, queue, cards, side, changes, peers, term, editor, changeScope: "session", editingTitle: false };
+  p = { viewId: t.viewId, missionId: t.missionId, root, title, holds, termHost, edHost, queue, cards, side, changes, peers, term, editor, changeScope: "session" };
   const pane = p;
   side.style.width = `${t.changesWidth || 340}px`;
   side.classList.toggle("hidden", t.changesOpen === false);
@@ -412,7 +416,7 @@ function ensurePane(t: any): Pane {
       h("select", { "aria-label": "Show changes for", onchange: (e: any) => { pane.changeScope = e.target.value; loadChanges(pane); } },
         h("option", { value: "session" }, "This session"), h("option", { value: "project" }, "Whole project")),
       h("span", { class: "grow" }),
-      h("button", { title: "Undo everything one prompt (or this whole session) changed, across all files", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane), t.viewId) }, "Undo or checkpoint…"),
+      h("button", { class: "compact", title: "Undo everything one prompt (or this whole session) changed, or go back to a checkpoint", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane), t.viewId) }, "Undo…"),
       h("button", { class: "icon", title: "Rescan the project for changes", "aria-label": "Rescan changes", onclick: () => { const cur = S.tabs.find((x: any) => x.viewId === t.viewId); if (cur) act("rescan", { projectId: cur.projectId }).then(() => loadChanges(pane)); } }, "↻"),
       h("button", { class: "icon", title: "Hide changes", "aria-label": "Hide changes", onclick: () => { side.classList.add("hidden"); call("layout", { viewId: t.viewId, changesOpen: false }); renderTitle(pane, S.tabs.find((x: any) => x.viewId === t.viewId)); } }, "×")),
     peers, changes);
@@ -584,27 +588,28 @@ function tabMenuItems(t: any): MenuEntry[] {
       if (mode.toLowerCase() === "turbo" && !(await confirmTurbo())) return;
       act("newSession", { folder: t.fullPath, priority: "Normal", mode });
     } },
-    { label: "Live changes window  F12", onClick: () => toggleLive(t) },
-    { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
-    { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
-    "sep",
-    { label: "Priority…", detail: t.priority, onClick: () => subMenu([{ heading: "Priority" },
-      ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) }))]) },
-    waitTargets.length > 0 && { label: "Wait for another tab…", onClick: () => subMenu([{ heading: "Wait for another tab to finish" },
-      ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) }))]) },
-    "sep",
-    { label: "Handover…", onClick: () => openHandover(S, t, toast) },
-    { label: "Transfer ownership…", onClick: () => openTransfer(S, t, toast) },
-    t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) },
-    { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
-    { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
-    { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) },
-    t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
-      : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
-    { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
+    { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
+    { label: "Live changes window  F12", onClick: () => toggleLive(t) },
     { label: "Session details", onClick: () => showDetails(t) },
+    "sep",
+    { label: "Order and waiting ›", detail: `${t.priority}${t.autoResumeOnReset ? "" : " · no auto-resume"}`, onClick: () => subMenu([{ heading: "Order and waiting" },
+      ...["Critical", "Normal", "Low"].map((x) => ({ label: `Priority: ${x}`, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
+      "sep",
+      ...waitTargets.map((x: any) => ({ label: `Wait for tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
+      { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
+    { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
+      { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
+      { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
+      t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) },
+      { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) }]) },
+    { label: "Tab and process ›", onClick: () => subMenu([{ heading: "Tab and process" },
+      { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
+      { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
+      { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
+      t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
+        : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }]) },
     "sep",
     { label: "Close tab  Ctrl+W", onClick: () => smartClose(t.viewId) },
     { label: "Remove from list", danger: true, onClick: () => removeFromList(t) },
@@ -612,13 +617,10 @@ function tabMenuItems(t: any): MenuEntry[] {
 }
 
 function renderTitle(p: Pane, t: any) {
-  if (p.editingTitle) return;
   clear(p.title);
-  const titleEl = h("span", {
-    class: "m-title", tabindex: 0, role: "button", title: "Click or press Enter to rename", "aria-label": `Rename session: ${t.title || "Untitled session"}`,
-    onclick: () => editTitle(p, t),
-    onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editTitle(p, t); } },
-  }, t.title || "Untitled session");
+  const starting = !!(t.runId && !t.identityVerified && !t.identityProblem);
+  const stateText = starting ? "Starting…" : t.state;
+  const stateTip = starting ? (t.hooks ? "Waiting for Claude Code to confirm the conversation. Nothing is sent until it does." : "Waiting for Claude Code to report in.") : t.state;
   const modeTips: Record<string, string> = {
     Restricted: "Claude asks every time",
     Project: "Project edits and safe commands allowed, risky actions denied. Policy-enforced, not an OS sandbox.",
@@ -643,8 +645,9 @@ function renderTitle(p: Pane, t: any) {
   }, "More ▾");
   put(p.title,
     h("div", { class: "tr-left" },
-      titleEl,
-      h("span", { class: `state-label ${stateClass(t)}` }, t.state),
+      h("span", { class: `state-label ${starting ? "busy" : stateClass(t)}`, title: stateTip, role: "status" }, stateText),
+      h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(t.fullPath)),
+      t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
       t.priority !== "Normal" && h("span", { class: `badge ${t.priority === "Critical" ? "bad" : ""}`, title: t.priorityTip }, t.priority),
       t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
@@ -684,23 +687,6 @@ function renderTitle(p: Pane, t: any) {
   if (t.interrupted) p.holds.append(h("span", { class: "hold restart" }, t.interruptedNote ?? "Interrupted by restart"));
   if (t.suggestions?.length && !t.waitFor.length) for (const s of t.suggestions)
     p.holds.append(h("span", { class: "hold suggestion" }, `Related to tab ${s.tab}: ${s.reason}`, h("button", { class: "link", onclick: () => act("waitFor", { missionId: t.missionId, onMissionId: s.missionId, viewId: t.viewId }) }, " Wait for it")));
-  if (t.runId && !t.identityVerified && !t.identityProblem) p.holds.append(h("span", { class: "hold muted" }, t.hooks ? "Waiting for Claude Code to confirm the conversation… nothing is sent until it does" : "Waiting for Claude Code to report in…"));
-}
-
-function editTitle(p: Pane, t: any) {
-  p.editingTitle = true;
-  const inp = h("input", { class: "m-title-edit", value: t.title, maxlength: 120 }) as HTMLInputElement;
-  const done = async (save: boolean) => {
-    if (!p.editingTitle) return;
-    p.editingTitle = false;
-    if (save && inp.value.trim() && inp.value !== t.title) await act("rename", { missionId: t.missionId, title: inp.value.trim() });
-    renderTitle(p, S.tabs.find((x: any) => x.viewId === p.viewId) ?? t);
-  };
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); else if (e.key === "Escape") { e.stopPropagation(); done(false); } });
-  inp.addEventListener("blur", () => done(true));
-  p.title.querySelector(".m-title")?.replaceWith(inp);
-  inp.focus();
-  inp.select();
 }
 
 async function removeFromList(t: any) {
@@ -797,16 +783,16 @@ function renderCards(p: Pane) {
     const incoming = c.toMissionId === p.missionId;
     const edit = cardEdits.get(c.id);
     const changedElsewhere = edit && edit.base !== c.text;
-    const txt = h("textarea", { class: "mono", rows: 2, "aria-label": `Note ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
+    const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Note ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
       oninput: (e: any) => cardEdits.set(c.id, { base: edit?.base ?? c.text, text: e.target.value }) }) as HTMLTextAreaElement;
     txt.value = edit ? edit.text : c.text;
     p.cards.append(h("div", { class: `card ${c.type}` },
-      h("div", { class: "row" }, h("strong", null, `${c.type} ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`), h("span", { class: "muted small grow" }, incoming ? c.fromTitle : c.toTitle)),
+      h("div", { class: "row" }, h("strong", null, `${c.type.charAt(0).toUpperCase() + c.type.slice(1)} ${incoming ? `from tab ${c.from}` : `for tab ${c.to}`}`), h("span", { class: "muted small grow" }, incoming ? c.fromTitle : c.toTitle)),
       txt,
       changedElsewhere && h("div", { class: "small warn-text" }, "This note changed elsewhere while you edited it. Your text is kept; the new text is: ", c.text),
       h("div", { class: "actions" },
         h("button", { dataset: { fk: "card-x-" + c.id }, onclick: async () => { const r = await act("cards.dismiss", { cardId: c.id }); if (r.ok) cardEdits.delete(c.id); } }, "Dismiss"),
-        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: `Copies the note and opens it for review in tab ${c.to} · ${c.toTitle ?? ""}`, onclick: async (e: MouseEvent) => {
+        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the note in your message box so you can review it before sending. It is also copied." : `Opens the note for review in tab ${c.to} · ${c.toTitle ?? ""}. It is also copied.`, onclick: async (e: MouseEvent) => {
           const btn = e.currentTarget as HTMLButtonElement;
           if (btn.disabled) return;
           btn.disabled = true;
@@ -820,7 +806,7 @@ function renderCards(p: Pane) {
             for (let i = 0; viewId && i < 50 && !(S.tabs.some((x: any) => x.viewId === viewId) && panes.get(viewId)); i++) await new Promise((res) => setTimeout(res, 100));
             if (viewId && panes.get(viewId)) { await activate(viewId); await panes.get(viewId)?.editor.load(r.resultId ?? undefined); panes.get(viewId)?.editor.focus(); }
           } finally { btn.disabled = false; }
-        } }, `Copy & go to tab ${c.to}`))));
+        } }, incoming ? "Put in my message box" : `Send to tab ${c.to}`))));
   }
 }
 
@@ -846,16 +832,34 @@ function proposeCard(t: any) {
     { dirty: () => ta.value.trim() !== "" });
 }
 
+async function fillRecent(list: HTMLElement) {
+  const r = await call<any>("finder.search", { query: "", filter: "all" });
+  const items = (r.data?.results ?? []).filter((x: any) => x.kind === "mission" && x.canResume && x.accountId === S.activeAccountId).slice(0, 5);
+  if (!list.isConnected || !items.length) return;
+  list.append(...items.map((it: any) => h("button", {
+    class: "recent-row", role: "listitem", title: it.fullPath,
+    onclick: async () => {
+      const x = await call("finder.open", { kind: it.kind, id: it.id, accountId: it.accountId, viewId: it.openViewId });
+      if (!x.ok) toast(x.error ?? "Could not open", "failure"); else focusActive();
+    },
+  }, h("span", { class: "rr-title" }, it.title), h("span", { class: "rr-folder" }, ltr(it.folder)), h("span", { class: "rr-time" }, relTime(it.lastActive)))));
+}
+
 function renderWork() {
   const ids = new Set(S.tabs.map((t: any) => t.viewId));
   for (const [id, p] of panes) if (!ids.has(id)) { p.term.dispose(); p.editor.dispose(); p.root.remove(); panes.delete(id); }
   if (S.tabs.length === 0) {
-    work.querySelector(".empty-work")?.remove();
-    work.appendChild(h("div", { class: "empty-work" },
+    const existing = work.querySelector<HTMLElement>(".empty-work");
+    if (existing && existing.dataset.account === String(S.activeAccountId ?? "")) return;
+    existing?.remove();
+    const recent = h("div", { class: "recent-list", role: "list", "aria-label": "Recent sessions" });
+    work.appendChild(h("div", { class: "empty-work", dataset: { account: String(S.activeAccountId ?? "") } },
       h("h2", null, "No open sessions"),
-      h("p", null, "Open a recent session or start a new one in a project folder."),
+      h("p", null, "Pick up a recent session, or start a new one in a project folder."),
+      recent,
       h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Open or start a session  ·  Ctrl+T"),
       h("div", { class: "muted small" }, h("button", { class: "link", onclick: () => modal("Keyboard shortcuts", shortcutSheet()) }, "Keyboard shortcuts"))));
+    void fillRecent(recent);
     return;
   }
   work.querySelector(".empty-work")?.remove();
@@ -882,7 +886,7 @@ function renderWork() {
         h("button", { class: "link", onclick: () => call("rescan", { projectId: t.projectId }) }, " Recheck"),
         t.externalState === "uncertain" && h("button", { class: "link", title: "Confirm that this conversation is not open anywhere else. Continuing adds to its original history.", onclick: () => act("external.confirmClosed", { missionId: t.missionId, viewId: t.viewId }) }, " I closed it")));
       idle.append(h("div", null, t.interrupted ? t.interruptedNote ?? "Interrupted" : "Claude Code is not running in this tab."),
-        h("div", { class: "small" }, t.queue.length ? `${t.queue.length} queued message(s) will be sent when it starts and nothing holds it.` : "Starting it opens Claude in this project folder. Nothing is sent until you write."),
+        h("div", { class: "small" }, t.queue.length ? `${plural(t.queue.length, "queued message")} will be sent when it starts and nothing holds it.` : "Starting it opens Claude in this project folder. Nothing is sent until you write."),
         h("button", { class: "primary", disabled: t.role === "Mirror", dataset: { fk: "start-" + t.viewId }, onclick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }, t.interrupted ? "Resume session" : "Start Claude Code"));
     } else idle?.remove();
     if (t.viewId === activeViewId) {
@@ -1008,7 +1012,7 @@ function renderDrawer() {
   const dismissable = (S.notices ?? []).filter((n: any) => !n.resolved && !n.actionable);
   drawer.append(h("div", { class: "drawer-head" }, h("strong", null, "Notifications"), h("span", { class: "grow" }),
     dismissable.length > 0 && h("button", { class: "link", dataset: { fk: "dismiss-all" }, title: "Dismiss every notification that does not need a decision",
-      onclick: async () => { for (const n of dismissable) await call("notices.resolve", { id: n.id }); toast(`Dismissed ${dismissable.length} notification(s). Ones that need a decision stay.`); } }, "Dismiss all"),
+      onclick: async () => { for (const n of dismissable) await call("notices.resolve", { id: n.id }); toast(`Dismissed ${plural(dismissable.length, "notification")}. Ones that need a decision stay.`); } }, "Dismiss all"),
     h("button", { class: "icon", dataset: { fk: "drawer-close" }, "aria-label": "Close notifications", onclick: closeDrawer }, "×")));
   const list = h("div", { class: "notices" });
   if (!S.notices?.length) list.append(h("div", { class: "empty" }, "Nothing needs you."));

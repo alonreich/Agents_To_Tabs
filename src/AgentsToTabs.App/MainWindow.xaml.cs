@@ -72,16 +72,16 @@ public partial class MainWindow : Window
         w.Closed += (_, _) => _children.Remove(w);
     }
 
-    private async void OnClosing(object? sender, CancelEventArgs e)
+    private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (_exiting) return;
+        if (_exiting || App.Current.SystemEnding) return;
         e.Cancel = true;
         if (_c.Settings.CloseToTray && TrayAvailable)
         {
             HideToTray();
             return;
         }
-        await App.Current.ExitCompletely();
+        Dispatcher.BeginInvoke(async () => await App.Current.ExitCompletely());
     }
 
     public void HideToTray()

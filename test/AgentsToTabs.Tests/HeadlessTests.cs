@@ -316,6 +316,21 @@ public class HeadlessTests
         Assert.Equal("text", SignInSession.Clean("\u001b[1mtext\u001b[0m"));
     }
 
+    [Fact]
+    public async Task SignInPromptWithoutANewLineIsShownBeforeTheCodeIsSent()
+    {
+        using var t = new TempDir();
+        var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string)e.Value!);
+        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        using var s = SignInSession.Start("acc", cmd, ["/q", "/v:on", "/c", "set /p CODE=Paste code here if prompted ^> &echo got !CODE!"], t.Path, env);
+        var seen = new TaskCompletionSource<bool>();
+        s.Line += l => { if (l.Contains("Paste code here")) seen.TrySetResult(true); };
+        Assert.Same(seen.Task, await Task.WhenAny(seen.Task, Task.Delay(10000)));
+        s.Input("abc123");
+        for (var i = 0; i < 100 && !s.Lines().Any(l => l.Contains("got abc123")); i++) await Task.Delay(100);
+        Assert.Contains(s.Lines(), l => l.Contains("got abc123"));
+    }
+
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
 
     [Fact]

@@ -200,9 +200,9 @@ public sealed partial class Coordinator
                 .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
             var pendingTransfer = Db.All<TransferRecord>("transfer").Any(t => (t.SourceAccountId == accountId || t.DestAccountId == accountId) && t.Stage is "prepared" or "publishing" or "committing");
             var blockers = new List<string>();
-            if (running > 0) blockers.Add($"{running} Claude Code session(s) are running. Stop them first.");
-            if (uncertain > 0) blockers.Add($"{uncertain} prompt(s) have unknown delivery. Resolve them first.");
-            if (owned.Count > 0) blockers.Add($"It owns {owned.Count} project(s). Transfer or release each one first.");
+            if (running > 0) blockers.Add($"{Plural(running, "Claude Code session is", "Claude Code sessions are")} running. Stop them first.");
+            if (uncertain > 0) blockers.Add($"{Plural(uncertain, "prompt has", "prompts have")} unknown delivery. Resolve them first.");
+            if (owned.Count > 0) blockers.Add($"It owns {Plural(owned.Count, "project", "projects")}. Transfer or release each one first.");
             if (pendingTransfer) blockers.Add("A transfer involving this account is not finished.");
             var credentials = a.Kind switch
             {

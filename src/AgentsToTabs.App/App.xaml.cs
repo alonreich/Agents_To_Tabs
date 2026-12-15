@@ -17,11 +17,21 @@ public partial class App : Application
     public Tray? Tray { get; private set; }
     public MainWindow? MainWin { get; private set; }
     public bool ExitRequested { get; private set; }
+    public bool SystemEnding { get; private set; }
 
     public static new App Current => (App)Application.Current;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterApplicationRestart(string? commandLine, int flags);
+
+    [DllImport("kernel32.dll")]
+    private static extern int UnregisterApplicationRestart();
+
+    private const int RestartNoCrash = 1;
+    private const int RestartNoHang = 2;
 
     private static readonly string LocationPointer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentsToTabs.location");
 
@@ -110,7 +120,8 @@ public partial class App : Application
         if (startup)
         {
             var settings = LoadSettingsQuick();
-            if (settings.never || !settings.startWithWindows)
+            var pickUp = settings.pickUp && !Coordinator.LastExitByUser();
+            if (settings.never || (!settings.startWithWindows && !pickUp))
             {
                 Shutdown();
                 return;
@@ -124,18 +135,50 @@ public partial class App : Application
         var startHidden = (minimized || (startup && Coordinator.Settings.StartMinimized)) && Tray is not null;
         if (!startHidden) MainWin.Show();
         MainWin.TrayAvailable = Tray is not null;
-        ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
+        SessionEnding += (_, _) => OnWindowsEnding();
+        ApplyRunningRegistration();
         Coordinator.StateChanged += () => Dispatcher.BeginInvoke(() =>
         {
-            ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
+            ApplyRunningRegistration();
             Tray?.Update();
         });
     }
 
-    private (bool never, bool startWithWindows) LoadSettingsQuick()
+    private (bool never, bool startWithWindows, bool pickUp) LoadSettingsQuick()
     {
         var s = Coordinator.Db.Get<AgentsToTabs.Core.Model.AppSettings>("settings", "app");
-        return (s?.NeverStartAutomatically ?? false, s?.StartWithWindows ?? false);
+        return (s?.NeverStartAutomatically ?? false, s?.StartWithWindows ?? false, s?.ResumeAfterWindowsRestart ?? true);
+    }
+
+    private bool PickUpEnabled => Coordinator.Settings.ResumeAfterWindowsRestart && !Coordinator.Settings.NeverStartAutomatically;
+
+    private void ApplyRunningRegistration()
+    {
+        if (ExitRequested || SystemEnding) return;
+        var s = Coordinator.Settings;
+        ApplyStartupRegistration(!s.NeverStartAutomatically && (s.StartWithWindows || s.ResumeAfterWindowsRestart));
+        ApplyRestartRegistration(PickUpEnabled);
+    }
+
+    private static bool _restartRegistered;
+
+    private static void ApplyRestartRegistration(bool enabled)
+    {
+        if (DataRootOverride is not null || enabled == _restartRegistered) return;
+        try
+        {
+            if (enabled) RegisterApplicationRestart("--startup", RestartNoCrash | RestartNoHang);
+            else UnregisterApplicationRestart();
+            _restartRegistered = enabled;
+        }
+        catch { }
+    }
+
+    private void OnWindowsEnding()
+    {
+        if (ExitRequested) return;
+        SystemEnding = true;
+        try { Coordinator.PrepareForSystemShutdown(); } catch (Exception ex) { Log("system-shutdown", ex); }
     }
 
     public void ShowMain()
@@ -149,8 +192,10 @@ public partial class App : Application
 
     public async Task ExitCompletely()
     {
-        if (ExitRequested) return;
+        if (ExitRequested || SystemEnding) return;
         ExitRequested = true;
+        ApplyStartupRegistration(Coordinator.Settings.StartWithWindows && !Coordinator.Settings.NeverStartAutomatically);
+        ApplyRestartRegistration(false);
         if (MainWin is not null) { try { await MainWin.FlushDraftsAsync(); } catch (Exception ex) { Log("flush", ex); } }
         MainWin?.ShowExiting();
         try { await Coordinator.ShutdownAsync(); } catch (Exception ex) { Log("exit", ex); }

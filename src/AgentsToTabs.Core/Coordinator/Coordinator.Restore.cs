@@ -92,9 +92,9 @@ public sealed partial class Coordinator
             RescanProject(p.Id);
             if (r.FailPath is not null)
                 return OpResult.Fail(r.Unrolled.Count == 0
-                    ? $"Stopped at {r.FailPath}: {r.FailMessage} Nothing was changed: the {r.Done} file(s) restored before it were put back."
+                    ? $"Stopped at {r.FailPath}: {r.FailMessage} Nothing was changed: {(r.Done == 1 ? "the file" : $"the {r.Done} files")} restored before it {(r.Done == 1 ? "was" : "were")} put back."
                     : $"Stopped at {r.FailPath}: {r.FailMessage} These files could not be put back and are restored: {string.Join(", ", r.Unrolled)}. Each restore can be undone from the timeline.");
-            return OpResult.Success(message: $"Restored {r.Done} file(s). Each restoration can be undone from the timeline.");
+            return OpResult.Success(message: $"Restored {Plural(r.Done, "file", "files")}. Each restoration can be undone from the timeline.");
         }
         finally { EndRestore(token); }
     }
@@ -199,7 +199,7 @@ public sealed partial class Coordinator
                 {
                     AccountId = j.AccountId, Kind = "safety", Actionable = true, GroupKey = "restore-" + j.Id,
                     Headline = "Restore was interrupted",
-                    Sentence = $"{restored} of {j.Steps.Count} file(s) were restored before the app closed." +
+                    Sentence = $"{restored} of {Plural(j.Steps.Count, "file", "files")} {(restored == 1 ? "was" : "were")} restored before the app closed." +
                                (elsewhere.Count > 0 ? $" Changed by someone else since, kept as they are: {string.Join(", ", elsewhere)}." : "") +
                                " Sessions in this project wait until you choose Finish or Undo.",
                     ActionLabel = "Decide", Action = "restore-recover:" + j.Id,

@@ -6,6 +6,24 @@ let chatToast: (text: string, kind?: string) => void = () => {};
 export function setChatToast(fn: (text: string, kind?: string) => void) { chatToast = fn; }
 
 const dec = new TextDecoder();
+export function lineDelta(before: string, after: string): [number, number] {
+  const o = before === "" ? [] : before.split("\n"), n = after === "" ? [] : after.split("\n");
+  let p = 0;
+  while (p < o.length && p < n.length && o[p] === n[p]) p++;
+  let q = 0;
+  while (q < o.length - p && q < n.length - p && o[o.length - 1 - q] === n[n.length - 1 - q]) q++;
+  return [n.length - p - q, o.length - p - q];
+}
+
+function editStat(tool: string, input: Json): HTMLElement | null {
+  let add = 0, del = 0;
+  if (tool === "Write" && typeof input?.content === "string") add = input.content.replace(/\n$/, "").split("\n").length;
+  else if (tool === "Edit" && typeof input?.old_string === "string") [add, del] = lineDelta(input.old_string, str(input.new_string));
+  else if (tool === "MultiEdit" && Array.isArray(input?.edits)) for (const e of input.edits) { const [a, d] = lineDelta(str(e.old_string), str(e.new_string)); add += a; del += d; }
+  else return null;
+  return h("span", { class: "tool-stat", "aria-label": `${add} lines added, ${del} removed` }, h("span", { class: "add" }, `+${add}`), " ", h("span", { class: "del" }, `−${del}`));
+}
+
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const PATH_RE = /^(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.@-]+[\\/])*[\w.@-]+\.[A-Za-z0-9]{1,8}(?::\d+){0,2}$/;
 const MAX_RESULT = 4000;
@@ -503,8 +521,9 @@ export class ChatView {
     const head = h("summary", null,
       h("span", { class: "tool-state", "aria-hidden": "true" }),
       h("span", { class: "tool-name" }, toolVerb(tool)),
-      pathish ? h("button", { class: "path-link", type: "button", title: summary, onclick: (e: Event) => { e.preventDefault(); this.onFileLink?.(summary); } }, baseName(summary))
-        : h("span", { class: "tool-summary", title: summary }, short(summary.replace(/\s+/g, " "), 140)));
+      pathish ? h("button", { class: "path-link", type: "button", title: `${summary}\nOpen this change`, onclick: (e: Event) => { e.preventDefault(); this.onFileLink?.(summary); } }, baseName(summary))
+        : h("span", { class: "tool-summary", title: summary }, short(summary.replace(/\s+/g, " "), 140)),
+      editStat(tool, input));
     const body = h("div", { class: "tool-body" }, this.toolDetail(tool, input));
     const card = h("details", { class: "tool", dataset: { state: "running", tool } }, head, body);
     if (b.id) this.tools.set(b.id, card);

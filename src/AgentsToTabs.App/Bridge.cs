@@ -726,7 +726,7 @@ public sealed class Bridge : IDisposable
         return new
         {
             canApply = files.Count > 0 && blocked.Count == 0,
-            reason = files.Count == 0 ? "Nothing to undo: the files already match." : blocked.Count > 0 ? $"{blocked.Count} file(s) cannot be restored automatically; nothing will change until they are resolved." : null,
+            reason = files.Count == 0 ? "Nothing to undo: the files already match." : blocked.Count > 0 ? $"{Coordinator.Plural(blocked.Count, "file", "files")} cannot be restored automatically; nothing will change until they are resolved." : null,
             files,
         };
     }

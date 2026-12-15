@@ -482,7 +482,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = x.DestAccountId, Kind = "handover", GroupKey = "xfr-in-" + x.Id,
-                    Headline = $"Received {x.Selected.Count} session(s)", Sentence = x.ResumeSelected ? "Each has its own tab and starts by itself once nothing holds it." : "Each has its own tab and waits: open it and choose Resume to continue.",
+                    Headline = $"Received {Plural(x.Selected.Count, "session", "sessions")}", Sentence = x.ResumeSelected ? "Each has its own tab and starts by itself once nothing holds it." : "Each has its own tab and waits: open it and choose Resume to continue.",
                     ActionLabel = "Open", Action = "finder",
                 });
         }

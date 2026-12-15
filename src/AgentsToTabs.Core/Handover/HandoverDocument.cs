@@ -373,9 +373,9 @@ public static partial class HandoverDocument
         if (lastManaged < 0) foreach (var id in added) sb.Append(final[id]).Append("\n\n");
         var result = sb.ToString().TrimEnd() + "\n";
         if (user.Count > 0) warnings.Add(keepOthers
-            ? $"{user.Count} block(s) of text written outside Agents To Tabs stay exactly where they are."
+            ? $"{Coordinator.Coordinator.Plural(user.Count, "block", "blocks")} of text written outside Agents To Tabs {(user.Count == 1 ? "stays" : "stay")} exactly where they are."
             : "Reviewed user-written content remains in the file and is visible to the recipient.");
-        if (conflicts.Count > 0) warnings.Add($"{conflicts.Count} section(s) were edited by hand and need a choice before saving.");
+        if (conflicts.Count > 0) warnings.Add($"{Coordinator.Coordinator.Plural(conflicts.Count, "section was", "sections were")} edited by hand and need a choice before saving.");
         warnings.AddRange(ScanSecrets(result));
         return new(result, Sha(result), warnings, user, conflicts.Count > 0, conflicts.Count > 0 ? "Choose which version to keep for each section edited by hand." : null)
         {
