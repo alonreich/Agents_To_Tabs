@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1517.0] - 2026-12-15
 - Require the private Windows offline suite on a self-hosted GitHub Actions runner before release and keep the signing thumbprint local.
 - Added opt-in `-IncludeLive` to both test entry points. CLI sessions use the freshly built hook, temporary home directories, an environment allowlist and a local fake API. Test transcripts stay in memory.
 - Log empty event data as JSON objects, await the WPF close operation and five asynchronous test calls, and check missing receiver sessions with Assert.DoesNotContain.

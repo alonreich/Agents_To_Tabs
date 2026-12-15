@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1517.0] - 2026-12-15
 - The installer is signed with a self-signed certificate. Windows may show an unknown publisher warning.
 - The app now waits for the Live changes window to close before confirming the request.
 - Failed queue changes leave your messages intact. Retrying a message checks that its images match too.
