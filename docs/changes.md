@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Check clock skew before runner registration and recover interrupted offline one-job registrations.
 - Handle pending GitHub workflows with queued jobs and isolate Windows signature checks from PowerShell Core module paths.
 - Automate commit-specific self-hosted CI, verified MSI-only publication to the downloads repository and anonymous SHA-256 verification in build.cmd.
 

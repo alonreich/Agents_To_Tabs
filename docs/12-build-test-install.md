@@ -6,6 +6,8 @@
 
 ## Private CI and signing
 
+Keep Windows time synchronized. GitHub rejects runner sessions when the PC clock is far behind. The launcher checks the GitHub response time before registration and can reuse its offline registration for the same commit or replace one left over from a previous commit.
+
 Pushes to main queue the Windows offline suite. On the release PC, `build.cmd` checks the clean pushed main commit and starts the installed one-job GitHub Actions runner in `%LOCALAPPDATA%\ATT-CI-2.339.0` when needed. Keep the runner installation there unregistered between jobs. It needs Edge and Python Playwright in addition to the prerequisites above. Each registration uses a commit-specific label. Only run trusted main commits. The workflow restores dependencies and runs the offline suite without uploading artifacts. No hosted runner is used. Run `node build/official.mjs --ci-only` to service main without releasing.
 
 Keep the signing key in the current user's Personal certificate store. Put its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`. The self-signed certificate does not establish public trust. After the signed private release, the launcher checks CI on the version commit and compares the MSI version, signer, timestamp and hash with the private release. Only the MSI and generated download instructions with the checksum go to the public repository. Its tag targets the pinned README commit. The launcher checks the draft digest before publication and downloads anonymously to verify it afterward.

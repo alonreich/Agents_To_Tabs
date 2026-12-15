@@ -52,14 +52,40 @@ export function trustedRun(job, sha, id) {
     job.head_repository?.id === id && ['push','workflow_dispatch'].includes(job.event)
 }
 
+export function checkTime(headers, now) {
+  const server = Date.parse(headers.match(/^date:\s*(.+)$/im)?.[1])
+  check(Math.abs(server-now) < 180000, 'Windows time differs from GitHub or could not be checked. Sync the Windows clock before releasing.')
+}
+
+export function checkRegistration(local, remote, url) {
+  check(local.ephemeral === true && local.gitHubUrl === url && local.agentId === remote.id &&
+    local.agentName === remote.name && /^ATT-[a-f0-9]{12}$/.test(remote.name) &&
+    remote.status === 'offline' && remote.busy === false &&
+    remote.labels.some(l => /^agents-to-tabs-[a-f0-9]{40}$/.test(l.name) && l.name.slice(15,27) === remote.name.slice(4)),
+    'Runner is active or belongs to another configuration')
+}
+
 function startRunner(source, sha) {
   const cwd = join(process.env.LOCALAPPDATA, 'ATT-CI-2.339.0')
   const exe = join(cwd,'bin','Runner.Listener.exe')
-  check(existsSync(exe) && !existsSync(join(cwd,'.runner')), 'Expected an idle GitHub Actions runner in ' + cwd)
-  const token = JSON.parse(gh('api','-X','POST','repos/' + source.full_name + '/actions/runners/registration-token'))
+  check(existsSync(exe), 'Expected GitHub Actions runner in ' + cwd)
+  const endpoint = 'repos/' + source.full_name + '/actions/runners'
+  checkTime(gh('api','-i',endpoint),Date.now())
   const opts = {cwd,stdio:'inherit'}
-  run(exe, ['configure','--unattended','--ephemeral','--url',source.html_url,'--name','ATT-' + sha.slice(0,12),'--labels','agents-to-tabs-' + sha,'--work','_work'],
-    {...opts,env:{...process.env,ACTIONS_RUNNER_INPUT_TOKEN:token.token}})
+  const registration = join(cwd,'.runner')
+  const tokenEnv = kind => ({...opts,env:{...process.env,ACTIONS_RUNNER_INPUT_TOKEN:JSON.parse(gh('api','-X','POST',endpoint + '/' + kind + '-token')).token}})
+  if (existsSync(registration)) {
+    const local = JSON.parse(readFileSync(registration,'utf8').replace(/^\uFEFF/,''))
+    check(Number.isInteger(local.agentId), 'Invalid runner ID')
+    const remote = api(endpoint + '/' + local.agentId)
+    checkRegistration(local,remote,source.html_url)
+    if (!remote.labels.some(l => l.name === 'agents-to-tabs-' + sha)) {
+      run(exe,['remove','--unattended'],tokenEnv('remove'))
+    }
+  }
+  if (!existsSync(registration)) {
+    run(exe, ['configure','--unattended','--ephemeral','--url',source.html_url,'--name','ATT-' + sha.slice(0,12),'--labels','agents-to-tabs-' + sha,'--work','_work'],tokenEnv('registration'))
+  }
   run(exe, ['run'], {...opts,timeout:35*60*1000})
 }
 

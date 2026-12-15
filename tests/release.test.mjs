@@ -1,6 +1,26 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {repositories, trustedRun, distribute, needsRunner, windowsModules} from '../build/official.mjs'
+import {repositories, trustedRun, distribute, needsRunner, windowsModules, checkTime, checkRegistration} from '../build/official.mjs'
+
+test('clock skew stops runner setup before GitHub rejects credentials', () => {
+  const now = Date.now()
+  const headers = 'HTTP/2 200\r\nDate: ' + new Date(now).toUTCString() + '\r\n'
+  checkTime(headers,now)
+  assert.throws(() => checkTime(headers,now - 3600000))
+  assert.throws(() => checkTime('',now))
+})
+
+test('only this projects idle ephemeral registration can be recovered', () => {
+  const name = 'ATT-' + 'a'.repeat(12)
+  const local = {agentId:1,agentName:name,ephemeral:true,gitHubUrl:'source'}
+  const remote = {id:1,name,status:'offline',busy:false,labels:[{name:'agents-to-tabs-' + 'a'.repeat(40)}]}
+  checkRegistration(local,remote,'source')
+  for (const change of [{busy:true},{status:'online'},{id:2},{labels:[]}]) {
+    assert.throws(() => checkRegistration(local,{...remote,...change},'source'))
+  }
+  assert.throws(() => checkRegistration({...local,ephemeral:false},remote,'source'))
+  assert.throws(() => checkRegistration(local,remote,'other'))
+})
 
 test('pending workflows can have queued jobs and only one runner starts', () => {
   for (const status of ['pending','queued','in_progress','requested']) {
