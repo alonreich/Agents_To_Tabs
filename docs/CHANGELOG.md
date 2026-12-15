@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Release checks can now sign in to GitHub when the build computer and GitHub disagree by an hour, without changing Windows time.
 - Each new installer is checked against its signed private build before it appears on the downloads page.
 
 ## [v26.12.1517.0] - 2026-12-15

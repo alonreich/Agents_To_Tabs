@@ -6,7 +6,7 @@
 
 ## Private CI and signing
 
-Keep Windows time synchronized. GitHub rejects runner sessions when the PC clock is far behind. The launcher checks the GitHub response time before registration and can reuse its offline registration for the same commit or replace one left over from a previous commit.
+The launcher compares two authenticated GitHub response dates before registration. For differences of 3 to 65 minutes, it builds a separate copy of the runner SDK under `%LOCALAPPDATA%\ATT-CI-2.339.0-utc` from verified v2.339.0 source and the original runner.zip. This requires the .NET 8 targeting pack, curl and tar. Only OAuth assertion timestamps use the measured offset. Windows time, timezone, token lifetime and the installed runner stay unchanged. Inconsistent samples or larger offsets stop release. An idle registration can be reused for the same commit or replaced for a new one.
 
 Pushes to main queue the Windows offline suite. On the release PC, `build.cmd` checks the clean pushed main commit and starts the installed one-job GitHub Actions runner in `%LOCALAPPDATA%\ATT-CI-2.339.0` when needed. Keep the runner installation there unregistered between jobs. It needs Edge and Python Playwright in addition to the prerequisites above. Each registration uses a commit-specific label. Only run trusted main commits. The workflow restores dependencies and runs the offline suite without uploading artifacts. No hosted runner is used. Run `node build/official.mjs --ci-only` to service main without releasing.
 

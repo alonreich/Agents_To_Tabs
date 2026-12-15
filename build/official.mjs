@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -54,7 +54,38 @@ export function trustedRun(job, sha, id) {
 
 export function checkTime(headers, now) {
   const server = Date.parse(headers.match(/^date:\s*(.+)$/im)?.[1])
-  check(Math.abs(server-now) < 180000, 'Windows time differs from GitHub or could not be checked. Sync the Windows clock before releasing.')
+  check(Math.abs(server-now) < 180000, 'Runner time differs from GitHub or could not be checked.')
+}
+
+export function assertionOffset(first, second) {
+  const delta = ({headers,now}) => Date.parse(headers.match(/^date:\s*(.+)$/im)?.[1]) - now
+  const offset = delta(second)
+  check(Math.abs(delta(first)-offset) < 10000 && Math.abs(offset) <= 3900000, 'Unreliable GitHub clock samples')
+  const correction = Math.abs(offset) < 180000 ? 0 : offset
+  checkTime(second.headers,second.now + correction)
+  return correction
+}
+
+function prepareRunner(base, cwd) {
+  const rev = '13844c3ec5197013b6e4d18e8931a5abaf4d6c37'
+  const zip = join(base,'runner.zip')
+  const archive = join(cwd,'runner-source.tar.gz')
+  check(hash(readFileSync(zip)) === '49e22434985b55afba13e17301bdb2a67eee043f5528f65f261a6e7dda2bfded','Unexpected runner archive')
+  mkdirSync(cwd,{recursive:true})
+  const opts = {cwd,stdio:'inherit'}
+  if (!existsSync(archive)) run('curl.exe',['-fsSL','--max-time','90','https://codeload.github.com/actions/runner/tar.gz/' + rev,'-o',archive],opts)
+  check(hash(readFileSync(archive)) === 'ef5581a5195b77fc8a6b5c29575dbc1d4eba70581eaf37133dd591447168f77e','Unexpected runner source archive')
+  run('tar.exe',['-xf',zip],opts)
+  run('tar.exe',['-xf',archive,'--strip-components=2','runner-' + rev + '/src/Sdk'],opts)
+  const project = join(cwd,'Sdk','Sdk.csproj')
+  const assertion = join(cwd,'Sdk','WebApi','WebApi','OAuth','VssOAuthJwtBearerAssertion.cs')
+  const original = readFileSync(assertion,'utf8')
+  const line = 'var nowUtc = DateTime.UtcNow;'
+  check(original.split(line).length === 2,'Unexpected OAuth source')
+  writeFileSync(assertion,original.replace(line,'var nowUtc = DateTime.UtcNow.AddMilliseconds(System.Int32.Parse(System.Environment.GetEnvironmentVariable("ATT_GITHUB_OFFSET_MS"), System.Globalization.CultureInfo.InvariantCulture));'))
+  writeFileSync(project,readFileSync(project,'utf8').replace(/<PackageReference Include="([^"]+)" Version="11\.0\.1" \/>/g,'<Reference Include="../bin/$1.dll" />'))
+  run('dotnet',['build',project,'-c','Release','-p:RuntimeIdentifiers=win-x64','-p:Version=2.339.0','-v:q'],opts)
+  copyFileSync(join(cwd,'Sdk','bin','Release','net8.0','Sdk.dll'),join(cwd,'bin','Sdk.dll'))
 }
 
 export function checkRegistration(local, remote, url) {
@@ -66,14 +97,22 @@ export function checkRegistration(local, remote, url) {
 }
 
 function startRunner(source, sha) {
-  const cwd = join(process.env.LOCALAPPDATA, 'ATT-CI-2.339.0')
+  const base = join(process.env.LOCALAPPDATA, 'ATT-CI-2.339.0')
+  const endpoint = 'repos/' + source.full_name + '/actions/runners'
+  const sample = path => ({headers:gh('api','-i','-H','Cache-Control: no-cache',path),now:Date.now()})
+  const measure = () => assertionOffset(sample(endpoint),sample('repos/' + source.full_name))
+  let offset = measure()
+  const cwd = offset ? base + '-utc' : base
+  if (offset) {
+    console.log('Using GitHub server time for runner OAuth only')
+    prepareRunner(base,cwd)
+    offset = measure()
+  }
   const exe = join(cwd,'bin','Runner.Listener.exe')
   check(existsSync(exe), 'Expected GitHub Actions runner in ' + cwd)
-  const endpoint = 'repos/' + source.full_name + '/actions/runners'
-  checkTime(gh('api','-i',endpoint),Date.now())
-  const opts = {cwd,stdio:'inherit'}
+  const opts = {cwd,stdio:'inherit',env:{...process.env,ATT_GITHUB_OFFSET_MS:String(offset)}}
   const registration = join(cwd,'.runner')
-  const tokenEnv = kind => ({...opts,env:{...process.env,ACTIONS_RUNNER_INPUT_TOKEN:JSON.parse(gh('api','-X','POST',endpoint + '/' + kind + '-token')).token}})
+  const tokenEnv = kind => ({...opts,env:{...opts.env,ACTIONS_RUNNER_INPUT_TOKEN:JSON.parse(gh('api','-X','POST',endpoint + '/' + kind + '-token')).token}})
   if (existsSync(registration)) {
     const local = JSON.parse(readFileSync(registration,'utf8').replace(/^\uFEFF/,''))
     check(Number.isInteger(local.agentId), 'Invalid runner ID')

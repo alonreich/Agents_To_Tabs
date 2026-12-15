@@ -1,6 +1,18 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {repositories, trustedRun, distribute, needsRunner, windowsModules, checkTime, checkRegistration} from '../build/official.mjs'
+import {repositories, trustedRun, distribute, needsRunner, windowsModules, checkTime, checkRegistration, assertionOffset} from '../build/official.mjs'
+
+test('only consistent bounded GitHub time differences can adjust runner authentication', () => {
+  const now = Date.UTC(2026,11,15,18)
+  const sample = ms => ({headers:'Date: ' + new Date(now + ms).toUTCString(),now})
+  for (const ms of [3600000,-3600000,0]) {
+    assert.equal(assertionOffset(sample(ms-1000),sample(ms)),ms)
+  }
+  assert.equal(assertionOffset(sample(0),sample(-1000)),0)
+  assert.throws(() => assertionOffset(sample(0),sample(3600000)))
+  assert.throws(() => assertionOffset(sample(7200000),sample(7200000)))
+  assert.throws(() => assertionOffset(sample(0),{headers:'',now}))
+})
 
 test('clock skew stops runner setup before GitHub rejects credentials', () => {
   const now = Date.now()
