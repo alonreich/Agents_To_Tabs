@@ -41,11 +41,11 @@ Development loop:
 ```powershell
 cd web; npm ci; node build.mjs; cd ..            # UI → src/AgentsToTabs.App/wwwroot (generated)
 dotnet build AgentsToTabs.sln
-dotnet test test/AgentsToTabs.Tests
+.\test\run-tests.cmd
 src/AgentsToTabs.App/bin/Debug/net11.0-windows/agentstotabs.exe
 ```
 
-Optional live smoke test (launches the real `claude` in a throwaway folder with an isolated profile; sends nothing): `$env:AGENTSTOTABS_LIVE=1; dotnet test test/AgentsToTabs.Tests --filter LiveTests`.
+The offline runner excludes live Claude tests. See [the test guide](docs/12-build-test-install.md) for the separate opt-in command.
 Run the app against an isolated data folder: set `AGENTSTOTABS_DATA=<folder>`.
 
 Tooling: .NET SDK 11, Node.js/npm, WiX v5 (restored from NuGet automatically), Python + Pillow only for regenerating the icon.
@@ -57,7 +57,8 @@ src/AgentsToTabs.Core    coordinator, domain rules, Claude process hosting, hook
 src/AgentsToTabs.App     WPF + WebView2 host (agentstotabs.exe), tray, bridge
 src/AgentsToTabs.Hook    agentstotabs-hook.exe (Claude Code hook + status-line bridge, fail-closed)
 web/                     TypeScript UI (xterm.js, CodeMirror 6, esbuild)
-test/                    xUnit tests + UI renderer checks (run: .\test\run-tests.cmd)
+test/                    original xUnit project and UI checks
+tests/                   full offline runner and additional regression tests
 installer/               WiX v5 MSI
 docs/                    topic documentation
 ```
@@ -77,7 +78,7 @@ docs/                    topic documentation
 
 ## Status
 
-Version 0.1.2, personal/local use. Dark (slate) and light themes, themed Windows 11 title bar. 104 automated tests pass; several flows still need interactive verification. See [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) for what is verified and the known limitations. Binaries are unsigned.
+Version 0.1.2, personal/local use. Dark (slate) and light themes, themed Windows 11 title bar. The [offline test guide](tests/README.md) lists automated coverage and remaining interactive checks. See [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) for what is verified and the known limitations. Binaries are unsigned.
 
 ## Contributing
 

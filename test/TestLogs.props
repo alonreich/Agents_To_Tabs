@@ -1,16 +1,11 @@
 <Project>
   <PropertyGroup>
-    <AttLogsDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\logs'))\</AttLogsDir>
-    <AttTestStamp Condition="'$(AttTestStamp)' == ''">$([System.DateTime]::Now.ToString('yyyy-MM-dd_HH-mm-ss'))</AttTestStamp>
+    <AttLogsDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\logs\$(MSBuildProjectName)'))\</AttLogsDir>
     <VSTestResultsDirectory Condition="'$(VSTestResultsDirectory)' == ''">$(AttLogsDir)</VSTestResultsDirectory>
-    <VSTestLogger Condition="'$(VSTestLogger)' == ''">html%3BLogFileName=$(MSBuildProjectName)_$(AttTestStamp).html;console%3Bverbosity=normal</VSTestLogger>
+    <VSTestLogger Condition="'$(VSTestLogger)' == ''">html%3BLogFileName=result.html;console%3Bverbosity=normal</VSTestLogger>
   </PropertyGroup>
   <Target Name="AttKeepOnlyLatestTestLogs" BeforeTargets="VSTest">
-    <ItemGroup>
-      <_AttPreviousTestLogs Include="$(AttLogsDir)$(MSBuildProjectName)_*.html" />
-      <_AttPreviousTestLogs Include="$(AttLogsDir)$(MSBuildProjectName)_*.log" Condition="'$(AttKeepTranscript)' != 'true'" />
-    </ItemGroup>
     <MakeDir Directories="$(AttLogsDir)" />
-    <Delete Files="@(_AttPreviousTestLogs)" ContinueOnError="true" />
+    <Delete Files="$(AttLogsDir)result.html" />
   </Target>
 </Project>

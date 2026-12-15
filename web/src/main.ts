@@ -340,19 +340,22 @@ function focusActive() {
 }
 
 async function smartClose(viewId: string) {
-  const pane = panes.get(viewId);
-  if (pane && !pane.editor.el?.classList.contains("read-only") && !(await pane.editor.save(false))) {
-    toast("The tab stays open: your draft could not be saved. Your text is still in the editor.", "failure");
-    return;
-  }
+  const close = async (choice: string) => {
+    const pane = panes.get(viewId);
+    if (pane && !(await pane.editor.saveBeforeLeaving())) {
+      toast("The tab stays open. Your latest text is still in the editor. Try closing again.", "failure");
+      return;
+    }
+    await act("close", { viewId, choice });
+  };
   const q = await call<any>("queryClose", { viewId });
   if (!q.ok || !q.data) { toast(q.error ?? "This tab could not be closed.", "failure"); return; }
-  if (!q.data.needsChoice) { await act("close", { viewId, choice: "auto" }); return; }
+  if (!q.data.needsChoice) { await close("auto"); return; }
   const dlg = modal("This session still has work", h("div", null,
     h("p", null, q.data.queueCount > 0 ? `It has ${plural(q.data.queueCount, "queued message")} that ${q.data.queueCount === 1 ? "has" : "have"} not been sent yet.` : "Claude is working on a turn or waiting for you."),
     h("div", { class: "actions vertical" },
-      h("button", { class: "primary", onclick: async () => { dlg.remove(); await act("close", { viewId, choice: "background" }); } }, "Keep running in the background"),
-      h("button", { class: "danger", onclick: async () => { dlg.remove(); await act("close", { viewId, choice: "stop" }); } }, "Stop the session and close"),
+      h("button", { class: "primary", onclick: async () => { dlg.remove(); await close("background"); } }, "Keep running in the background"),
+      h("button", { class: "danger", onclick: async () => { dlg.remove(); await close("stop"); } }, "Stop the session and close"),
       h("button", { onclick: () => dlg.remove() }, "Cancel"))));
 }
 
@@ -1496,8 +1499,8 @@ on("navigate", (m) => {
   pendingNav = { viewId: t.viewId, el, timer };
 });
 on("flushDrafts", async (m) => {
-  const saved = await Promise.all([...panes.values()].map((p) => p.editor.el?.classList.contains("read-only") ? true : p.editor.save(false).catch(() => false)));
-  call("drafts.flushed", { token: m.token, ok: saved.every(Boolean) });
+  const saved = await Promise.all([...panes.values()].map((p) => p.editor.saveBeforeLeaving().catch(() => false)));
+  call("drafts.flushed", { token: m.token, ok: saved.every(Boolean) && [...panes.values()].every(p => p.editor.textStored) });
 });
 
 on("command", (m) => {

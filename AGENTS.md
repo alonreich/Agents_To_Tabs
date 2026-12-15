@@ -4,7 +4,9 @@
 
 - **Read first:** `project_structure.txt`; its table names the docs for your task.
 - **Changelog:** users: `docs/CHANGELOG.md`. Developers: `docs/changes.md`. Both under `## [Unreleased]`.
-- **Test:** `dotnet test test/AgentsToTabs.Tests`. UI changes also: `cd web; npx tsc --noEmit; node build.mjs`.
+- **Required after every change to project files** (code, tests, configuration, build scripts, instructions or docs). From the repository root run `.\test\run-tests.cmd` and check the exit code. This project rule also applies to docs-only changes. The command runs the offline .NET tests, TypeScript, web build, editor tests and headless Edge checks. See `tests/README.md`.
+- Add regression coverage for each fix. A focused run helps diagnose a failure. Always run the full command again after any edit, including fixes during verification. If another agent changes the files under test during your run, rerun against the latest files before reporting success.
+- Use the shared runner so concurrent agents wait their turn and each test file keeps only `logs/<file-stem>/result.log` and its current artifacts. Check failures in those folders. Report failures, skipped tests and blockers. Live Claude tests require separate explicit authorization.
 - **Build:** `.\dev.cmd` runs the app in a sandbox (`%LOCALAPPDATA%\AgentsToTabs_DEV`), `.\dev_build.cmd` builds `compiled\Agents_To_Tabs.msi`, `.\build.cmd` is the official release.
 - **Private data:** `..\Projects_Sensitive_Data\Agents_to_Tabs\`
 - All state changes go through the Coordinator under its one lock. The web UI has no authority; the host checks every request.

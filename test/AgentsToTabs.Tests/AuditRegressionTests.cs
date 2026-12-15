@@ -100,7 +100,7 @@ public class AuditRegressionTests {
  var a=c.AddAccount(AccountKind.Subscription,"A").Id!;
  var b=c.AddAccount(AccountKind.Subscription,"B").Id!;
  var m=f.NewMission(a,f.ProjectA.Path);var pid=c.GetMission(m)!.ProjectId;
- c.Accounts[a].VerifiedPrincipal="org-a:user-a";c.Accounts[b].VerifiedPrincipal="org-b:user-b";
+ f.SignInProfile(a, "org-a:user-a");f.SignInProfile(b, "org-b:user-b");
  Assert.True(c.AddGrant(pid,new(){Kind="folder",Target=f.ProjectB.Path,Scope="persistent",Write=true}).Ok);
  var plan=c.PrepareTransfer(pid,b,[m],true);
  Assert.False(plan.Blocked);

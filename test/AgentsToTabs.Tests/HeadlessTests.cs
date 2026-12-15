@@ -279,7 +279,14 @@ public class HeadlessTests
     {
         using var f = new CoordinatorFixture();
         f.C.DetectClaude();
-        var existing = f.C.AddAccount(AccountKind.ExistingLogin, "Mine").Id!;
+        var existing = f.C.AddAccount(AccountKind.Subscription, "Mine").Id!;
+        lock (f.C.GateForTests)
+        {
+            var isolated = f.C.Accounts[existing];
+            Assert.NotNull(isolated.ConfigDir);
+            isolated.Kind = AccountKind.ExistingLogin;
+            f.C.SaveAccount(isolated);
+        }
         var api = f.C.AddAccount(AccountKind.ApiKey, "Api", "sk-test-0000000000").Id!;
         Assert.Contains("never changes", f.C.StartSignIn(existing, "claudeai").Message);
         Assert.Contains("API key", f.C.StartSignIn(api, "claudeai").Message);

@@ -69,7 +69,8 @@ per-account ownership. Installer: compiled\Agents_To_Tabs.msi (per-user, WiX v5)
 |     build.mjs, package.json, tsconfig.json
 |     src\main.ts  dialogs.ts  editor.ts  chat.ts  copy.ts  terminal.ts  diffpage.ts  bridge.ts  dom.ts  styles.css  index.html  diff.html
 |
-|-- test\                       <- run-tests.cmd/.ps1, TestLogs.props (results in .\logs\, latest run only), README.md
+|-- tests\                      <- run.ps1, Offline.props, additional xUnit and Node tests, README.md
+|-- test\                       <- run-tests.cmd/.ps1 forwards to tests\run.ps1, TestLogs.props, README.md
 |     AgentsToTabs.Tests\        xUnit: DomainTests, InfraTests, CoordinatorTests, AuditRegressionTests, AuditFollowUpTests, AuditRemainingTests, R2*Tests (R2 audit), R3RegressionTests, LiveTests (skipped unless opted in)
 |     ui\renderer_checks.py      headless Edge checks of the real UI bundle with a mocked host
 |     ui\editor_checks.mjs       Node checks of the bundled editor/main code with a simulated DOM
@@ -132,6 +133,6 @@ Original intent of a feature                               01-Design-Plan.md (se
 - Never write into the user's global Claude config (~/.claude) or into project folders, except TASK-IN-PROGRESS.md
   (only after preview + explicit approval) and user-approved restores.
 - Project Mode is policy enforcement via a blocking PreToolUse hook, NOT an OS sandbox. Keep that wording in the UI/docs.
-- After changes: `dotnet build AgentsToTabs.sln`, `.\test\run-tests.cmd` (core tests + renderer checks), and for UI `cd web; npx tsc --noEmit; node build.mjs`.
+- Run `.\test\run-tests.cmd` after every project change. It includes the offline tests, TypeScript, web build and renderer checks. Each test file gets one latest result in logs\<file-stem>\result.log.
 - Do not edit src\AgentsToTabs.App\wwwroot (generated). Do not commit compiled\, artifacts\, bin\, obj\, node_modules\.
 - Keep docs in sync: update the relevant docs\NN file and docs\TRACEABILITY.md when behavior changes.

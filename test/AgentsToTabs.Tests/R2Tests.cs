@@ -13,14 +13,21 @@ namespace AgentsToTabs.Tests;
 
 public class R2Tests
 {
+    private static void AssertEmptyEventData(CoordinatorFixture f, string missionId, string kind)
+    {
+        var rows = f.C.Db.Query("SELECT json FROM events WHERE mission_id=$m AND kind=$k",
+            row => row.GetString(0), ("$m", missionId), ("$k", kind));
+        Assert.Equal("{}", Assert.Single(rows));
+    }
+
     private static (string A, string B, string C) ThreeVerified(CoordinatorFixture f)
     {
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
         var c = f.C.AddAccount(AccountKind.Subscription, "C").Id!;
-        f.C.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        f.C.Accounts[b].VerifiedPrincipal = "org-b:user-b";
-        f.C.Accounts[c].VerifiedPrincipal = "org-c:user-c";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
+        f.SignInProfile(c, "org-c:user-c");
         return (a, b, c);
     }
 
@@ -501,6 +508,7 @@ public class R2Tests
         f.Clock = f.Clock.AddSeconds(7);
         f.C.TickForTests();
         Assert.True(f.C.StillStopping(f.C.Runs[run]));
+        AssertEmptyEventData(f, m, "stop-unconfirmed");
         Assert.NotEqual(RunState.Ready, f.C.Runs[run].State);
         f.C.ResumeQueue(m);
         Assert.True(f.C.Submit(view, f.C.Runs[run].Lease.Generation, "next", null).Ok);
@@ -562,6 +570,7 @@ public class R2Tests
         f.C.TickForTests();
         Assert.Equal(2, term.Submitted.Count);
         Assert.True(f.C.ResumeAfterStopEdit(m).Ok);
+        AssertEmptyEventData(f, m, "stop-edit-resumed");
         f.Clock = f.Clock.AddMinutes(1);
         f.C.TickForTests();
         Assert.Equal("waiting one", term.Submitted[^1]);
@@ -586,6 +595,7 @@ public class R2Tests
         using var _f = f;
         Assert.True(f.C.CancelCorrection(m).Ok);
         Assert.False(f.C.CancelCorrection(m).Ok);
+        AssertEmptyEventData(f, m, "stop-edit-cancelled");
         var mm = f.C.GetMission(m)!;
         Assert.DoesNotContain(HoldKinds.StopEdit, mm.Holds);
         Assert.Contains(HoldKinds.ManualPause, mm.Holds);
@@ -615,7 +625,7 @@ public class R2Tests
     }
 
     [Fact]
-    public void R2_15_EligibleStoppedMissionStartsOnceWithoutAVisibleTab()
+    public async Task R2_15_EligibleStoppedMissionStartsOnceWithoutAVisibleTab()
     {
         var starts = 0;
         using var f = new CoordinatorFixture((_, _) => { starts++; return new FakeTerminal(); });
@@ -623,10 +633,11 @@ public class R2Tests
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var m = QueueStopped(f, a);
         var tab = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m);
-        Assert.True(f.C.CloseView(tab.ViewId, "background").Result.Ok);
+        Assert.True((await f.C.CloseView(tab.ViewId, "background")).Ok);
         f.C.TickForTests();
         f.C.TickForTests();
         Assert.Equal(1, starts);
+        AssertEmptyEventData(f, m, "autostart");
         Assert.NotNull(f.C.RunFor(m));
         Assert.Single(f.C.Workspace(a).Tabs, t => t.MissionId == m);
     }
@@ -789,6 +800,7 @@ public class R2Tests
         f.Clock = DateTimeOffset.UtcNow;
         f.ForeignClaude = 1;
         Assert.True(f.C.ConfirmExternalClosed(m).Ok);
+        AssertEmptyEventData(f, m, "external-closed-confirmed");
         Assert.Equal("closed", f.C.ExternalActivityFor(f.C.GetMission(m)!));
         File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddMinutes(-4));
         f.C.GetMission(m)!.ExternalClosedConfirmedAt = f.Clock.AddMinutes(-5);
@@ -943,14 +955,14 @@ public class R2Tests
     }
 
     [Fact]
-    public void R2_25_DecisionCoversBackgroundMissionsInEveryProject()
+    public async Task R2_25_DecisionCoversBackgroundMissionsInEveryProject()
     {
         using var f = new CoordinatorFixture();
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var m1 = f.NewMission(a, f.ProjectA.Path);
         var m2 = f.NewMission(a, f.ProjectB.Path);
         var tab = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m2);
-        Assert.True(f.C.CloseView(tab.ViewId, "background").Result.Ok);
+        Assert.True((await f.C.CloseView(tab.ViewId, "background")).Ok);
         lock (f.C.GateForTests)
             f.C.RecordUsage(new UsageObservation { AccountId = a, ObservedAt = f.Clock, FiveHourPct = 96, FiveHourReset = f.Clock.AddHours(3), WeeklyPct = 10, WeeklyReset = f.Clock.AddDays(3) });
         Assert.Contains(HoldKinds.UsageFiveHour, f.C.GetMission(m1)!.Holds);

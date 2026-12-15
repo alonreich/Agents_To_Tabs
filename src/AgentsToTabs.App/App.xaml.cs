@@ -198,7 +198,7 @@ public partial class App : Application
         ApplyRestartRegistration(false);
         if (MainWin is not null)
         {
-            var saved = true;
+            var saved = false;
             try { saved = await MainWin.FlushDraftsAsync(); } catch (Exception ex) { Log("flush", ex); }
             if (!saved && MessageBox.Show(MainWin, "A draft could not be saved. If you exit now, the text typed since its last save is lost.\n\nExit anyway?", "Agents To Tabs",
                     MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK)

@@ -143,7 +143,7 @@ public sealed class Bridge : IDisposable
         Post(new { t = "flushDrafts", token });
         var done = await Task.WhenAny(tcs.Task, Task.Delay(timeout));
         lock (_flushes) _flushes.Remove(token);
-        return done != tcs.Task || tcs.Task.Result;
+        return done == tcs.Task && tcs.Task.Result;
     }
 
     private Task<bool> FlushBeforeSwitchAsync() => _isMain ? FlushDraftsAsync(TimeSpan.FromSeconds(3)) : Task.FromResult(true);
@@ -375,7 +375,7 @@ public sealed class Bridge : IDisposable
             case "openNpp": return _c.OpenInNotepadPlusPlus(S(a, "draftId"));
             case "resolveConflict": return _c.ResolveDraftConflict(S(a, "draftId"), S(a, "text"));
             case "draftConflict": return _c.DraftConflictParts(S(a, "draftId"));
-            case "drafts.flushed": FlushAcknowledged(S(a, "token"), BN(a, "ok") ?? true); return OpResult.Success();
+            case "drafts.flushed": FlushAcknowledged(S(a, "token"), BN(a, "ok") == true); return OpResult.Success();
             case "submit": return _c.Submit(S(a, "viewId"), L(a, "leaseGen"), S(a, "text"), SN(a, "draftId"), B(a, "correction"), SL(a, "attachments"));
             case "attach.add": return _c.AddAttachment(S(a, "missionId"), SN(a, "data"));
             case "editQueued": return _c.EditQueued(S(a, "queueId"), S(a, "text"));
@@ -412,7 +412,9 @@ public sealed class Bridge : IDisposable
                 };
             }
             case "liveChanges": return ToggleLiveChanges(S(a, "missionId"), SN(a, "viewId"), B(a, "close"));
-            case "closeWindow": _owner.Dispatcher.BeginInvoke(() => { if (!_isMain) _owner.Close(); }); return null;
+            case "closeWindow":
+                if (!_isMain) await _owner.Dispatcher.InvokeAsync(_owner.Close);
+                return null;
             case "openChange":
                 OpenDiffWindow(L(a, "changeId"), S(a, "missionId"), SN(a, "viewId"));
                 return null;

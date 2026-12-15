@@ -26,6 +26,8 @@ public class LiveTests
     private static string HookExe()
     {
         var dir = AppContext.BaseDirectory;
+        var built = Path.Combine(dir, "agentstotabs-hook.exe");
+        if (File.Exists(built)) return built;
         for (var i = 0; i < 8 && dir is not null; i++, dir = Path.GetDirectoryName(dir))
         {
             var candidate = Path.Combine(dir, "src", "AgentsToTabs.Hook", "bin", "Debug", "net11.0-windows", "agentstotabs-hook.exe");
@@ -49,7 +51,12 @@ public class LiveTests
         using var project = new TempDir();
         var hook = HookExe();
         Assert.True(File.Exists(hook), "Build the Hook project first.");
-        var c = new Coordinator(new CoordinatorOptions { Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook });
+        using var api = new FakeAnthropic();
+        using var c = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook,
+            TerminalFactory = api.StartWorker,
+        });
         c.Start();
         c.DetectClaude();
         Assert.NotNull(c.Claude);
@@ -76,12 +83,11 @@ public class LiveTests
             Assert.Equal(RunState.Ready, run.State);
             Assert.True(settingsFile is not null && File.Exists(settingsFile), "Generated settings file missing.");
             Assert.StartsWith(data.Path, c.GetAccount(acc)!.ConfigDir ?? "");
-            File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-smoke.txt"), text);
+            Assert.Equal(0, api.Calls);
         }
         finally
         {
             await c.ShutdownAsync();
-            c.Dispose();
         }
         Assert.Empty(c.LiveRuns);
     }
@@ -92,6 +98,26 @@ public class LiveTests
         public string Url { get; }
         public int Calls;
         public System.Collections.Concurrent.ConcurrentQueue<string> Bodies { get; } = new();
+
+        public StreamWorker StartWorker(string runId, LaunchSpec spec)
+        {
+            var profile = spec.Env["CLAUDE_CONFIG_DIR"];
+            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var key in new[] { "SystemRoot", "WINDIR", "SystemDrive", "ComSpec", "PATH", "PATHEXT",
+                "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "PROCESSOR_ARCHITECTURE", "DOTNET_ROOT",
+                "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR", "AGENTSTOTABS_PIPE", "AGENTSTOTABS_RUN",
+                "AGENTSTOTABS_NONCE", "AGENTSTOTABS_FAILCLOSED", "COLORTERM", "FORCE_HYPERLINK" })
+                if (spec.Env.TryGetValue(key, out var value)) env[key] = value;
+            env["HOME"] = env["USERPROFILE"] = profile;
+            foreach (var key in new[] { "APPDATA", "LOCALAPPDATA", "TEMP", "TMP" })
+                env[key] = Directory.CreateDirectory(Path.Combine(profile, key)).FullName;
+            env["ANTHROPIC_BASE_URL"] = Url;
+            env["ANTHROPIC_API_KEY"] = "fake-key-for-local-test";
+            env["DISABLE_TELEMETRY"] = env["DISABLE_AUTOUPDATER"] = env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
+            env["HTTP_PROXY"] = env["HTTPS_PROXY"] = Url;
+            env["NO_PROXY"] = "127.0.0.1,localhost";
+            return StreamWorker.Start(runId, spec.Exe, spec.Args, spec.Cwd, env);
+        }
 
         public FakeAnthropic()
         {
@@ -178,18 +204,10 @@ public class LiveTests
         using var api = new FakeAnthropic();
         var hook = HookExe();
         Assert.True(File.Exists(hook), "Build the Hook project first.");
-        var c = new Coordinator(new CoordinatorOptions
+        using var c = new Coordinator(new CoordinatorOptions
         {
             Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook,
-            TerminalFactory = (runId, spec) =>
-            {
-                var env = new Dictionary<string, string>(spec.Env, StringComparer.OrdinalIgnoreCase)
-                {
-                    ["ANTHROPIC_BASE_URL"] = api.Url, ["ANTHROPIC_API_KEY"] = "fake-key-for-local-test", ["DISABLE_TELEMETRY"] = "1",
-                    ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["DISABLE_AUTOUPDATER"] = "1",
-                };
-                return StreamWorker.Start(runId, spec.Exe, spec.Args, spec.Cwd, env);
-            },
+            TerminalFactory = api.StartWorker,
         });
         c.Start();
         c.DetectClaude();
@@ -199,7 +217,7 @@ public class LiveTests
         Assert.True(r.Ok, r.Message);
         var mission = r.Id!;
         var run = c.RunFor(mission)!;
-        string Transcript() { var t = c.TerminalSnapshot(run.RunId) is { } s ? Encoding.UTF8.GetString(s.Data) : ""; File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt"), t); return t.Length > 600 ? "(see agentstotabs-live-permission.txt)" : t; }
+        string Transcript() => c.TerminalSnapshot(run.RunId) is { } s ? Encoding.UTF8.GetString(s.Data) : "";
         async Task<bool> Until(Func<bool> cond, int seconds)
         {
             var end = DateTime.UtcNow.AddSeconds(seconds);
@@ -215,9 +233,8 @@ public class LiveTests
             Assert.Equal("Bash", run.PendingAsk!.Tool);
             Assert.Equal(RunState.AwaitingInput, run.State);
             Assert.True(c.AnswerAsk(mission, view, run.Lease.Generation, "live-op", run.PendingAsk.RequestId, true, default, null).Ok);
-            Assert.True(await Until(() => Transcript().Contains("All done.") || File.ReadAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt")).Contains("All done."), 60), "No final reply. " + Transcript());
-            Transcript();
-            var full = File.ReadAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt"));
+            Assert.True(await Until(() => Transcript().Contains("All done."), 60), "No final reply. " + Transcript());
+            var full = Transcript();
             Assert.Contains("fake-hi", full);
             Assert.True(Directory.Exists(Path.Combine(project.Path, "fake-made")), "The allowed command did not run.");
             Assert.Contains("app_answer", full);
@@ -227,7 +244,6 @@ public class LiveTests
         finally
         {
             await c.ShutdownAsync();
-            c.Dispose();
         }
         Assert.Empty(c.LiveRuns);
     }
@@ -240,18 +256,10 @@ public class LiveTests
         using var api = new FakeAnthropic();
         var hook = HookExe();
         Assert.True(File.Exists(hook), "Build the Hook project first.");
-        var c = new Coordinator(new CoordinatorOptions
+        using var c = new Coordinator(new CoordinatorOptions
         {
             Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook,
-            TerminalFactory = (runId, spec) =>
-            {
-                var env = new Dictionary<string, string>(spec.Env, StringComparer.OrdinalIgnoreCase)
-                {
-                    ["ANTHROPIC_BASE_URL"] = api.Url, ["ANTHROPIC_API_KEY"] = "fake-key-for-local-test", ["DISABLE_TELEMETRY"] = "1",
-                    ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["DISABLE_AUTOUPDATER"] = "1",
-                };
-                return StreamWorker.Start(runId, spec.Exe, spec.Args, spec.Cwd, env);
-            },
+            TerminalFactory = api.StartWorker,
         });
         c.Start();
         c.DetectClaude();
@@ -289,7 +297,6 @@ public class LiveTests
         finally
         {
             await c.ShutdownAsync();
-            c.Dispose();
         }
         Assert.Empty(c.LiveRuns);
     }

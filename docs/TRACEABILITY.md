@@ -1,6 +1,6 @@
 # Traceability checklist
 
-Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. Tests live in `test/AgentsToTabs.Tests` (182 passing, 2 live tests reported as skipped unless `AGENTSTOTABS_LIVE=1`) and `test/ui` (10 renderer checks).
+Status legend: **V** verified by automated test or observation · **I** implemented, not yet exercised end-to-end · **P** partial · **N** not implemented. The [offline suite](../tests/README.md) runs tests from `test/AgentsToTabs.Tests`, `test/ui` and `tests`. The four live CLI tests require separate approval.
 
 ## Decisions
 

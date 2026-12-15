@@ -43,12 +43,12 @@ public class R2UsabilityTests
     }
 
     [Fact]
-    public void R2_48_TurboGrantEndsWhenTheStartFails()
+    public async Task R2_48_TurboGrantEndsWhenTheStartFails()
     {
         using var f = new CoordinatorFixture((_, _) => throw new InvalidOperationException("start failed"));
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var m = f.NewMission(a, f.ProjectA.Path);
-        var set = f.C.SetMode(m, PermissionMode.Turbo).Result;
+        var set = await f.C.SetMode(m, PermissionMode.Turbo);
         Assert.True(set.Ok, set.Message);
         Assert.True(f.C.Missions[m].TurboLaunchApproved);
         f.C.DetectClaude();

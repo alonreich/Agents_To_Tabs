@@ -188,8 +188,8 @@ public class AuditFollowUpTests
         var a = c.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = c.AddAccount(AccountKind.Subscription, "B").Id!;
         var third = c.AddAccount(AccountKind.Subscription, "C").Id!;
-        c.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        c.Accounts[b].VerifiedPrincipal = "org-b:user-b";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
         var m = f.NewMission(a, f.ProjectA.Path);
         var pid = c.GetMission(m)!.ProjectId;
         var plan = c.PrepareTransfer(pid, b, [m], true);
@@ -208,8 +208,8 @@ public class AuditFollowUpTests
         var c = f.C;
         var a = c.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = c.AddAccount(AccountKind.Subscription, "B").Id!;
-        c.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        c.Accounts[b].VerifiedPrincipal = "org-b:user-b";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
         var m = f.NewMission(a, f.ProjectA.Path);
         var pid = c.GetMission(m)!.ProjectId;
         var older = c.PrepareTransfer(pid, b, [m], true);
@@ -220,20 +220,20 @@ public class AuditFollowUpTests
     }
 
     [Fact]
-    public void LeftBehindBlockerKeepsReceivedSessionInReview()
+    public async Task LeftBehindBlockerKeepsReceivedSessionInReview()
     {
         using var f = new CoordinatorFixture();
         var c = f.C;
         var a = c.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = c.AddAccount(AccountKind.Subscription, "B").Id!;
-        c.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        c.Accounts[b].VerifiedPrincipal = "org-b:user-b";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
         var m = f.NewMission(a, f.ProjectA.Path);
         var other = f.NewMission(a, f.ProjectA.Path);
         c.WaitFor(m, other);
         var pid = c.GetMission(m)!.ProjectId;
         var plan = c.PrepareTransfer(pid, b, [m], true);
-        Assert.True(c.CommitTransfer(plan.Id, plan.Hash, true, false).Result.Ok);
+        Assert.True((await c.CommitTransfer(plan.Id, plan.Hash, true, false)).Ok);
         var received = c.Missions.Values.Single(x => x.TransferredFromMissionId == m);
         Assert.Contains(HoldKinds.Dependency, received.Holds);
         c.ClearReviewHold(received.Id);

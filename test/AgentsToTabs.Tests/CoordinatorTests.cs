@@ -26,6 +26,16 @@ public sealed class CoordinatorFixture : IDisposable
         C.Start();
     }
 
+    public void SignInProfile(string accountId, string principal)
+    {
+        var account = C.Accounts[accountId];
+        Assert.Equal(AccountKind.Subscription, account.Kind);
+        var path = Path.Combine(account.ConfigDir!, ".claude.json");
+        Assert.StartsWith(Data.Path + Path.DirectorySeparatorChar, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        File.WriteAllText(path, Json.Serialize(new { oauthAccount = new { accountUuid = principal } }));
+        lock (C.GateForTests) Assert.Equal(principal, C.VerifyAccountLocked(account));
+    }
+
     public string NewMission(string accountId, string folder)
     {
         var r = C.NewSession(accountId, folder, Priority.Normal, PermissionMode.Project, "Test", start: false);
@@ -161,8 +171,8 @@ public class CoordinatorTests
         var b = f.C.AddAccount(AccountKind.Subscription, "Dst").Id!;
         var m1 = f.NewMission(a, f.ProjectA.Path);
         var m2 = f.NewMission(a, f.ProjectA.Path);
-        f.C.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        f.C.Accounts[b].VerifiedPrincipal = "org-b:user-b";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
         var pid = f.C.GetMission(m1)!.ProjectId;
         var plan = f.C.PrepareTransfer(pid, b, [m1], userContentReviewed: true);
         Assert.False(plan.Blocked, plan.BlockReason);

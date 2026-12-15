@@ -1,0 +1,13 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)..\Directory.Build.props" />
+  <PropertyGroup>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)..\logs\DotNetBuild\bin\</BaseOutputPath>
+    <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\logs\DotNetBuild\obj\$(MSBuildProjectName)\</IntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AgentsToTabs.Tests'">
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\src\AgentsToTabs.App\AgentsToTabs.App.csproj" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+</Project>

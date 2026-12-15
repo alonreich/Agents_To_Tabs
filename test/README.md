@@ -8,24 +8,12 @@
 
 A failing audit regression marks a still-open defect. Its assertion states the intended behavior: fix the cause, never weaken, skip or delete it.
 
-## Run
+## Run after each project change
 
-```powershell
-.\test\run-tests.cmd                      # all suites, Debug
-.\test\run-tests.cmd -Configuration Release
-.\test\run-tests.cmd -SkipUi              # core suite only (no renderer or editor checks)
-.\test\run-tests.ps1 -Filter "FullyQualifiedName~AuditRegressionTests|FullyQualifiedName~AuditFollowUpTests"
-dotnet test test\AgentsToTabs.Tests        # core suite only, no transcript
-```
+Run `.\test\run-tests.cmd` from the repository root. Both entry points use [the complete offline suite](../tests/README.md) including the tests in `tests/`, the original xUnit project, TypeScript, the local web build, Node and the renderer. With explicit approval, add `-IncludeLive` to exercise the installed Claude CLI against the local test server.
 
-`dev_build.cmd` and `build.cmd` run the core suite before building. The renderer checks need Python with Playwright and Microsoft Edge; `run-tests` builds the UI first (`build\BuildUi.ps1`). Edge runs with one reused profile, `%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`: a fresh profile makes Edge check for a blank Windows password, which Windows logs as a failed sign-in (event 4625) and counts toward account lockout.
+The renderer uses the dedicated Edge test profile under `%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`. Keep that profile between runs to avoid repeated first-run checks by Windows. It is separate from the app and personal browser profiles.
 
-## Output: `.\logs\` (git-ignored, latest run only)
+## Results
 
-| File | Content |
-|---|---|
-| `AgentsToTabs.Tests_<yyyy-MM-dd_HH-mm-ss>.html` | Every core test with its outcome. |
-| `<Suite>_<yyyy-MM-dd_HH-mm-ss>.log` | Console transcript with START/END times (only via `run-tests`). |
-| `RendererChecks_<yyyy-MM-dd_HH-mm-ss>\` | `ui-results.json` and screenshots of the small-window layouts. |
-
-Right before a suite runs, its previous files are deleted, so the folder always holds exactly one run per suite. The rule lives in `test\TestLogs.props`, imported through `test\Directory.Build.props`; passing `--logger` or `--results-directory` on the command line overrides it.
+Each test file gets one current transcript at `logs/<file-stem>/result.log`. Renderer screenshots and JSON go under `logs/renderer_checks/`. The next run replaces that file's results. The shared runner serializes agent runs. See [the runner guide](../tests/README.md) for prerequisites and focused commands.

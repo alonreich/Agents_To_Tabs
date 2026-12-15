@@ -30,8 +30,8 @@ public class R2HandoverTests
     {
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
-        f.C.Accounts[a].VerifiedPrincipal = "org-a:user-a";
-        f.C.Accounts[b].VerifiedPrincipal = "org-b:user-b";
+        f.SignInProfile(a, "org-a:user-a");
+        f.SignInProfile(b, "org-b:user-b");
         return (a, b);
     }
 
@@ -192,7 +192,7 @@ public class R2HandoverTests
         var m = f.NewMission(a, f.ProjectA.Path);
         var pid = f.C.GetMission(m)!.ProjectId;
         var plan = f.C.PrepareTransfer(pid, b, [m], true);
-        f.C.Accounts[b].VerifiedPrincipal = "org-b:someone-else";
+        f.SignInProfile(b, "org-b:someone-else");
         var r = await f.C.CommitTransfer(plan.Id, plan.Hash, false, false);
         Assert.False(r.Ok);
         Assert.Contains("Review the updated handover", r.Message);
@@ -237,7 +237,7 @@ public class R2HandoverTests
         var c2 = Restart(f);
         Assert.Equal(a, c2.GetProject(pid)!.OwnerAccountId);
         Assert.Contains(HoldKinds.Review, c2.GetMission(m)!.Holds);
-        Assert.Empty(c2.Missions.Values.Where(x => x.AccountId == b));
+        Assert.DoesNotContain(c2.Missions.Values, x => x.AccountId == b);
         Assert.Equal(plan.Hash, HandoverPublisher.CurrentHash(f.ProjectA.Path));
         var queued = c2.Queue.Count;
         c2.Dispose();
@@ -253,7 +253,7 @@ public class R2HandoverTests
     }
 
     [Fact]
-    public void R2_32_CopyAndGoReopensAClosedTabWithOneReviewDraft()
+    public async Task R2_32_CopyAndGoReopensAClosedTabWithOneReviewDraft()
     {
         using var f = new CoordinatorFixture();
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
@@ -261,7 +261,7 @@ public class R2HandoverTests
         var m2 = f.NewMission(a, f.ProjectA.Path);
         var before = f.C.GetDrafts(m2).Count;
         var tab = f.C.Workspace(a).Tabs.Single(t => t.MissionId == m2);
-        Assert.True(f.C.CloseView(tab.ViewId, "background").Result.Ok);
+        Assert.True((await f.C.CloseView(tab.ViewId, "background")).Ok);
         Assert.DoesNotContain(f.C.Workspace(a).Tabs, t => t.MissionId == m2);
         var card = f.C.ProposeCard(m1, m2, "note", "Please use the new schema").Id!;
         var r = f.C.DeliverCard(card, "Please use the new schema v2");

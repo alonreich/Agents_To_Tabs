@@ -146,10 +146,12 @@ export class PromptEditor {
     if (this.drafts.length <= 1) return;
     for (const d of this.drafts) {
       const label = d.label ?? (d.kind === "main" ? "Draft" : d.kind === "correction" ? "Correction" : d.kind === "recovered" ? "Recovered edit" : "Card");
-      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: () => {
+      this.draftTabs.appendChild(h("button", { class: d.id === this.draft?.id ? "chip on" : "chip", onclick: async () => {
         if (this.draft?.id === d.id) return;
-        void this.save(false);
-        this.apply(this.drafts.find((x) => x.id === d.id) ?? d, true);
+        if (!(await this.saveBeforeLeaving())) return;
+        const next = this.drafts.find((x) => x.id === d.id);
+        if (!next) return;
+        this.apply(next, true);
         this.renderDraftTabs();
       } }, label));
     }
@@ -182,6 +184,16 @@ export class PromptEditor {
   private saveSeq = 0;
   private appliedSeq = 0;
   private saveChain: Promise<unknown> = Promise.resolve();
+
+  get textStored() {
+    return this.el?.classList.contains("read-only") || this.draft?.text === this.view.state.doc.toString();
+  }
+
+  async saveBeforeLeaving() {
+    if (this.el?.classList.contains("read-only")) return true;
+    const id = this.draft?.id;
+    return await this.save(false) && this.draft?.id === id && this.textStored;
+  }
 
   save(deliberate: boolean): Promise<boolean> {
     const sel = this.view.state.selection.main;

@@ -77,6 +77,10 @@ public sealed partial class Coordinator
         var (branch, commit, _) = GitInfo(p.Path);
         if (PlanBinding(p, e.DestAccountId, branch, commit) != e.Binding)
             return "The project, its files, its sessions, the branch or the receiving account changed after the preview.";
+        if (e.DestAccountId is { } receiver &&
+            (!Accounts.TryGetValue(receiver, out var account) || account.VerifiedPrincipal is not { } expected ||
+             VerifyAccountLocked(account) != expected))
+            return "The receiving account's sign-in changed after the preview.";
         if (missions)
             foreach (var (id, fp) in e.Fingerprints)
                 if (!Missions.TryGetValue(id, out var m) || MissionFingerprint(m) != fp) return "A session in this project changed after the preview.";

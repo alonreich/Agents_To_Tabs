@@ -8,7 +8,7 @@ for name in ["app","diff"]:
  print('map comparison',[(s,(root/s).read_text(encoding='utf8')==c.replace('\r\n','\n')) for s,c in zip(m['sources'],m['sourcesContent']) if 'web/src' in s and (root/s).is_file()])
 with sync_playwright() as p:
  profile=pathlib.Path(os.environ["LOCALAPPDATA"])/"AgentsToTabs_TestBrowserProfile"
- b=p.chromium.launch_persistent_context(str(profile),executable_path=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",headless=True,viewport={"width":1200,"height":800})
+ b=p.chromium.launch_persistent_context(str(profile),executable_path=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",headless=True,offline=True,service_workers="block",args=["--disable-background-networking","--disable-sync","--disable-component-update","--host-resolver-rules=MAP * ~NOTFOUND"],viewport={"width":1200,"height":800})
  page=b.new_page()
  page.on("pageerror", lambda x:print('ERR',x))
  page.on('console',lambda m:print(m.type,m.text[:200]) if m.type=="error" else None)

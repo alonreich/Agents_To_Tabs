@@ -291,7 +291,7 @@ public sealed partial class Coordinator
             if (ExternalActivityFor(m) == "active") return OpResult.Fail("The conversation was written to in the last few minutes, so it is still open somewhere. Close it there first.");
             m.ExternalClosedConfirmedAt = Now;
             SaveMission(m);
-            LogEvent("external-closed-confirmed", m.AccountId, m.Id, null, null);
+            LogEvent("external-closed-confirmed", m.AccountId, m.Id, null, new { });
         }
         Changed();
         return OpResult.Success(message: "Thanks. Starting it here continues the same conversation and adds to its history.");

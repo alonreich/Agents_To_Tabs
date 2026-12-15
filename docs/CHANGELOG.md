@@ -5,6 +5,11 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- The app now waits for the Live changes window to close before confirming the request.
+- Failed queue changes leave your messages intact. Retrying a message checks that its images match too.
+- Transfers stop if the receiving account signs out after preview.
+- Drafts stay open if saving fails or you keep typing, and the app warns before exit if saving times out.
+
 ### New
 - Voice memos: click 🎙 Memo on a session and just talk (up to 2 minutes). Play it back with ▶ when you return. Prefer typing? Choose Text note in Settings › General.
 - Coming back to a session after a while shows "Where you were": your note, your memo and Claude's last words. Idle tabs show your note under their name.

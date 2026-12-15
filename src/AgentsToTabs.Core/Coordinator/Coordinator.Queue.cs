@@ -1,5 +1,7 @@
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Storage;
+using Microsoft.Data.Sqlite;
 
 namespace AgentsToTabs.Core.Coordinator;
 
@@ -35,8 +37,9 @@ public sealed partial class Coordinator
             if (draftId is not null && Queue.Values.FirstOrDefault(q => q.DraftId == draftId) is { } already)
             {
                 if (already.MissionId != m.Id) return OpResult.Fail("This draft belongs to another session.");
-                return already.TextHash == Hash(text) ? OpResult.Success(already.Id, "Already queued · this draft was sent once")
-                    : OpResult.Fail("This draft was already sent, so the new text was not sent. Write it in a new message.");
+                return already.TextHash == Hash(text) && (already.Attachments ?? []).SequenceEqual(attachments ?? [])
+                    ? OpResult.Success(already.Id, "Already queued · this draft was sent once")
+                    : OpResult.Fail("This draft was already sent. Send the changed text or images in a new message.");
             }
             Draft? sourceDraft = null;
             if (draftId is not null)
@@ -88,6 +91,27 @@ public sealed partial class Coordinator
         return null;
     }
 
+    private OpResult? PersistQueueChange(QueueItem updated, QueueItem? replacement = null)
+    {
+        try
+        {
+            if (replacement is null) SaveQueue(updated);
+            else Db.InTransaction(() =>
+            {
+                SaveQueue(updated);
+                SaveQueue(replacement);
+            });
+        }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return OpResult.Fail("The queue change could not be saved. Nothing changed. Try again.");
+        }
+        if (Queue.TryGetValue(updated.Id, out var current)) CopyInto(current, updated);
+        else Queue[updated.Id] = updated;
+        if (replacement is not null) Queue[replacement.Id] = replacement;
+        return null;
+    }
+
     public OpResult EditQueued(string queueId, string newText)
     {
         lock (_gate)
@@ -96,9 +120,10 @@ public sealed partial class Coordinator
             if (string.IsNullOrWhiteSpace(newText)) return OpResult.Fail("The message cannot be empty. Cancel it instead if you no longer want to send it.");
             if (HasConflictMarkers(newText)) return OpResult.Fail("Not saved: the text still has conflict markers (<<<<<<< and >>>>>>>). Resolve them first.");
             var acc = MissionAccount(q.MissionId)!;
-            try { QueueMachine.Revise(q, Protector.ProtectString(DraftScope(acc), newText.TrimEnd()), Hash(newText)); }
+            var updated = Json.Clone(q);
+            try { QueueMachine.Revise(updated, Protector.ProtectString(DraftScope(acc), newText.TrimEnd()), Hash(newText)); }
             catch (InvalidOperationException e) { return OpResult.Fail(e.Message); }
-            SaveQueue(q);
+            if (PersistQueueChange(updated) is { } error) return error;
         }
         Changed();
         return OpResult.Success(queueId, "Saved queued change");
@@ -111,8 +136,9 @@ public sealed partial class Coordinator
             if (!Queue.TryGetValue(queueId, out var q)) return OpResult.Fail("Unknown item.");
             if (!QueueMachine.CanTransition(q.State, QueueState.Canceled, Actor.User))
                 return OpResult.Fail(QueueMachine.IsInFlight(q.State) ? "Already dispatched. Use Stop or Stop & Edit." : "Cannot cancel in this state.");
-            QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Canceled by you");
-            SaveQueue(q);
+            var updated = Json.Clone(q);
+            QueueMachine.Transition(updated, QueueState.Canceled, Actor.User, "Canceled by you");
+            if (PersistQueueChange(updated) is { } error) return error;
             ReleaseDeliveryHoldIfResolved(q.MissionId);
         }
         Changed();
@@ -133,8 +159,7 @@ public sealed partial class Coordinator
                 Priority = q.Priority, SupersedesId = q.Id, State = QueueState.Approved,
                 Attachments = q.Attachments is { Count: > 0 } ? [.. q.Attachments] : null,
             };
-            Queue[copy.Id] = copy;
-            SaveQueue(copy);
+            if (PersistQueueChange(copy) is { } error) return error;
         }
         Changed();
         return OpResult.Success(message: "Back in the queue");
@@ -156,7 +181,9 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            if (!Queue.TryGetValue(queueId, out var q) || q.State != QueueState.DeliveryUncertain) return OpResult.Fail("Nothing to resolve.");
+            if (!Queue.TryGetValue(queueId, out var current) || current.State != QueueState.DeliveryUncertain) return OpResult.Fail("Nothing to resolve.");
+            var q = Json.Clone(current);
+            QueueItem? copy = null;
             switch (choice)
             {
                 case "sent":
@@ -168,18 +195,16 @@ public sealed partial class Coordinator
                     break;
                 case "resend":
                     QueueMachine.Transition(q, QueueState.Canceled, Actor.User, "Replaced by a deliberate resend");
-                    var copy = new QueueItem
+                    copy = new QueueItem
                     {
                         MissionId = q.MissionId, ProtectedText = q.ProtectedText, TextHash = q.TextHash, Order = q.Order,
                         Origin = "resend", SupersedesId = q.Id, State = QueueState.Approved,
                         Attachments = q.Attachments is { Count: > 0 } ? [.. q.Attachments] : null,
                     };
-                    Queue[copy.Id] = copy;
-                    SaveQueue(copy);
                     break;
                 default: return OpResult.Fail("Unknown choice.");
             }
-            SaveQueue(q);
+            if (PersistQueueChange(q, copy) is { } error) return error;
             ReleaseDeliveryHoldIfResolved(q.MissionId);
         }
         Changed();
@@ -280,7 +305,7 @@ public sealed partial class Coordinator
             m.StopEditDraftId = null;
             m.StopEditQueueId = null;
             SaveMission(m);
-            LogEvent("stop-edit-resumed", m.AccountId, m.Id, null, null);
+            LogEvent("stop-edit-resumed", m.AccountId, m.Id, null, new { });
             var other = HoldKinds.DisplayOrder.FirstOrDefault(m.Holds.Contains);
             Changed();
             return OpResult.Success(message: other is null ? "The rest of the queue continues." : "Stop & Edit pause cleared. Still waiting: " + HoldKinds.Describe(other));
@@ -303,7 +328,7 @@ public sealed partial class Coordinator
             m.StopEditDraftId = null;
             m.StopEditQueueId = null;
             SaveMission(m);
-            LogEvent("stop-edit-cancelled", m.AccountId, m.Id, null, null);
+            LogEvent("stop-edit-cancelled", m.AccountId, m.Id, null, new { });
         }
         Changed();
         return OpResult.Success(message: "Correction cancelled. Its text is kept as a recovered draft; the queue stays paused until you resume it.");
@@ -585,7 +610,7 @@ public sealed partial class Coordinator
                 foreach (var r in Runs.Values.Where(r => StillStopping(r) && r.StillStoppingAnnounced != r.StopRequestedAt))
                 {
                     r.StillStoppingAnnounced = r.StopRequestedAt;
-                    LogEvent("stop-unconfirmed", r.AccountId, r.MissionId, r.RunId, null);
+                    LogEvent("stop-unconfirmed", r.AccountId, r.MissionId, r.RunId, new { });
                     changed = true;
                 }
             }
@@ -787,7 +812,7 @@ public sealed partial class Coordinator
             if (r.Ok)
             {
                 _autoStartAttempts.Remove(missionId);
-                LogEvent("autostart", m.AccountId, m.Id, r.Id, null);
+                LogEvent("autostart", m.AccountId, m.Id, r.Id, new { });
                 return;
             }
             var failures = _autoStartAttempts.GetValueOrDefault(missionId).Failures + 1;
