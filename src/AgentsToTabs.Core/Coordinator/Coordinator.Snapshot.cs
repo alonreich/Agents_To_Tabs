@@ -64,7 +64,7 @@ public sealed partial class Coordinator
                     waitReason = WaitReason(m, run), queue, recent,
                     waitFor = m.DependsOn.Select(d => new { d.OnMissionId, tab = Missions.GetValueOrDefault(d.OnMissionId)?.TabNumber, d.Satisfied, d.Reason }).ToList(),
                     status = m.Status.ToString(), m.Pinned, m.Interrupted, m.InterruptedNote, m.External, m.AutoResumeOnReset,
-                    pendingQuestion = run?.PendingQuestion, askId = run?.PendingAsk?.RequestId, model = run?.Model, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false, stillStopping = StillStopping(run), externalState = m.External && run is null ? ExternalActivityFor(m) : null,
+                    pendingQuestion = run?.PendingQuestion, askId = run?.PendingAsk?.RequestId, model = run?.Model ?? m.Model, modelChoice = m.Model, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false, stillStopping = StillStopping(run), externalState = m.External && run is null ? ExternalActivityFor(m) : null,
                     terminalDirty = run?.Worker?.TerminalLineDirty ?? false,
                     editorHeight = t.EditorHeight, changesOpen = t.ChangesOpen, changesWidth = t.ChangesWidth, focus = t.Focus,
                     instructions = run?.Instructions.Select(i => new { path = i.Path, scope = i.Scope, reason = i.Reason }).ToList(),

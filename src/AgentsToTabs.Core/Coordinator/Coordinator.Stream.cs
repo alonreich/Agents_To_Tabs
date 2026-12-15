@@ -124,7 +124,35 @@ public sealed partial class Coordinator
                     break;
             }
         }
+        if (type == "result" && run.Worker is IStructuredSession s) _ = RefreshContextAsync(run, s);
         if (changed) Changed();
+    }
+
+    internal async Task RefreshContextAsync(Run run, IStructuredSession s)
+    {
+        var usage = await s.RequestAsync("get_context_usage", null, TimeSpan.FromSeconds(15));
+        if (usage is not { ValueKind: JsonValueKind.Object } u || Num(u, "percentage") is not { } pct) return;
+        lock (_gate) RunContext[run.MissionId] = (Math.Clamp(pct, 0, 100), RunContext.GetValueOrDefault(run.MissionId).Cost);
+        Changed();
+    }
+
+    public async Task<OpResult> SetModel(string missionId, string? model)
+    {
+        IStructuredSession? live = null;
+        lock (_gate)
+        {
+            if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            model = string.IsNullOrWhiteSpace(model) || model == "default" ? null : model.Trim();
+            if (model is not null && (model.Length > 100 || !System.Text.RegularExpressions.Regex.IsMatch(model, @"^[A-Za-z0-9._\[\]:-]+$"))) return OpResult.Fail("That is not a model name.");
+            m.Model = model;
+            SaveMission(m);
+            if (RunFor(missionId) is { Worker: IStructuredSession s } run) { live = s; run.Model = model ?? run.Model; }
+            LogEvent("model", m.AccountId, m.Id, null, new { model });
+        }
+        Changed();
+        if (live is null) return OpResult.Success(message: "Used from the next start of this session.");
+        var r = await live.RequestAsync("set_model", new System.Text.Json.Nodes.JsonObject { ["model"] = model }, TimeSpan.FromSeconds(15));
+        return r is null ? OpResult.Fail("Claude Code did not accept the model. It is used from the next start.") : OpResult.Success(message: model is null ? "Using the default model." : $"Using {model}.");
     }
 
     private void RecordRateLimit(Run run, JsonElement info)
@@ -143,12 +171,6 @@ public sealed partial class Coordinator
     {
         run.ResultsSeen++;
         if (Num(msg, "total_cost_usd") is { } cost) RecordCostLocked(run, cost, Now);
-        if (msg.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object && msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-        {
-            var window = mu.EnumerateObject().Select(p => Num(p.Value, "contextWindow") ?? 0).DefaultIfEmpty(0).Max();
-            var used = (Num(usage, "input_tokens") ?? 0) + (Num(usage, "cache_read_input_tokens") ?? 0) + (Num(usage, "cache_creation_input_tokens") ?? 0);
-            if (window > 0 && Num(msg, "num_turns") is 1) RunContext[run.MissionId] = (Math.Min(100, used / window * 100), RunContext.GetValueOrDefault(run.MissionId).Cost);
-        }
         if (run.ResultsSeen <= run.TurnEndsSeen) return;
         var m = Missions.GetValueOrDefault(run.MissionId);
         if (m is not null && run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId)

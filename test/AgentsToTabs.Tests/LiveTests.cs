@@ -1,4 +1,9 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using AgentsToTabs.Core.Domain;
+using AgentsToTabs.Core.Terminal;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Coordinator;
 using AgentsToTabs.Core.Model;
@@ -72,6 +77,150 @@ public class LiveTests
             Assert.True(settingsFile is not null && File.Exists(settingsFile), "Generated settings file missing.");
             Assert.StartsWith(data.Path, c.GetAccount(acc)!.ConfigDir ?? "");
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-smoke.txt"), text);
+        }
+        finally
+        {
+            await c.ShutdownAsync();
+            c.Dispose();
+        }
+        Assert.Empty(c.LiveRuns);
+    }
+
+    private sealed class FakeAnthropic : IDisposable
+    {
+        private readonly HttpListener _http = new();
+        public string Url { get; }
+        public int Calls;
+
+        public FakeAnthropic()
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            var port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            Url = $"http://127.0.0.1:{port}";
+            _http.Prefixes.Add(Url + "/");
+            _http.Start();
+            _ = Task.Run(Loop);
+        }
+
+        private async Task Loop()
+        {
+            while (_http.IsListening)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await _http.GetContextAsync(); } catch { return; }
+                try { await Handle(ctx); } catch { }
+            }
+        }
+
+        private static string Sse(string ev, object data) => $"event: {ev}\ndata: {JsonSerializer.Serialize(data)}\n\n";
+
+        private async Task Handle(HttpListenerContext ctx)
+        {
+            var body = await new StreamReader(ctx.Request.InputStream).ReadToEndAsync();
+            var path = ctx.Request.Url!.AbsolutePath;
+            ctx.Response.ContentType = "application/json";
+            if (path.EndsWith("/count_tokens")) { await Write(ctx, """{"input_tokens":12}"""); return; }
+            if (!path.EndsWith("/v1/messages")) { ctx.Response.StatusCode = 404; await Write(ctx, """{"type":"error","error":{"type":"not_found_error","message":"fake"}}"""); return; }
+            Interlocked.Increment(ref Calls);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            var stream = root.TryGetProperty("stream", out var st) && st.ValueKind == JsonValueKind.True;
+            var hasResult = body.Contains("\"tool_result\"");
+            var hasBash = root.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array && tools.EnumerateArray().Any(t => t.TryGetProperty("name", out var n) && n.GetString() == "Bash");
+            var useTool = hasBash && !hasResult;
+            var text = hasResult ? "All done." : "ok";
+            var model = root.TryGetProperty("model", out var mm) ? mm.GetString() : "fake";
+            if (!stream)
+            {
+                object content = useTool ? new object[] { new { type = "tool_use", id = "toolu_fake1", name = "Bash", input = new { command = "mkdir fake-made && echo fake-hi", description = "Say hi" } } } : new object[] { new { type = "text", text } };
+                await Write(ctx, JsonSerializer.Serialize(new { id = "msg_fake", type = "message", role = "assistant", model, content, stop_reason = useTool ? "tool_use" : "end_turn", stop_sequence = (string?)null, usage = new { input_tokens = 12, output_tokens = 3 } }));
+                return;
+            }
+            ctx.Response.ContentType = "text/event-stream";
+            var sb = new StringBuilder();
+            sb.Append(Sse("message_start", new { type = "message_start", message = new { id = "msg_fake" + Calls, type = "message", role = "assistant", model, content = Array.Empty<object>(), stop_reason = (string?)null, stop_sequence = (string?)null, usage = new { input_tokens = 12, output_tokens = 1 } } }));
+            if (useTool)
+            {
+                sb.Append(Sse("content_block_start", new { type = "content_block_start", index = 0, content_block = new { type = "tool_use", id = "toolu_fake1", name = "Bash", input = new { } } }));
+                sb.Append(Sse("content_block_delta", new { type = "content_block_delta", index = 0, delta = new { type = "input_json_delta", partial_json = JsonSerializer.Serialize(new { command = "mkdir fake-made && echo fake-hi", description = "Say hi" }) } }));
+            }
+            else
+            {
+                sb.Append(Sse("content_block_start", new { type = "content_block_start", index = 0, content_block = new { type = "text", text = "" } }));
+                sb.Append(Sse("content_block_delta", new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text } }));
+            }
+            sb.Append(Sse("content_block_stop", new { type = "content_block_stop", index = 0 }));
+            sb.Append(Sse("message_delta", new { type = "message_delta", delta = new { stop_reason = useTool ? "tool_use" : "end_turn", stop_sequence = (string?)null }, usage = new { output_tokens = 5 } }));
+            sb.Append(Sse("message_stop", new { type = "message_stop" }));
+            await Write(ctx, sb.ToString());
+        }
+
+        private static async Task Write(HttpListenerContext ctx, string s)
+        {
+            var b = Encoding.UTF8.GetBytes(s);
+            ctx.Response.ContentLength64 = b.Length;
+            await ctx.Response.OutputStream.WriteAsync(b);
+            ctx.Response.Close();
+        }
+
+        public void Dispose() { try { _http.Stop(); _http.Close(); } catch { } }
+    }
+
+    [LiveFact]
+    public async Task PermissionQuestionRoundTripsThroughTheAppAgainstALocalFakeApi()
+    {
+        using var data = new TempDir();
+        using var project = new TempDir();
+        using var api = new FakeAnthropic();
+        var hook = HookExe();
+        Assert.True(File.Exists(hook), "Build the Hook project first.");
+        var c = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new AppPaths(data.Path), StartTimers = false, HardenFolders = false, HookExePath = hook,
+            TerminalFactory = (runId, spec) =>
+            {
+                var env = new Dictionary<string, string>(spec.Env, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["ANTHROPIC_BASE_URL"] = api.Url, ["ANTHROPIC_API_KEY"] = "fake-key-for-local-test", ["DISABLE_TELEMETRY"] = "1",
+                    ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["DISABLE_AUTOUPDATER"] = "1",
+                };
+                return StreamWorker.Start(runId, spec.Exe, spec.Args, spec.Cwd, env);
+            },
+        });
+        c.Start();
+        c.DetectClaude();
+        var acc = c.AddAccount(AccountKind.Subscription, "LiveFake").Id!;
+        c.SwitchAccount(acc);
+        var r = c.NewSession(acc, project.Path, Priority.Normal, PermissionMode.Restricted, "Fake", start: true);
+        Assert.True(r.Ok, r.Message);
+        var mission = r.Id!;
+        var run = c.RunFor(mission)!;
+        string Transcript() { var t = c.TerminalSnapshot(run.RunId) is { } s ? Encoding.UTF8.GetString(s.Data) : ""; File.WriteAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt"), t); return t.Length > 600 ? "(see agentstotabs-live-permission.txt)" : t; }
+        async Task<bool> Until(Func<bool> cond, int seconds)
+        {
+            var end = DateTime.UtcNow.AddSeconds(seconds);
+            while (DateTime.UtcNow < end) { if (cond()) return true; c.TickForTests(); await Task.Delay(200); }
+            return cond();
+        }
+        try
+        {
+            Assert.True(await Until(() => run.State == RunState.Ready && run.IdentityVerified, 30), "Run did not become ready. " + Transcript());
+            var view = c.Workspace(acc).Tabs.Single().ViewId;
+            Assert.True(c.Submit(view, run.Lease.Generation, "say hi", null).Ok);
+            Assert.True(await Until(() => run.PendingAsk is not null, 60), "No permission question arrived. Calls=" + api.Calls + " " + Transcript());
+            Assert.Equal("Bash", run.PendingAsk!.Tool);
+            Assert.Equal(RunState.AwaitingInput, run.State);
+            Assert.True(c.AnswerAsk(mission, view, run.Lease.Generation, "live-op", run.PendingAsk.RequestId, true, default, null).Ok);
+            Assert.True(await Until(() => Transcript().Contains("All done.") || File.ReadAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt")).Contains("All done."), 60), "No final reply. " + Transcript());
+            Transcript();
+            var full = File.ReadAllText(Path.Combine(Path.GetTempPath(), "agentstotabs-live-permission.txt"));
+            Assert.Contains("fake-hi", full);
+            Assert.True(Directory.Exists(Path.Combine(project.Path, "fake-made")), "The allowed command did not run.");
+            Assert.Contains("app_answer", full);
+            var item = c.Queue.Values.Single(q => q.MissionId == mission);
+            Assert.True(await Until(() => item.State == QueueState.Finished && run.State == RunState.Ready, 30), $"Turn did not finish: {item.State} {run.State}");
         }
         finally
         {

@@ -4,6 +4,7 @@ import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
+import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
 
@@ -21,6 +22,8 @@ export interface EditorHost {
   toastAction(text: string, label: string, fn: () => void): void;
   viewId(): string;
   isMirror(): boolean;
+  commands?(): { name: string; description?: string; argumentHint?: string }[];
+  local?(text: string): boolean;
 }
 
 export class PromptEditor {
@@ -67,6 +70,7 @@ export class PromptEditor {
           placeholder("Message Claude · Enter to send · Shift+Enter for a new line"),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
+          autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
           EditorView.contentAttributes.of({ "aria-label": "Prompt" }),
           Prec.highest(keymap.of([
             { key: "Enter", run: () => { this.send(false); return true; }, preventDefault: true },
@@ -190,6 +194,20 @@ export class PromptEditor {
 
   private sending = false;
 
+  private complete(ctx: CompletionContext): CompletionResult | null {
+    const line = ctx.state.doc.lineAt(ctx.pos);
+    if (line.number !== 1) return null;
+    const m = /^\/[\w:-]*$/.exec(line.text.slice(0, ctx.pos - line.from));
+    if (!m) return null;
+    const cmds = this.host.commands?.() ?? [];
+    if (!cmds.length) return null;
+    return {
+      from: line.from,
+      options: cmds.map((c) => ({ label: "/" + c.name, detail: c.argumentHint || undefined, info: c.description || undefined, apply: "/" + c.name + (c.argumentHint ? " " : "") })),
+      validFor: /^\/[\w:-]*$/,
+    };
+  }
+
   async send(correction: boolean) {
     const now = Date.now();
     if (now - this.lastSendKey < 400 || this.sending) return;
@@ -197,6 +215,11 @@ export class PromptEditor {
     const draft = this.draft;
     const text = this.view.state.doc.toString();
     if (!text.trim() || !draft) return;
+    if (this.host.local?.(text.trim())) {
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: "" } });
+      await this.save(false);
+      return;
+    }
     const st = this.host.canSend();
     if (!st.ok) { this.host.toast(st.reason ?? "Cannot send now", "info"); return; }
     this.sending = true;

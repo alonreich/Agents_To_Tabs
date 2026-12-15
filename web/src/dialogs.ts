@@ -1,4 +1,4 @@
-import { call } from "./bridge";
+import { call, on } from "./bridge";
 import { h, clear, put, relTime, bytes, debounce } from "./dom";
 import { modal } from "./editor";
 
@@ -7,7 +7,73 @@ export type Toast = (text: string, kind?: string) => void;
 export function accountWho(a: any): string {
   if (a.kind === "ApiKey") return "API key · billed per use";
   if (a.email) return a.email;
-  return a.kind === "ExistingLogin" ? "Regular Claude Code login · not signed in" : "Not signed in yet — sign in inside one of its tabs";
+  return a.kind === "ExistingLogin" ? "Regular Claude Code login · not signed in" : "Not signed in yet";
+}
+
+export function openSignIn(a: any, toast: Toast, done?: () => void) {
+  if (a.kind === "ApiKey") { toast("This account uses an API key. Nothing to sign in.", "info"); return; }
+  if (a.kind === "ExistingLogin") {
+    modal("Sign in", h("div", null,
+      h("p", null, "This account is your own Claude Code login. The app never changes it, so sign in once with Claude Code itself:"),
+      h("pre", { class: "cmd" }, "claude auth login"),
+      h("p", { class: "muted small" }, "Or add a separate Subscription account here: the app signs it in for you, in its own private profile.")));
+    return;
+  }
+  const out = h("div", { class: "signin-out", role: "log", "aria-live": "polite" });
+  const status = h("p", { class: "muted small", role: "status" }, "Choose how this account pays, then continue in the browser that opens.");
+  const method = h("select", { "aria-label": "Sign-in type" },
+    h("option", { value: "claudeai" }, "Claude subscription (Pro, Max, Team)"),
+    h("option", { value: "console" }, "Anthropic Console (billed per use)"),
+    h("option", { value: "sso" }, "Single sign-on (SSO)")) as HTMLSelectElement;
+  const code = h("input", { type: "text", placeholder: "Paste the code from the browser, if it shows one", "aria-label": "Code from the browser", disabled: true }) as HTMLInputElement;
+  const sendCode = h("button", { disabled: true, onclick: async () => {
+    const r = await call("accounts.signinInput", { accountId: a.id, text: code.value });
+    if (!r.ok) { toast(r.error ?? "Not sent", "failure"); return; }
+    code.value = "";
+    status.textContent = "Code sent. Waiting for Claude Code to confirm…";
+  } }, "Send code") as HTMLButtonElement;
+  const start = h("button", { class: "primary", onclick: async () => {
+    start.disabled = true;
+    const r = await call("accounts.signin", { accountId: a.id, method: method.value });
+    if (!r.ok) { start.disabled = false; status.textContent = r.error ?? "Could not start"; status.className = "warn-text small"; return; }
+    status.textContent = r.message ?? "Continue in the browser.";
+    code.disabled = false; sendCode.disabled = false; method.disabled = true;
+  } }, "Sign in") as HTMLButtonElement;
+  const line = (text: string) => {
+    const parts: Node[] = [];
+    let last = 0;
+    for (const m of text.matchAll(/https?:\/\/\S+/g)) {
+      parts.push(document.createTextNode(text.slice(last, m.index)));
+      const url = m[0];
+      parts.push(h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url }); } }, url));
+      last = (m.index ?? 0) + url.length;
+    }
+    parts.push(document.createTextNode(text.slice(last)));
+    out.append(h("div", null, ...parts));
+    out.scrollTop = out.scrollHeight;
+  };
+  const offLine = on("signin", (m) => { if (m.accountId === a.id) line(String(m.line ?? "")); });
+  const offEnd = on("signinEnd", (m) => {
+    if (m.accountId !== a.id) return;
+    status.textContent = m.message;
+    status.className = m.ok ? "ok-text small" : "warn-text small";
+    code.disabled = true; sendCode.disabled = true; start.disabled = false; method.disabled = false;
+    start.textContent = m.ok ? "Sign in again" : "Try again";
+    if (m.ok) { toast(`${a.alias}: ${m.message}`, "success"); done?.(); }
+  });
+  const check = h("button", { onclick: async () => {
+    const r = await call<any>("accounts.authStatus", { accountId: a.id });
+    const st = r.data;
+    status.textContent = !r.ok || !st ? r.error ?? "Could not check" : st.problem ?? (st.loggedIn ? `Signed in${st.email ? " as " + st.email : ""}.` : "Not signed in.");
+    status.className = st?.loggedIn ? "ok-text small" : "muted small";
+  } }, "Check sign-in");
+  modal(`Sign in · ${a.alias}`, h("div", { class: "signin" },
+    status,
+    h("div", { class: "row" }, method, start, check),
+    out,
+    h("div", { class: "row" }, code, sendCode),
+    h("p", { class: "muted small" }, "The sign-in is stored only in this account's private profile. Your own Claude Code login is not touched.")),
+    { onClose: () => { offLine(); offEnd(); void call("accounts.signinCancel", { accountId: a.id }); } });
 }
 
 export function weeklyMeter(a: any, label = "Week") {
@@ -296,7 +362,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       check("wordWrap", "Wrap long lines"),
       num("editorFontSize", "Editor font size", { min: 10, max: 28, unit: "px" }),
       check("reducedMotion", "Reduce motion"),
-      check("screenReader", "Screen reader support", "Lets screen readers read Claude's replies in the terminal."),
+      check("screenReader", "Screen reader support", "Announces new replies in the conversation to screen readers."),
     ],
     History: async () => {
       const st = await call<any>("storage");
@@ -412,7 +478,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             h("p", null, `This profile was signed in as ${a.previousEmail ?? "another account"} and is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose. If you resume, the new sign-in pays for this profile's sessions from now on.`),
             h("div", { class: "actions" },
               h("button", { class: "primary", onclick: async () => { const r = await call("accounts.confirmBilling", { accountId: a.id, revision: a.identityRevision }); if (!r.ok) { toast(r.error ?? "Not confirmed", "failure"); return; } toast(`${a.alias}: new sign-in confirmed. Sessions can continue.`, "success"); dlg.remove(); } }, "Use this sign-in and resume"),
-              h("button", { onclick: () => toast("Sign in again in one of this account's tabs (type /login), then come back here.", "info") }, "I will sign in again"))),
+              h("button", { onclick: () => openSignIn(a, toast) }, "Sign in again…"))),
           a.sharesWith?.length > 0 && h("p", { class: "warn-text small" }, `Same sign-in as ${a.sharesWith.join(", ")}: they share one allowance, so usage limits pause both.`),
           a.billingScope === "unverified" && a.kind !== "ApiKey" && h("p", { class: "muted small" }, "Not yet known which allowance this profile uses. Do not count it as extra capacity until it is signed in and verified."),
           h("div", { class: "quota" },
@@ -422,6 +488,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             h("span", { class: "muted small" }, a.usageAt ? `updated ${relTime(a.usageAt)}${a.usageStale ? " (stale)" : ""}` : "no reading yet")),
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, "Switch to"),
+            a.kind !== "ApiKey" && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast) }, a.email ? "Sign in again…" : "Sign in…"),
             h("button", {
               class: "danger", onclick: async () => {
                 const plan = (await call<any>("accounts.removalPlan", { accountId: a.id })).data;
@@ -479,7 +546,7 @@ export function shortcutSheet(): Node {
     ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Middle-click a tab", "Close it"], ["Right-click a tab", "Tab menu"], ["Esc", "Close the topmost dialog"], ["Ctrl+C (terminal, with selection)", "Copy"],
+    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Middle-click a tab", "Close it"], ["Right-click a tab", "Tab menu"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
 }
@@ -668,7 +735,9 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
     ? h("div", { class: "muted small" }, `Billed per use to the API key's organization. The key is checked the first time a session starts.`)
     : a.signIn === "signed-in"
       ? h("div", { class: "muted small" }, `Signed in${a.email ? " as " + a.email : ""} · usage counts against that ${a.kind === "ExistingLogin" ? "login's" : "subscription's"} plan.`)
-      : h("div", { class: "warn-text small" }, "Not signed in yet. After Start working, open a project: the first tab shows the Claude Code sign-in. Type /login if it does not appear, then finish in the browser. Nothing is sent until you write the first instruction.");
+      : a.kind === "ExistingLogin"
+        ? h("div", { class: "warn-text small" }, "Not signed in yet. Sign in once with Claude Code itself (claude auth login); the app never changes this login.")
+        : h("div", { class: "warn-text small" }, "Not signed in yet. ", h("button", { class: "link", onclick: () => openSignIn(a, toast) }, "Sign in…"), " Nothing is sent until you write the first instruction.");
   const canStart = hasAccounts && claudeOk;
   root.append(h("div", { class: "onboarding" },
     h("img", { src: "icon.png", alt: "", width: 64, height: 64 }),

@@ -41,6 +41,15 @@ Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) →
 
 Read-only scan of `projects/*/*.jsonl` transcripts in the relevant config dir (shared file access). A session is shown only if its `session-owner` accountUuid matches the profile's `oauthAccount.accountUuid`; others are counted as unverified. Resuming one creates a managed mission and launches `--resume`.
 
+## Model
+
+`Mission.Model` (null = Claude Code's default). `LaunchBuilder` adds `--model` when set. `Coordinator.SetModel` (bridge `setModel`, a controller-only mutation) checks the name, saves it, and sends the `set_model` control request to a running session.
+
+## Sign-in (`Coordinator.SignIn.cs`)
+
+- Only the app's own Subscription profiles are signed in by the app: `claude auth login --claudeai|--console|--sso` runs hidden (`SignInSession` over `PipeProcess`, `CLAUDE_CONFIG_DIR` = the profile) and its cleaned output lines go to the UI (`signin` messages; links clickable). A code pasted in the dialog is written to its stdin (`accounts.signinInput`). When it exits, `claude auth status --json` decides the result; success re-verifies the account and clears a sign-in block (`signinEnd`).
+- `accounts.authStatus` runs `auth status --json` on demand. API-key accounts need no sign-in. The ExistingLogin account is the user's own `~/.claude` login, which the app never changes: the dialog tells the user to run `claude auth login` themselves.
+
 ## Conversation history
 
 `Coordinator.ConversationHistory` (bridge `history`) reads the mission's transcript `projects/*/<conversation>.jsonl` from the account's config dir (or the adopted external transcript), read-only and shared, last 3 MB. Only `user`, `assistant` and `compact_boundary` lines are returned; sidechain and meta lines are skipped. The chat shows them above the live run and drops duplicates by `uuid` and message id.

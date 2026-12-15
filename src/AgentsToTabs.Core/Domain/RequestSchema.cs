@@ -8,7 +8,7 @@ public static class RequestSchema
     {
         ["saveDraft"] = ["draftId"], ["submit"] = ["viewId"], ["resolveConflict"] = ["draftId"], ["draftConflict"] = ["draftId"],
         ["openMission"] = ["missionId"], ["complete"] = ["missionId"], ["waitFor"] = ["missionId", "onMissionId"],
-        ["history"] = ["missionId"], ["answer"] = ["missionId", "viewId", "requestId"], ["mode"] = ["missionId"], ["stop"] = ["missionId"], ["retryStart"] = ["missionId"],
+        ["history"] = ["missionId"], ["setModel"] = ["missionId"], ["accounts.signin"] = ["accountId"], ["accounts.signinInput"] = ["accountId"], ["accounts.signinCancel"] = ["accountId"], ["accounts.authStatus"] = ["accountId"], ["answer"] = ["missionId", "viewId", "requestId"], ["mode"] = ["missionId"], ["stop"] = ["missionId"], ["retryStart"] = ["missionId"],
         ["accounts.switch"] = ["accountId"], ["accounts.remove"] = ["accountId"], ["accounts.removalPlan"] = ["accountId"],
         ["projects.release"] = ["projectId"], ["reclaim"] = ["projectId"], ["grants.add"] = ["projectId"], ["grants.revoke"] = ["projectId"],
         ["restore.recover"] = ["journalId"], ["handover.open"] = ["projectId"],

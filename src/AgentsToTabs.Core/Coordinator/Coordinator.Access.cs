@@ -50,7 +50,7 @@ public sealed partial class Coordinator
         "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "confirmStopped", "reopenMission", "waitFor", "removeWait",
         "archive", "rename", "priority", "autoResume", "clearReview", "handover.notes", "restoreApply", "restoreSet.apply", "checkpoint.create",
         "checkpoint.apply", "reorderQueue", "saveDraft", "discardDraft", "resolveConflict", "openNpp", "editQueued", "cancelQueued",
-        "resolveDelivery", "restoreQueued", "submit", "answer", "stopEdit.resume", "stopEdit.cancel", "retryStart", "external.confirmClosed",
+        "resolveDelivery", "restoreQueued", "submit", "answer", "setModel", "stopEdit.resume", "stopEdit.cancel", "retryStart", "external.confirmClosed",
     };
 
     public string? MissionOf(string? missionId, string? draftId, string? queueId, long? changeId, string? checkpointId)

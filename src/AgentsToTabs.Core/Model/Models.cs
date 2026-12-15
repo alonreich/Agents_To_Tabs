@@ -131,6 +131,7 @@ public sealed class Mission
     public MissionStatus Status { get; set; } = MissionStatus.Open;
     public Priority Priority { get; set; } = Priority.Normal;
     public PermissionMode Mode { get; set; } = PermissionMode.Project;
+    public string? Model { get; set; }
     public string? TurboRunId { get; set; }
     public bool TurboLaunchApproved { get; set; }
     public string? ForkFromConversationId { get; set; }

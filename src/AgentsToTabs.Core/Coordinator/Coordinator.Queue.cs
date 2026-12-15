@@ -639,8 +639,8 @@ public sealed partial class Coordinator
                         if (!entered)
                             lock (_gate)
                             {
-                                QueueMachine.Transition(item, QueueState.DeliveryUncertain, Actor.Recovery, "Pasted but not sent: Claude asked something or the session changed before Enter");
-                                item.Outcome = "Pasted into the terminal but Enter was not pressed. Check the terminal input line, then choose It was sent, Send again or Discard.";
+                                QueueMachine.Transition(item, QueueState.DeliveryUncertain, Actor.Recovery, "Not sent: Claude asked something or the session changed just before sending");
+                                item.Outcome = "Held back just before sending because Claude asked something or the session changed. Check the conversation, then choose It was sent, Send again or Discard.";
                                 SaveQueue(item);
                                 Hold(item.MissionId, HoldKinds.DeliveryUncertain);
                                 if (run.OutstandingOpId == item.Id) run.OutstandingOpId = null;

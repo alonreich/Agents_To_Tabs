@@ -207,6 +207,7 @@ export class ChatView {
   leaseGen = 0;
   isController = true;
   commands: SlashCommand[] = [];
+  models: { value: string; displayName?: string; description?: string }[] = [];
   onFileLink?: (text: string) => void;
   onAccounts?: () => void;
 
@@ -372,6 +373,7 @@ export class ChatView {
     switch (m.type) {
       case "app_init":
         if (Array.isArray(m.data?.commands)) this.commands = m.data.commands.filter((c: Json) => c && typeof c.name === "string");
+        if (Array.isArray(m.data?.models)) this.models = m.data.models.filter((x: Json) => x && typeof x.value === "string");
         return;
       case "app_note":
         this.note(str(m.kind), str(m.text));

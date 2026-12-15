@@ -58,6 +58,8 @@ public sealed class Bridge : IDisposable
             _c.TerminalOutput += OnTerminalOutput;
             _c.TerminalExited += OnTerminalExited;
             _c.Toast += OnToast;
+            _c.SignInLine += OnSignInLine;
+            _c.SignInEnded += OnSignInEnded;
             _c.NavigateSuggestion += OnNavigate;
             _c.DraftChanged += OnDraftChanged;
         }
@@ -119,6 +121,8 @@ public sealed class Bridge : IDisposable
         _pendingOut.TryRemove(runId, out _);
         if (ForActiveAccount(runId)) Post(new { t = "exit", runId, code });
     });
+    private void OnSignInLine(string accountId, string line) => _owner.Dispatcher.BeginInvoke(() => { if (_isMain) Post(new { t = "signin", accountId, line }); });
+    private void OnSignInEnded(string accountId, bool ok, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_isMain) Post(new { t = "signinEnd", accountId, ok, message }); });
     private void OnToast(Notice n) => _owner.Dispatcher.BeginInvoke(() => { if (n.AccountId == _c.ActiveAccountId) Post(new { t = "toast", notice = n }); });
     private void OnNavigate(string missionId, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "mission", missionId)) Post(new { t = "navigate", missionId, message }); });
     private void OnDraftChanged(string draftId) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "draft", draftId)) Post(new { t = "draftChanged", draftId }); });
@@ -277,6 +281,12 @@ public sealed class Bridge : IDisposable
             case "resize": return _c.TerminalResize(S(a, "viewId"), L(a, "leaseGen"), (short)L(a, "cols"), (short)L(a, "rows"));
             case "answer": return _c.AnswerAsk(S(a, "missionId"), S(a, "viewId"), L(a, "leaseGen"), SN(a, "opId") ?? Guid.NewGuid().ToString("N"), S(a, "requestId"), B(a, "allow"), a.TryGetProperty("answers", out var answers) ? answers : default, SN(a, "message"));
             case "history": return _c.ConversationHistory(S(a, "missionId"));
+            case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
+            case "accounts.authStatus": return await _c.AuthStatusAsync(S(a, "accountId"));
+            case "accounts.signin": return _c.StartSignIn(S(a, "accountId"), SN(a, "method") ?? "claudeai");
+            case "accounts.signinInput": return _c.SignInInput(S(a, "accountId"), S(a, "text"));
+            case "accounts.signinCancel": return _c.CancelSignIn(S(a, "accountId"));
+            case "accounts.signinLines": return _c.SignInLines(S(a, "accountId"));
             case "heartbeat": _c.Heartbeat(S(a, "viewId")); return null;
             case "activate": return _c.ActivateView(S(a, "viewId"));
             case "reorder": return _c.ReorderTabs(SL(a, "viewIds"));
@@ -694,6 +704,8 @@ public sealed class Bridge : IDisposable
         _c.TerminalOutput -= OnTerminalOutput;
         _c.TerminalExited -= OnTerminalExited;
         _c.Toast -= OnToast;
+        _c.SignInLine -= OnSignInLine;
+        _c.SignInEnded -= OnSignInEnded;
         _c.NavigateSuggestion -= OnNavigate;
         _c.DraftChanged -= OnDraftChanged;
         _c.ChangeRecorded -= OnChange;

@@ -7,6 +7,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ### Changed
 - Claude now talks to you inside the app instead of a terminal: clear formatted replies, each step it takes with its result, and its questions and permission requests answered with buttons right in the conversation. Earlier messages show when you reopen a session.
+- Sign in to an account from Settings › Accounts, choose the model from a tab's More menu or with /model, see Claude's commands as you type /, and press Esc to stop Claude.
 - New message box: it starts as one line, grows upward as you type, and sits as part of the window. Enter sends, Shift+Enter adds a line. Draft tools are in its ⋯ menu.
 
 ### Fixed

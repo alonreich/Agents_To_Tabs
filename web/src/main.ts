@@ -2,7 +2,7 @@ import { call, on, send, setViewResolver } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast } from "./dom";
 import { ChatView, setChatToast } from "./chat";
 import { PromptEditor, modal } from "./editor";
-import { openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, confirmTurbo, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -340,10 +340,12 @@ function ensurePane(t: any): Pane {
     toast,
     toastAction,
     viewId: () => t.viewId,
+    commands: () => term.commands,
+    local: (text) => localCommand(t.viewId, text),
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
-  term.onAccounts = () => openSettings(S, toast, "Accounts");
+  term.onAccounts = () => { const a = S.accounts.find((x: any) => x.id === S.activeAccountId); if (a) openSignIn(a, toast); else openSettings(S, toast, "Accounts"); };
   const title = h("div", { class: "titlerow" });
   const holds = h("div", { class: "holds" });
   const termHost = h("div", { class: "term-host" });
@@ -460,12 +462,49 @@ async function openChange(changeId: number, missionId: string) {
   if (!r.ok) toast(r.error ?? "This change could not be opened.", "failure");
 }
 
+function localCommand(viewId: string, text: string): boolean {
+  const t = S.tabs.find((x: any) => x.viewId === viewId);
+  if (!t) return false;
+  const m = /^\/(model|login)(?:\s+(\S+))?\s*$/i.exec(text);
+  if (!m) return false;
+  if (m[1].toLowerCase() === "login") {
+    const a = S.accounts.find((x: any) => x.id === S.activeAccountId);
+    if (a) openSignIn(a, toast);
+    return true;
+  }
+  if (m[2]) act("setModel", { missionId: t.missionId, viewId: t.viewId, model: m[2] });
+  else openModelPicker(t);
+  return true;
+}
+
+function openModelPicker(t: any) {
+  const models = panes.get(t.viewId)?.term.models ?? [];
+  const current = t.modelChoice ?? null;
+  const list = h("div", { class: "model-list", role: "radiogroup", "aria-label": "Model" });
+  let dlg: HTMLElement;
+  const pick = async (value: string | null) => { dlg.remove(); await act("setModel", { missionId: t.missionId, viewId: t.viewId, model: value ?? "default" }); };
+  const options: { value: string | null; name: string; desc: string }[] = [
+    { value: null, name: "Default", desc: "The model Claude Code chooses for this account" },
+    ...models.filter((x: any) => x.value !== "default").map((x: any) => ({ value: x.value as string, name: x.displayName || x.value, desc: x.description || "" })),
+  ];
+  for (const o of options)
+    list.append(h("button", { class: "model-opt" + (o.value === current ? " on" : ""), role: "radio", "aria-checked": String(o.value === current), onclick: () => pick(o.value) },
+      h("b", null, o.name), o.desc && h("small", null, o.desc)));
+  const custom = h("input", { type: "text", placeholder: "Or type a model name", "aria-label": "Model name" }) as HTMLInputElement;
+  dlg = modal("Model for this session", h("div", { class: "model-picker" },
+    models.length === 0 && h("p", { class: "muted small" }, "The list appears once Claude Code has started in this tab."),
+    list,
+    h("div", { class: "row" }, custom, h("button", { onclick: () => { if (custom.value.trim()) pick(custom.value.trim()); } }, "Use")),
+    h("p", { class: "muted small" }, "Applies now if the session is running, and to every later start of this session.")));
+}
+
 function tabMenuItems(t: any): MenuEntry[] {
   const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
   return [
     { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
     { label: "Show changes", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
     { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
+    { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     "sep",
     { heading: "Priority" },
     ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
@@ -529,7 +568,7 @@ function renderTitle(p: Pane, t: any) {
     mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
-    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn" }, "Stop"),
+    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc)" }, "Stop"),
     busy && !mirror && h("button", { dataset: { fk: "stopedit-" + t.viewId }, onclick: async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } }, title: "Interrupt and write a correction" }, "Stop & Edit"),
     t.status === "Open"
       ? h("button", { class: "ok", dataset: { fk: "complete-" + t.viewId }, disabled: mirror, title: "Mark session complete", onclick: () => completeMission(t) }, "✓ Complete")
@@ -1046,6 +1085,14 @@ window.addEventListener("keydown", (e) => {
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
     if (top) { (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
     if (!drawer.classList.contains("hidden")) { closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }
+    const t = activeTab();
+    const p = t ? panes.get(t.viewId) : null;
+    if (!e.defaultPrevented && t && p && !document.querySelector(".ctx-menu") && t.role !== "Mirror" && (t.runState === "Busy" || t.runState === "AwaitingInput")
+      && (p.root.contains(document.activeElement) || document.activeElement === document.body)) {
+      e.preventDefault();
+      act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId });
+      return;
+    }
   }
   if (e.altKey && !ctrl && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); return; }
   if (document.querySelector(".modal-backdrop")) {
