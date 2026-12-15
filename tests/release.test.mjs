@@ -90,6 +90,26 @@ test('an interrupted upload resumes without replacing an asset', async () => {
   assert.equal(await distribute(api,'v1','good','notes',false),asset)
 })
 
+test('delayed GitHub reads complete in one run without repeating any write', async () => {
+  const uploaded = {...draft,assets:[asset]}
+  const states = [undefined,undefined,draft,draft,undefined,uploaded,uploaded,{...uploaded,draft:false}]
+  const calls = []
+  const api = {
+    read:()=>states.shift(), pause:async()=>{},
+    create:()=>calls.push('create'),upload:()=>calls.push('upload'),promote:()=>calls.push('publish')
+  }
+  assert.equal(await distribute(api,'v1','good','notes',false),asset)
+  assert.deepEqual(calls,['create','upload','publish'])
+  assert.equal(states.length,0)
+})
+
+test('an invisible draft times out safely after a single create', async () => {
+  let writes = 0
+  const api = {read:()=>undefined,pause:async()=>{},create:()=>writes++}
+  await assert.rejects(distribute(api,'v1','good','notes',false),/not confirmed/)
+  assert.equal(writes,1)
+})
+
 test('wrong digest, extra files, unexpected draft and read-only mode cannot publish', async () => {
   let publishes = 0
   for (const change of [{assets:[asset,asset]},{assets:[{...asset,name:'source.zip'}]},{assets:[{...asset,digest:'sha256:wrong'}]},{body:'changed'},{target_commitish:'private'},{tag_name:'v2'},{prerelease:true},{}]) {

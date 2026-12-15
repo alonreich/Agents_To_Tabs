@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Poll GitHub after draft creation, upload and publication without replaying writes. Recheck the draft before promotion.
+
 ## [v26.12.1518.0] - 2026-12-15
 - Compare two GitHub dates and use a hash-pinned, isolated runner SDK with a bounded OAuth timestamp offset when needed. Keep the five-minute assertion lifetime.
 - Check clock skew before runner registration and recover interrupted offline one-job registrations.

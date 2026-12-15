@@ -174,7 +174,7 @@ async function ci({source, sha}) {
 }
 
 export function verifyRelease(release, tag, digest, target, draft) {
-  check(release.tag_name === tag && release.draft === draft && !release.prerelease, 'Unexpected release state')
+  check(release?.tag_name === tag && release.draft === draft && !release.prerelease, 'Unexpected release state')
   if (target) check(release.target_commitish === target, 'Unsafe public target')
   const [asset] = release.assets
   check(release.assets.length === 1 && asset.name === filename && asset.state === 'uploaded' && asset.digest === 'sha256:' + digest, 'Expected only the verified MSI')
@@ -191,21 +191,33 @@ function release(repo, tag) {
   return api('repos/' + repo + '/releases?per_page=100').find(r => r.tag_name === tag)
 }
 
-export async function distribute({read,create,upload,promote}, tag, digest, notes, readonly) {
+async function readAfterWrite(read, ready, pause) {
+  for (let attempt=0; attempt<11; attempt++) {
+    if (attempt) await pause(3000)
+    const state = read()
+    if (state && ready(state)) return state
+  }
+  throw Error('GitHub has not confirmed the release update. Rerun build.cmd on the same tag.')
+}
+
+export async function distribute({read,create,upload,promote,pause=wait}, tag, digest, notes, readonly) {
   let out = read()
   if (!out && !readonly) {
     create()
-    out = read()
+    out = await readAfterWrite(read, () => true, pause)
   }
   if (out?.draft && !readonly) {
-    check(out.target_commitish === publicCommit && out.body.replaceAll('\r','').trim() === notes, 'Unexpected draft target or notes')
+    const validate = state => check(state.tag_name === tag && state.draft && !state.prerelease &&
+      state.target_commitish === publicCommit && state.body.replaceAll('\r','').trim() === notes, 'Unexpected draft target or notes')
+    validate(out)
     if (!out.assets.length) {
       upload()
-      out = read()
+      out = await readAfterWrite(read, state => state.assets.length && state.assets[0].state !== 'starter', pause)
+      validate(out)
     }
     verifyRelease(out,tag,digest,publicCommit,true)
     promote()
-    out = read()
+    out = await readAfterWrite(read, state => !state.draft, pause)
   }
   return verifyRelease(out,tag,digest,publicCommit,false)
 }
