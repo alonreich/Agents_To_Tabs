@@ -867,7 +867,7 @@ public sealed partial class Coordinator
     {
         if (Captures.ContainsKey(projectId) || !Projects.TryGetValue(projectId, out var p) || !p.MonitoringEnabled) return;
         if (p.OwnerAccountId is null || !Directory.Exists(p.Path)) return;
-        var cap = new ChangeCapture(Db, Blobs, Settings, p, p.OwnerAccountId, p.OwnerGeneration, (rel, at, hash) => Attribute(projectId, rel, at, hash));
+        var cap = new ChangeCapture(Db, Blobs, () => Settings, p, p.OwnerAccountId, p.OwnerGeneration, (rel, at, hash) => Attribute(projectId, rel, at, hash));
         cap.Recorded += c => OnChangeRecorded(c);
         cap.Reserve = n => Retention.TryReserve(n, Settings, Now);
         Captures[projectId] = cap;
@@ -987,7 +987,7 @@ public sealed partial class Coordinator
         {
             if (!ProviderBlocks.TryGetValue(accountId, out var b)) return OpResult.Success(message: "Nothing is blocked for this account.");
             if (b.Kind == RefusalKind.Authentication && Accounts.TryGetValue(accountId, out var acc) && acc.Kind == AccountKind.ApiKey && ApiKeyFor(acc) is null)
-                return OpResult.Fail("No API key is saved for this account. Add it again in Settings › Accounts.");
+                return OpResult.Fail("No API key is saved for this account. Use Replace key… in Settings › Accounts.");
             ReleaseProviderBlockLocked(accountId, "owner recheck");
         }
         Changed();

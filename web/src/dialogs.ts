@@ -348,7 +348,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
         h("label", { class: "field" }, "Name shown in the app", alias),
         h("p", { class: "muted small" }, "You can change it later: click the name in Settings › Accounts."));
       if (kind === "ApiKey") {
-        content.append(h("label", { class: "field" }, "API key", h("div", { class: "row" }, key,
+        content.append(h("label", { class: "field" }, "API key", h("div", { class: "row" }, key, revealButton(key),
             h("button", { type: "button", onclick: async () => { const r = await call<string>("clipboard.read"); if (r.ok && r.data) { key.value = r.data.trim(); checkKey(); } else toast("Nothing to paste. Copy the key first.", "info"); } }, "Paste"))),
           keyHint,
           h("p", { class: "small" }, "No key yet? ", h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url: "https://console.anthropic.com/settings/keys" }); } }, "Create one in the Anthropic Console"), ", then copy it and come back."));
@@ -385,19 +385,79 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
   const dlg = modal("Add an account", body, { dirty: () => step > 1 && (key.value !== "" || alias.value.trim() !== suggested[kind]) });
 }
 
+let lastSettingsSection = "General";
+const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage" };
+
+export function revealButton(input: HTMLInputElement): HTMLButtonElement {
+  const b = h("button", { type: "button", class: "icon reveal", title: "Show key", "aria-label": "Show key", "aria-pressed": "false", onclick: () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    b.setAttribute("aria-pressed", String(show));
+    b.title = show ? "Hide key" : "Show key";
+    b.setAttribute("aria-label", b.title);
+    b.textContent = show ? "🙈" : "👁";
+  } }, "👁") as HTMLButtonElement;
+  return b;
+}
+
+export function openReplaceKey(a: any, toast: Toast, done?: () => void) {
+  const key = h("input", { type: "password", autocomplete: "off", spellcheck: false, "aria-label": "New API key", placeholder: "sk-ant-…" }) as HTMLInputElement;
+  const hint = h("div", { class: "small muted", role: "status" }, "Paste the new key from the Anthropic Console.");
+  const ok = () => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key.value.trim());
+  const save = h("button", { class: "primary", disabled: true, onclick: async () => {
+    if (!ok()) return;
+    save.disabled = true;
+    const r = await call("accounts.setKey", { accountId: a.id, apiKey: key.value.trim() });
+    if (!r.ok) { toast(r.error ?? "The key was not saved.", "failure"); save.disabled = false; return; }
+    key.value = "";
+    toast(r.message ?? "Key replaced.", "success");
+    dlg.remove();
+    done?.();
+  } }, "Replace key") as HTMLButtonElement;
+  const check = () => {
+    const v = key.value.trim();
+    hint.className = "small " + (v && !ok() ? "warn-text" : "muted");
+    hint.textContent = !v ? "Paste the new key from the Anthropic Console." : ok() ? "Looks right. It is stored encrypted for your Windows user." : "This does not look like an API key. It starts with sk-ant-.";
+    save.disabled = !ok();
+  };
+  key.addEventListener("input", check);
+  key.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
+  const dlg = modal(`Replace API key · ${a.alias}`, h("div", { class: "wizard" },
+    h("p", null, "The old key is removed. Sessions you start from now on use the new key; running sessions keep the old one until they stop."),
+    h("label", { class: "field" }, "New API key", h("div", { class: "row" }, key, revealButton(key),
+      h("button", { type: "button", onclick: async () => { const r = await call<string>("clipboard.read"); if (r.ok && r.data) { key.value = r.data.trim(); check(); } else toast("Nothing to paste. Copy the key first.", "info"); } }, "Paste"))),
+    hint,
+    h("div", { class: "actions" }, h("button", { onclick: () => (dlg as any).requestClose() }, "Cancel"), save)),
+    { dirty: () => key.value !== "", onClose: () => { key.value = ""; } });
+}
+
 export async function openSettings(S: any, toast: Toast, section?: string) {
   const s = { ...S.settings };
-  const patch = (p: Record<string, unknown>) => call("settings.update", { patch: p }).then((r) => { if (!r.ok) toast(r.error ?? "Not saved", "failure"); });
-  const reset = (name: string) => call<number>("settings.reset", { name });
+  let current = "General";
+  let seq = 0;
+  let idn = 0;
+  const nid = (p: string) => `set-${p}-${++idn}`;
+  const patch = (p: Record<string, unknown>) => call("settings.update", { patch: p }).then((r) => { if (!r.ok) toast(r.error ?? "Not saved", "failure"); return r.ok; });
+  const reset = (name: string) => call<any>("settings.reset", { name });
   const nav = h("nav", { class: "settings-nav", "aria-label": "Settings sections" });
-  const pane = h("div", { class: "settings-pane" });
-  const check = (name: string, label: string, help?: string) => h("label", { class: "row check" },
-    h("input", { type: "checkbox", checked: !!s[name], onchange: (e: any) => { s[name] = e.target.checked; patch({ [name]: s[name] }); } }),
-    h("div", null, label, help && h("div", { class: "muted small" }, help)));
-  const num = (name: string, label: string, opts: { min?: number; max?: number; step?: number; scale?: number; unit?: string } = {}) => {
+  const pane = h("div", { class: "settings-pane", "aria-live": "off" });
+  const search = h("input", { type: "search", class: "settings-search", placeholder: "Search settings", "aria-label": "Search settings" }) as HTMLInputElement;
+  const helpLine = (id: string | undefined, text?: string) => text ? h("div", { class: "muted small help", id }, text) : null;
+
+  const check = (name: string, label: string, help?: string, opts: { disabled?: boolean; onChange?: () => void } = {}) => {
+    const hid = help ? nid("h") : undefined;
+    return h("label", { class: "row check" + (opts.disabled ? " is-disabled" : "") },
+      h("input", { type: "checkbox", checked: !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
+        onchange: async (e: any) => { s[name] = e.target.checked; await patch({ [name]: s[name] }); opts.onChange?.(); } }),
+      h("div", null, label, helpLine(hid, help)));
+  };
+
+  const num = (name: string, label: string, opts: { min?: number; max?: number; step?: number; scale?: number; unit?: string; help?: string; disabled?: boolean } = {}) => {
     const scale = opts.scale ?? 1;
-    const inp = h("input", { type: "number", value: String(Math.round((s[name] / scale) * 100) / 100), min: opts.min, max: opts.max, step: opts.step ?? 1 }) as HTMLInputElement;
-    const shown = () => String(Math.round((s[name] / scale) * 100) / 100);
+    const shown = () => String(Math.round((Number(s[name]) / scale) * 100) / 100);
+    const iid = nid("n"), uid2 = nid("u"), hid = opts.help ? nid("h") : undefined;
+    const inp = h("input", { type: "number", id: iid, value: shown(), min: opts.min, max: opts.max, step: opts.step ?? 1, disabled: opts.disabled, dataset: { setting: name },
+      "aria-describedby": [opts.unit ? uid2 : "", hid ?? ""].filter(Boolean).join(" ") || undefined }) as HTMLInputElement;
     inp.addEventListener("change", () => {
       const raw = inp.value.trim();
       const n = Number(raw);
@@ -408,81 +468,108 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       s[name] = c * scale;
       patch({ [name]: s[name] });
     });
-    return h("label", { class: "row" }, h("span", { class: "grow" }, label), inp, opts.unit && h("span", { class: "muted" }, opts.unit),
-      h("button", {
-        class: "link", "aria-label": `Reset ${label} to default`, onclick: async () => {
-          const r = await reset(name);
-          if (!r.ok || typeof r.data !== "number") { toast(r.error ?? "Not reset", "failure"); return; }
-          s[name] = r.data;
-          inp.value = String(Math.round((r.data / scale) * 100) / 100);
-          toast("Reset to default");
-        },
-      }, "Reset"));
+    return h("div", { class: "setting" + (opts.disabled ? " is-disabled" : "") },
+      h("div", { class: "row" }, h("label", { class: "grow", for: iid }, label), inp, opts.unit && h("span", { class: "muted unit", id: uid2 }, opts.unit),
+        h("button", {
+          class: "link", disabled: opts.disabled, "aria-label": `Reset ${label} to default`, onclick: async () => {
+            const r = await reset(name);
+            if (!r.ok || typeof r.data !== "number") { toast(r.error ?? "Not reset", "failure"); return; }
+            s[name] = r.data;
+            inp.value = shown();
+            toast("Reset to default");
+          },
+        }, "Reset")),
+      helpLine(hid, opts.help));
   };
-  const select = (name: string, label: string, values: [string, string][]) => h("label", { class: "row" }, h("span", { class: "grow" }, label),
-    h("select", { onchange: (e: any) => { s[name] = e.target.value; patch({ [name]: s[name] }); } }, ...values.map(([v, t]) => h("option", { value: v, selected: String(s[name] ?? "").toLowerCase() === v.toLowerCase() }, t))));
+
+  const select = (name: string, label: string, values: [string, string][], opts: { help?: string; numeric?: boolean; extra?: (v: string) => string; onPick?: (v: string) => boolean | Promise<boolean> } = {}) => {
+    const iid = nid("s"), hid = opts.help ? nid("h") : undefined;
+    const cur = String(s[name] ?? "");
+    const list = values.slice();
+    if (opts.extra && cur && !list.some(([v]) => v.toLowerCase() === cur.toLowerCase())) list.push([cur, opts.extra(cur)]);
+    const sel = h("select", { id: iid, "aria-describedby": hid, dataset: { setting: name } },
+      ...list.map(([v, t]) => h("option", { value: v, selected: cur.toLowerCase() === v.toLowerCase() }, t))) as HTMLSelectElement;
+    let prev = sel.value;
+    sel.addEventListener("change", async () => {
+      const v = sel.value;
+      if (opts.onPick && !(await opts.onPick(v))) { sel.value = prev; return; }
+      prev = v;
+      s[name] = opts.numeric ? Number(v) : v;
+      patch({ [name]: s[name] });
+    });
+    return h("div", { class: "setting" }, h("div", { class: "row" }, h("label", { class: "grow", for: iid }, label), sel), helpLine(hid, opts.help));
+  };
+
+  const refresh = async (focus?: string) => {
+    const r = await call<any>("state");
+    if (r.ok && r.data) { S = r.data; Object.assign(s, S.settings); }
+    await show(current, focus);
+  };
+  const rerender = (focus?: string) => show(current, focus);
+
   const sections: Record<string, () => Promise<Node[]> | Node[]> = {
-    General: () => [
-      h("label", { class: "row check" },
-        h("input", {
-          type: "checkbox", checked: !!s.startWithWindows && !s.neverStartAutomatically,
-          onchange: (e: any) => { const on = e.target.checked; s.startWithWindows = on; s.neverStartAutomatically = !on; patch({ startWithWindows: on, neverStartAutomatically: !on }); },
-        }),
-        h("span", null, "Start with Windows")),
-      check("startMinimized", "Start minimized to the tray"),
-      check("closeToTray", "Close to tray", "Running sessions continue. Use Exit in the tray menu to stop everything."),
-      check("restoreTabs", "Reopen tabs at start", "Applies at the next start."),
-      check("autoResumeAfterRestart", "Resume eligible queues after a restart", "Off: interrupted work waits for you."),
-      select("defaultMode", "Default mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]]),
-      h("p", { class: "muted small" }, "Project: policy-enforced, not an OS sandbox. Restricted: Claude asks every time. Turbo: no prompts."),
-      num("idleNavigateSeconds", "Auto-switch to resumed tab after", { min: 0, max: 120, unit: "s" }),
-      h("p", { class: "muted small" }, "0 = only suggest. Never switches while you type or a dialog is open."),
-      h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small" }, s.notepadPlusPlusPath ?? "Detected automatically")),
-        h("button", { onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); dlg.remove(); openSettings(S, toast, "General"); } } }, "Choose…"),
-        s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); dlg.remove(); openSettings(S, toast, "General"); } } }, "Detect automatically")),
-    ],
-    Usage: () => [
-      check("usageDecisionsEnabled", "Ask before continuing near limits"),
-      num("fiveHourThreshold", "Ask at (5-hour)", { min: 50, max: 99, unit: "%" }),
-      num("fiveHourMinRemainingHours", "Minimum time left in the window", { min: 0, max: 5, step: 0.5, unit: "h" }),
-      num("weeklyThreshold", "Ask at (weekly)", { min: 50, max: 99.5, step: 0.5, unit: "%" }),
-      check("earlyHint90", "Show an early hint at 90%"),
-      num("staggerSeconds", "Delay between starts", { min: 0, max: 60, unit: "s" }),
-      num("maxConcurrentStarts", "Max starts at once", { min: 1, max: 10 }),
-      h("p", { class: "muted small" }, "Readings come from Claude Code's own status line. Subscription percentages appear after the first reply in a session."),
-    ],
-    Appearance: () => [
-      select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark (slate)"], ["light", "Light (regular)"], ["contrast", "High contrast"]]),
-      check("wordWrap", "Wrap long lines"),
-      num("editorFontSize", "Editor font size", { min: 10, max: 28, unit: "px" }),
-      check("reducedMotion", "Reduce motion"),
-      check("screenReader", "Screen reader support", "Announces new replies in the conversation to screen readers."),
-    ],
-    History: async () => {
-      const st = await call<any>("storage");
-      const d = st.data ?? {};
+    General: () => {
+      const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
       return [
-        num("retentionHours", "Keep change history for", { min: 1, max: 168, unit: "hours" }),
-        num("storageBudgetBytes", "Storage budget", { min: 0.1, max: 200, step: 0.1, scale: 1024 ** 3, unit: "GB" }),
-        check("adaptiveLowSpace", "Shrink automatically when the disk is low"),
-        h("label", { class: "field" }, "Never record these folders",
-          h("textarea", {
-          class: "mono", rows: 4, onchange: (e: any) => patch({ excludePatterns: e.target.value.split(/\r?\n/).map((x: string) => x.trim()).filter(Boolean) }),
-        }, (s.excludePatterns ?? []).join("\n"))),
-        h("p", { class: "muted small" }, "One folder name per line. Secret files (.env, keys, credentials) are never recorded."),
-        h("div", { class: "row" }, h("span", { class: "grow" }, `Removable data: ${bytes(d.used)} of ${bytes(d.limit)} · kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
-          h("button", { onclick: async () => { const r = await call<any>("cleanupNow"); toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); } }, "Clean up now")),
-        d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
-        h("details", null, h("summary", null, "What is stored"),
-          h("div", { class: "list small" }, ...(d.parts ?? []).map((p: any) => h("div", { class: "row", title: p.note ?? "" }, h("span", { class: "grow" }, p.name),
-            h("span", { class: p.protected ? "badge" : "badge ok" }, p.protected ? "kept" : "removable"), h("span", null, " ", bytes(p.bytes)))))),
-        d.limit != null && d.protectedBytes > d.limit && h("p", { class: "warn-text" }, "Kept data alone is larger than the budget. It holds current work, sign-ins or unfinished restores and is never removed automatically."),
-        h("p", { class: "muted small" }, "History, checkpoints, usage readings and handover backups are removed after the time above, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed."),
+        select("defaultMode", "Permission mode for new sessions", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
+          help: "Project: Claude works inside the project folder and risky actions are blocked (a policy, not an OS sandbox). Restricted: Claude asks every time. Turbo: Claude never asks.",
+          onPick: (v) => v !== "Turbo" || confirmTurbo(),
+        }),
+        check("closeToTray", "Keep running when closed", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
+        check("restoreTabs", "Reopen my tabs", "Opens the tabs you had last time. Applies at the next start."),
+        check("autoResumeAfterRestart", "Resume work after a restart", "After a restart, waiting messages are sent again by themselves. Off: interrupted work waits for you."),
+        select("idleNavigateSeconds", "Jump to a resumed tab", [["0", "Never, just suggest"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
+          numeric: true, extra: (v) => `After ${v} s`,
+          help: "When a waiting session continues, the app can switch to its tab for you. It never switches while you type or a dialog is open.",
+        }),
+        h("label", { class: "row check" },
+          h("input", {
+            type: "checkbox", checked: startsWithWindows, dataset: { setting: "startWithWindows" },
+            onchange: async (e: any) => { const on = e.target.checked; s.startWithWindows = on; s.neverStartAutomatically = !on; await patch({ startWithWindows: on, neverStartAutomatically: !on }); rerender('[data-setting="startWithWindows"]'); },
+          }),
+          h("div", null, "Start with Windows", h("div", { class: "muted small help" }, "Opens the app when you sign in to Windows."))),
+        check("startMinimized", "Start hidden when Windows starts", startsWithWindows ? "The app starts in the tray instead of opening a window." : "Turn on Start with Windows first.", { disabled: !startsWithWindows }),
+        h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small help" }, s.notepadPlusPlusPath ?? "Found automatically. Used to edit drafts in Notepad++.")),
+          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } } }, "Choose…"),
+          s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } } }, "Find automatically")),
+        h("details", { class: "advanced" }, h("summary", null, "Advanced"),
+          num("staggerSeconds", "Wait between session starts", { min: 0, max: 60, unit: "s", help: "Gives each session a moment to start, so they don't all reach Claude at the same time." }),
+          num("maxConcurrentStarts", "Sessions starting at once", { min: 1, max: 10, help: "How many sessions may start at the same moment." })),
+        h("h3", null, "Backup and reset"),
+        h("p", { class: "muted small" }, "A backup holds your settings only: no accounts, keys, sessions or history."),
+        h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "export" }, onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
+          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
+          h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")),
       ];
     },
-    Data: async () => {
-      const r = await call<any>("data.summary");
-      const d = r.data ?? {};
+    Usage: () => {
+      const off = !s.usageDecisionsEnabled;
+      return [
+        check("usageDecisionsEnabled", "Ask me near usage limits", "Sessions pause before their next step and the app asks whether to continue, wait or hand over.", { onChange: () => rerender('[data-setting="usageDecisionsEnabled"]') }),
+        num("fiveHourThreshold", "5-hour limit: ask at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
+        num("fiveHourMinRemainingHours", "Only if the reset is at least", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "Skips the question when the 5-hour allowance comes back soon anyway." }),
+        num("weeklyThreshold", "Weekly limit: ask at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
+        check("earlyHint90", "Warn me at 90%", "Shows a banner at 90% so you can finish or hand over long tasks in time."),
+        h("p", { class: "muted small" }, "Readings come from Claude Code itself. Subscription percentages appear after the first reply in a session."),
+      ];
+    },
+    Appearance: () => [
+      select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]]),
+      check("wordWrap", "Wrap long lines in the message box"),
+      num("editorFontSize", "Message box text size", { min: 10, max: 28, unit: "px" }),
+      check("reducedMotion", "Reduce motion", "Turns off animations. The Windows setting for this is followed too."),
+    ],
+    Storage: async () => {
+      const [st, ds] = await Promise.all([call<any>("storage"), call<any>("data.summary")]);
+      const d = st.data ?? {};
+      const dd = ds.data ?? {};
+      const foldersId = nid("f");
+      const folders = h("textarea", {
+        id: foldersId, class: "mono", rows: 4, "aria-describedby": foldersId + "-h",
+        onchange: (e: any) => { s.excludePatterns = e.target.value.split(/\r?\n/).map((x: string) => x.trim()).filter(Boolean); patch({ excludePatterns: s.excludePatterns }); },
+      }) as HTMLTextAreaElement;
+      folders.value = (s.excludePatterns ?? []).join("\n");
       const boxes: Record<string, HTMLInputElement> = {};
       const labels: Record<string, string> = {};
       const opt = (key: string, label: string, detail: string) => {
@@ -490,53 +577,82 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         labels[key] = label;
         return h("label", { class: "row check" }, boxes[key], h("div", null, h("strong", null, label), h("div", { class: "muted small" }, detail)));
       };
-      const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off", "aria-label": "Confirmation" }) as HTMLInputElement;
+      const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off", "aria-label": "Type REMOVE to confirm" }) as HTMLInputElement;
+      const gb = 1024 ** 3;
       return [
-        h("p", { class: "muted" }, `App data lives in ${d.root ?? ""}. Removing it never touches your project files or your regular Claude Code login.`),
-        opt("history", "Change history", `${d.history?.changes ?? 0} saved changes, ${bytes(d.history?.bytes)} stored. Current file baselines and recovery copies are kept. Stop running sessions first.`),
-        opt("draftRevisions", "Draft revisions", `${d.draftRevisions ?? 0} older revisions. Your current drafts stay.`),
-        opt("notices", "Notifications and activity log", `${d.notices ?? 0} entries. Items still waiting for your decision stay.`),
-        opt("usage", "Usage reading history", `${d.usage ?? 0} readings.`),
-        opt("diagnostics", "Diagnostic logs", bytes(d.diagnostics)),
-        h("div", { class: "actions" }, h("button", {
-          class: "danger", onclick: async () => {
-            const categories = Object.keys(boxes).filter((k) => boxes[k].checked);
-            if (!categories.length) { toast("Choose what to remove.", "failure"); return; }
-            const names = categories.map((k) => labels[k]);
-            const c = modal("Remove app data?", h("div", null,
-              h("p", null, "This deletes for good:"),
-              h("ul", null, ...names.map((n) => h("li", null, n))),
-              h("p", { class: "muted small" }, "Project files and sign-ins are not touched."),
-              h("div", { class: "actions" },
-                h("button", { class: "primary", onclick: () => c.remove() }, "Cancel"),
-                h("button", { class: "danger", onclick: async () => {
-                  c.remove();
-                  const x = await call("data.remove", { categories });
-                  toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
-                  if (x.ok) { dlg.remove(); openSettings(S, toast, "Data"); }
-                } }, names.length === 1 ? `Remove ${names[0].toLowerCase()}` : `Remove ${names.length} items`))));
-          },
-        }, "Remove selected")),
-        h("h3", null, "Remove everything"),
-        h("p", { class: "muted" }, "Deletes all Agents To Tabs data when you choose Exit: settings, tabs, queues, drafts, history, and the separate sign-in profiles of added accounts (you would sign in again). The app itself stays installed; uninstall it from Windows Settings › Apps."),
-        d.fullRemovalScheduled
-          ? h("div", { class: "row" }, h("span", { class: "grow error-text" }, "Scheduled: all app data will be removed when you choose Exit."),
-              h("button", { onclick: async () => { await call("data.removeAll", { on: false }); dlg.remove(); openSettings(S, toast, "Data"); } }, "Cancel"))
-          : h("div", { class: "row" }, confirmIn, h("button", {
-              class: "danger", onclick: async () => {
-                if (confirmIn.value.trim() !== "REMOVE") { toast("Type REMOVE to confirm.", "failure"); return; }
-                const x = await call("data.removeAll", { on: true });
-                toast(x.ok ? x.message ?? "" : x.error ?? "", x.ok ? "usage" : "failure");
-                dlg.remove(); openSettings(S, toast, "Data");
-              },
-            }, "Remove all at exit")),
+        select("retentionHours", "Keep change history for", [["12", "12 hours"], ["24", "1 day"], ["72", "3 days"], ["168", "7 days"]], {
+          numeric: true, extra: (v) => `${v} hours`,
+          help: "Older file versions are removed after this time. Undo and checkpoints only reach back this far.",
+        }),
+        num("storageBudgetBytes", "Max disk space", { min: 0.1, max: 200, step: 0.1, scale: gb, unit: "GB", help: "When history reaches this size, the oldest parts are removed first." }),
+        check("adaptiveLowSpace", "Use less when the disk is nearly full", "Shrinks history by itself so at least 5 GB stay free on the drive."),
+        h("div", { class: "field" },
+          h("div", { class: "row" }, h("label", { class: "grow", for: foldersId }, "Never record these folders"),
+            h("button", { class: "link", onclick: async () => {
+              const r = await reset("excludePatterns");
+              if (!r.ok || !Array.isArray(r.data)) { toast(r.error ?? "Not reset", "failure"); return; }
+              s.excludePatterns = r.data;
+              folders.value = r.data.join("\n");
+              toast("The default folder list is back.");
+            } }, "Restore default list")),
+          folders,
+          h("div", { class: "muted small", id: foldersId + "-h" }, "One folder name per line. Changes in these folders are not saved. Secret files (.env, keys, credentials) are never recorded.")),
+        h("div", { class: "row" }, h("span", { class: "grow" }, `Removable data: ${bytes(d.used)} of ${bytes(d.limit)} · kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
+          h("button", { dataset: { fk: "cleanup" }, onclick: async () => { const r = await call<any>("cleanupNow"); toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); if (r.ok) await rerender(); } }, "Clean up now")),
+        d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
+        h("details", null, h("summary", null, "What is stored"),
+          h("div", { class: "list small" }, ...(d.parts ?? []).map((p: any) => h("div", { class: "row", title: p.note ?? "" }, h("span", { class: "grow" }, p.name),
+            h("span", { class: p.protected ? "badge" : "badge ok" }, p.protected ? "kept" : "removable"), h("span", null, " ", bytes(p.bytes)))))),
+        d.limit != null && d.protectedBytes > d.limit && h("p", { class: "warn-text" }, "Kept data alone is larger than the limit. It holds current work, sign-ins or unfinished restores and is never removed automatically."),
+        h("p", { class: "muted small" }, "History, checkpoints, usage readings and handover backups are removed after the time above, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed."),
+        h("section", { class: "danger-zone", "aria-label": "Danger zone" },
+          h("h3", null, "Danger zone"),
+          h("p", { class: "muted" }, `App data lives in ${dd.root ?? d.root ?? ""}. Removing it never touches your project files or your regular Claude Code login.`),
+          opt("history", "Change history", `${dd.history?.changes ?? 0} saved changes, ${bytes(dd.history?.bytes)} stored. Current file baselines and recovery copies are kept. Stop running sessions first.`),
+          opt("draftRevisions", "Draft revisions", `${dd.draftRevisions ?? 0} older revisions. Your current drafts stay.`),
+          opt("notices", "Notifications and activity log", `${dd.notices ?? 0} entries. Items still waiting for your decision stay.`),
+          opt("usage", "Usage reading history", `${dd.usage ?? 0} readings.`),
+          opt("diagnostics", "Diagnostic logs", bytes(dd.diagnostics)),
+          h("div", { class: "actions start" }, h("button", {
+            class: "danger", onclick: async () => {
+              const categories = Object.keys(boxes).filter((k) => boxes[k].checked);
+              if (!categories.length) { toast("Choose what to remove.", "failure"); return; }
+              const names = categories.map((k) => labels[k]);
+              const c = modal("Remove app data?", h("div", null,
+                h("p", null, "This deletes for good:"),
+                h("ul", null, ...names.map((n) => h("li", null, n))),
+                h("p", { class: "muted small" }, "Project files and sign-ins are not touched."),
+                h("div", { class: "actions" },
+                  h("button", { class: "primary", onclick: () => c.remove() }, "Cancel"),
+                  h("button", { class: "danger", onclick: async () => {
+                    c.remove();
+                    const x = await call("data.remove", { categories });
+                    toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
+                    if (x.ok) await rerender();
+                  } }, names.length === 1 ? `Remove ${names[0].toLowerCase()}` : `Remove ${names.length} items`))));
+            },
+          }, "Remove selected")),
+          h("h4", null, "Remove everything"),
+          h("p", { class: "muted" }, "Deletes all Agents To Tabs data when you choose Exit: settings, tabs, queues, drafts, history, and the separate sign-in profiles of added accounts (you would sign in again). The app itself stays installed; uninstall it from Windows Settings › Apps."),
+          dd.fullRemovalScheduled
+            ? h("div", { class: "row" }, h("span", { class: "grow error-text" }, "Scheduled: all app data will be removed when you choose Exit."),
+                h("button", { onclick: async () => { await call("data.removeAll", { on: false }); await rerender(); } }, "Cancel removal"))
+            : h("div", { class: "row" }, confirmIn, h("button", {
+                class: "danger", onclick: async () => {
+                  if (confirmIn.value.trim() !== "REMOVE") { toast("Type REMOVE to confirm.", "failure"); return; }
+                  const x = await call("data.removeAll", { on: true });
+                  toast(x.ok ? x.message ?? "Scheduled" : x.error ?? "Nothing was scheduled.", x.ok ? "info" : "failure");
+                  await rerender();
+                },
+              }, "Remove all at exit"))),
       ];
     },
     Components: async () => {
       const r = await call<any>("components");
       const c = r.data ?? {};
+      const picked = "Claude Code selected. Sessions you start from now on use it.";
       const line = (label: string, value: any, ok: boolean, action?: Node) => h("div", { class: "row" },
-        h("span", { class: ok ? "dot ok" : "dot bad" }), h("span", { class: "grow" }, h("strong", null, label), " ", h("span", { class: "muted" }, value || "Not found")), action);
+        h("span", { class: ok ? "dot ok" : "dot bad", "aria-hidden": "true" }), h("span", { class: "grow" }, h("strong", null, label), " ", h("span", { class: "muted" }, value || "Not found"), h("span", { class: "sr-only" }, ok ? " (found)" : " (missing)")), action);
       return [
         line("Windows", `${c.os} · ${c.arch}`, !!c.supported),
         line("WebView2", c.webview2, !!c.webview2),
@@ -548,14 +664,14 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp),
         h("h3", null, "Claude Code"),
         ...(c.claudeInstalls ?? []).map((i: any) => h("label", { class: "row" },
-          h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? "Claude Code selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); } }),
+          h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); } }),
           h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
-        h("div", { class: "actions" },
-          h("button", { onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? "Claude Code selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); } } }, "Choose another…"),
-          h("button", { onclick: async () => { await call("components.recheck"); openSettings(S, toast, "Components"); dlg.remove(); } }, "Recheck"),
+        h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "claude-choose" }, onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); if (x.ok) await rerender(); } } }, "Choose another…"),
+          h("button", { dataset: { fk: "recheck" }, onclick: async () => { await call("components.recheck"); await rerender(); } }, "Recheck"),
           !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.ok ? x.message ?? "Installing Claude Code" : x.error ?? "Not installed", x.ok ? "info" : "failure"); } }, "Install Claude Code (npm)")),
         h("h3", null, "Capabilities"),
-        ...(c.capabilities ?? []).map((k: any) => h("div", { class: "row" }, h("span", { class: k.available ? "dot ok" : "dot bad" }), h("span", { class: "grow" }, k.name), h("span", { class: "muted small" }, k.evidence))),
+        ...(c.capabilities ?? []).map((k: any) => h("div", { class: "row" }, h("span", { class: k.available ? "dot ok" : "dot bad", "aria-hidden": "true" }), h("span", { class: "grow" }, k.name, h("span", { class: "sr-only" }, k.available ? " (available)" : " (not available)")), h("span", { class: "muted small" }, k.evidence))),
         (c.inherited?.length ?? 0) > 0 && h("h3", null, "Inherited from your Claude Code setup (read-only)"),
         ...(c.inherited ?? []).map((x: string) => h("div", { class: "muted small" }, x)),
       ];
@@ -571,7 +687,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           a.identityChanged && h("div", { class: "banner warn" },
             h("p", null, `This profile was signed in as ${a.previousEmail ?? "another account"} and is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose. If you resume, the new sign-in pays for this profile's sessions from now on.`),
             h("div", { class: "actions" },
-              h("button", { class: "primary", onclick: async () => { const r = await call("accounts.confirmBilling", { accountId: a.id, revision: a.identityRevision }); if (!r.ok) { toast(r.error ?? "Not confirmed", "failure"); return; } toast(`${a.alias}: new sign-in confirmed. Sessions can continue.`, "success"); dlg.remove(); } }, "Use this sign-in and resume"),
+              h("button", { class: "primary", onclick: async () => { const r = await call("accounts.confirmBilling", { accountId: a.id, revision: a.identityRevision }); if (!r.ok) { toast(r.error ?? "Not confirmed", "failure"); return; } toast(`${a.alias}: new sign-in confirmed. Sessions can continue.`, "success"); await refresh(); } }, "Use this sign-in and resume"),
               h("button", { onclick: () => openSignIn(a, toast) }, "Sign in again…"))),
           a.sharesWith?.length > 0 && h("p", { class: "warn-text small" }, `Same sign-in as ${a.sharesWith.join(", ")}: they share one allowance, so usage limits pause both.`),
           a.billingScope === "unverified" && a.kind !== "ApiKey" && h("p", { class: "muted small" }, "Not yet known which allowance this profile uses. Do not count it as extra capacity until it is signed in and verified."),
@@ -583,6 +699,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, "Switch to"),
             a.kind !== "ApiKey" && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast) }, a.email ? "Sign in again…" : "Sign in…"),
+            a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…"),
             h("button", {
               class: "danger", onclick: async () => {
                 const plan = (await call<any>("accounts.removalPlan", { accountId: a.id })).data;
@@ -608,7 +725,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
                         const r = await call("accounts.remove", { accountId: a.id, removeCredentials: false });
                         c.remove();
                         toast(r.ok ? "Account removed from this app" : r.error ?? "Not removed", r.ok ? "success" : "failure");
-                        if (r.ok) dlg.remove();
+                        if (r.ok) await refresh();
                       },
                     }, "Remove account"))));
               },
@@ -619,14 +736,53 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     ],
     Shortcuts: () => [shortcutSheet()],
   };
-  const show = async (name: string) => {
+  const sc = () => pane.closest(".modal-body") as HTMLElement | null;
+  const show = async (name: string, focus?: string) => {
+    const mine = ++seq;
+    const ae = document.activeElement as HTMLElement | null;
+    const hadFocus = !!ae && pane.contains(ae);
+    if (!focus && hadFocus && ae) focus = ae.dataset.fk ? `[data-fk="${ae.dataset.fk}"]` : ae.dataset.setting ? `[data-setting="${ae.dataset.setting}"]` : undefined;
+    const keepScroll = name === current ? sc()?.scrollTop ?? 0 : 0;
+    current = name;
+    lastSettingsSection = name;
+    const nodes = (await sections[name]()).filter(Boolean);
+    if (mine !== seq) return;
     clear(nav);
-    for (const k of Object.keys(sections)) nav.appendChild(h("button", { class: k === name ? "on" : "", "aria-current": k === name ? "page" : undefined, onclick: () => show(k) }, k));
+    for (const k of Object.keys(sections)) nav.appendChild(h("button", { class: k === name && !search.value ? "on" : "", "aria-current": k === name && !search.value ? "page" : undefined, onclick: () => { search.value = ""; show(k); } }, k));
     clear(pane);
-    pane.append(h("h3", null, name), ...(await sections[name]()).filter(Boolean));
+    const head = h("h3", { tabindex: -1 }, name);
+    pane.append(head, ...nodes);
+    const box = sc();
+    if (box) box.scrollTop = keepScroll;
+    const target = focus ? pane.querySelector<HTMLElement>(focus) : null;
+    if (target) target.focus({ preventScroll: true });
+    else if (hadFocus) head.focus({ preventScroll: true });
   };
-  const dlg = modal("Settings", h("div", { class: "settings" }, nav, pane), { wide: true });
-  show(section && sections[section] ? section : "General");
+  const runSearch = debounce(async () => {
+    const q = search.value.trim().toLowerCase();
+    if (!q) { await show(current); return; }
+    const mine = ++seq;
+    const found: Node[] = [];
+    for (const k of Object.keys(sections)) {
+      const items: Element[] = [];
+      for (const n of (await sections[k]()).filter(Boolean) as Element[]) {
+        const parts = n instanceof HTMLDetailsElement ? [...n.children].filter((c) => c.tagName !== "SUMMARY") : n.matches?.("section.danger-zone") ? [...n.children] : [n];
+        for (const p of parts) if (!/^H[1-6]$/.test(p.tagName) && (p.textContent ?? "").toLowerCase().includes(q)) items.push(p);
+      }
+      if (items.length) found.push(h("h4", { class: "search-group" }, k, " ", h("button", { class: "link", onclick: () => { search.value = ""; show(k); } }, "Open")), ...items);
+    }
+    if (mine !== seq) return;
+    clear(nav);
+    for (const k of Object.keys(sections)) nav.appendChild(h("button", { onclick: () => { search.value = ""; show(k); } }, k));
+    clear(pane);
+    pane.append(h("h3", null, "Search results"), ...(found.length ? found : [h("p", { class: "muted" }, "No setting matches. Try another word.")]));
+  }, 150);
+  search.addEventListener("input", () => runSearch());
+  const dlg = modal("Settings", h("div", { class: "settings" },
+    h("div", { class: "settings-side" }, search, nav),
+    h("div", { class: "settings-main" }, h("p", { class: "muted small autosave" }, "Changes save automatically."), pane)), { wide: true });
+  const want = section ? SECTION_ALIAS[section] ?? section : lastSettingsSection;
+  await show(sections[want] ? want : "General");
 }
 
 export const PRIORITY_HELP: Record<string, string> = {

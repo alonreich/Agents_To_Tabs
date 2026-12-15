@@ -306,7 +306,6 @@ public sealed class AppSettings
     public double WeeklyThreshold { get; set; } = 98;
     public bool EarlyHint90 { get; set; } = true;
     public bool UsageDecisionsEnabled { get; set; } = true;
-    public int UsageRefreshSeconds { get; set; } = 30;
     public long StorageBudgetBytes { get; set; } = 2L * 1024 * 1024 * 1024;
     public int RetentionHours { get; set; } = 168;
     public bool AdaptiveLowSpace { get; set; } = true;
@@ -323,7 +322,6 @@ public sealed class AppSettings
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }
-    public bool ScreenReader { get; set; }
     public bool OnboardingComplete { get; set; }
     public long MaxCaptureFileBytes { get; set; } = 2 * 1024 * 1024;
     public int MaxBaselineFiles { get; set; } = 20000;

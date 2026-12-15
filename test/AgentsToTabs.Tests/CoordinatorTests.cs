@@ -303,6 +303,54 @@ public class FinderTests
     }
 
     [Fact]
+    public void CaptureFollowsSettingsChangedAfterItStarted()
+    {
+        using var f = new CoordinatorFixture();
+        var cap = new AgentsToTabs.Core.History.ChangeCapture(f.C.Db, f.C.Blobs, () => f.C.Settings, new Project { Path = f.ProjectA.Path }, "a", 1, (_, _, _) => default!);
+        Assert.False(cap.IsExcluded("generated/x.txt"));
+        f.C.UpdateSettings(s => s.ExcludePatterns = [.. s.ExcludePatterns, "generated"]);
+        Assert.True(cap.IsExcluded("generated/x.txt"));
+    }
+
+    [Fact]
+    public void ApiKeyCanBeReplacedOnlyWithAValidKey()
+    {
+        using var f = new CoordinatorFixture();
+        var add = f.C.AddAccount(AccountKind.ApiKey, "Api", "sk-ant-" + new string('a', 30));
+        Assert.True(add.Ok, add.Message);
+        Assert.False(f.C.ReplaceApiKey(add.Id!, "nope").Ok);
+        Assert.True(f.C.ReplaceApiKey(add.Id!, "sk-ant-" + new string('b', 30)).Ok);
+        Assert.Equal("sk-ant-" + new string('b', 30), Protector.UnprotectSecret(f.C.Accounts[add.Id!].ProtectedApiKey!));
+        var sub = f.C.AddAccount(AccountKind.Subscription, "Plan");
+        Assert.False(f.C.ReplaceApiKey(sub.Id!, "sk-ant-" + new string('c', 30)).Ok);
+    }
+
+    [Fact]
+    public void RestoreAllDefaultsKeepsMachineChoices()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.Theme = "dark"; s.WordWrap = false; s.StartWithWindows = true; s.NotepadPlusPlusPath = @"C:\npp\notepad++.exe"; s.OnboardingComplete = true; });
+        f.C.ResetAllSettings();
+        var x = f.C.Settings;
+        Assert.Equal(("system", true, true, @"C:\npp\notepad++.exe", true), (x.Theme, x.WordWrap, x.StartWithWindows, x.NotepadPlusPlusPath, x.OnboardingComplete));
+    }
+
+    [Fact]
+    public void SettingsExportLeavesOutMachineDataAndImportIsClamped()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.Theme = "light"; s.NotepadPlusPlusPath = @"C:\npp\notepad++.exe"; });
+        var json = f.C.ExportSettingsJson();
+        Assert.Contains("\"theme\": \"light\"", json);
+        Assert.DoesNotContain("notepad", json, StringComparison.OrdinalIgnoreCase);
+        Assert.False(f.C.ImportSettingsJson("{\"theme\":\"dark\"}").Ok);
+        Assert.False(f.C.ImportSettingsJson("not json").Ok);
+        var r = f.C.ImportSettingsJson("{\"format\":\"agentstotabs-settings-1\",\"theme\":\"contrast\",\"maxConcurrentStarts\":99,\"claudePath\":\"C:\\\\evil.exe\",\"bogus\":1}");
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal(("contrast", 10, (string?)null), (f.C.Settings.Theme, f.C.Settings.MaxConcurrentStarts, f.C.Settings.ClaudePath));
+    }
+
+    [Fact]
     public void NumericSettingsAreKeptInsideTheirRanges()
     {
         using var f = new CoordinatorFixture();

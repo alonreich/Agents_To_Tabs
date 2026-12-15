@@ -579,7 +579,11 @@ function tabMenuItems(t: any): MenuEntry[] {
     if (a) requestAnimationFrame(() => openMenu(a, entries));
   };
   return [
-    { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
+    { label: "New session here", onClick: async () => {
+      const mode = String(S.settings?.defaultMode ?? "Project");
+      if (mode.toLowerCase() === "turbo" && !(await confirmTurbo())) return;
+      act("newSession", { folder: t.fullPath, priority: "Normal", mode });
+    } },
     { label: "Live changes window  F12", onClick: () => toggleLive(t) },
     { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
     { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
@@ -989,7 +993,7 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     }
     case "finder": openFinder(S, toast, focusActive, toastAction); break;
     case "usage-decision": closeDrawer(); break;
-    case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "History" : undefined); break;
+    case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "Storage" : undefined); break;
     case "accounts": openSettings(S, toast, "Accounts"); break;
     case "recovery": closeDrawer(); break;
     case "grants": if (S.tabs.some((t: any) => t.projectId === arg)) openGrants(() => S, arg, toast); else toast("Open a tab of that project first.", "info"); break;
@@ -1163,6 +1167,8 @@ window.addEventListener("keydown", (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === "Escape") {
     if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) return;
+    const sf = document.activeElement as HTMLInputElement | null;
+    if (sf?.tagName === "INPUT" && sf.type === "search" && sf.value) { sf.value = ""; sf.dispatchEvent(new Event("input", { bubbles: true })); e.preventDefault(); e.stopPropagation(); return; }
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
     if (top) { (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
     if (!drawer.classList.contains("hidden")) { closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }

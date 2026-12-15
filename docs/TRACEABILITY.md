@@ -42,7 +42,7 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | Q46 | I | Native CLAUDE.md/AGENTS.md loading; InstructionsLoaded evidence shown in mission details. |
 | Q47, Q48 | I | Close-to-tray, Exit, HKCU Run startup with Never veto. |
 | Q49 | P | Detection of Windows/WebView2/Node/npm/Git/Notepad++/Claude; consented visible npm install of Claude only. |
-| Q50 | V / I | Settings › Data: selective removal (`DataRemovalTests`); full removal after Exit (native confirmation names the folder), only for a recognized app folder. |
+| Q50 | V / I | Settings › Storage (Danger zone): selective removal (`DataRemovalTests`); full removal after Exit (native confirmation names the folder), only for a recognized app folder. |
 | Q52 | P | Go to tab toast; no automatic switch. |
 | Q53 | V | This document, capability report and threat model. |
 

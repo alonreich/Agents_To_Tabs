@@ -28,7 +28,7 @@ Myers O(ND) with compact per-d snapshots; `MaxEditDistance` 4000 and `MaxLines` 
 
 ## Retention (`Retention.cs`)
 
-Per-change expiry (`RetentionHours`, default 168 = 7 days), storage budget (`StorageBudgetBytes`, default 2 GB, counted over removable data only: `Inventory()` marks each category `Protected` or removable, `UsedBytes` / `ProtectedBytes`) with adaptive shrinking under low disk space (`LowSpaceReserveBytes`), eviction of oldest disposable data to 85 % of the limit, blob GC that keeps manifest-referenced and protected blobs. Runs every 15 minutes and from Settings › History › Clean up now; also removes diagnostics logs older than the retention time; returns a `CleanupReport`. Settings › History shows each category as kept or removable and explains when kept data alone exceeds the budget.
+Per-change expiry (`RetentionHours`, default 168 = 7 days), storage budget (`StorageBudgetBytes`, default 2 GB, counted over removable data only: `Inventory()` marks each category `Protected` or removable, `UsedBytes` / `ProtectedBytes`) with adaptive shrinking under low disk space (`LowSpaceReserveBytes`), eviction of oldest disposable data to 85 % of the limit, blob GC that keeps manifest-referenced and protected blobs. Runs every 15 minutes and from Settings › Storage › Clean up now; also removes diagnostics logs older than the retention time; returns a `CleanupReport`. Settings › Storage shows each category as kept or removable and explains when kept data alone exceeds the budget.
 
 ## Restore sets (undo a prompt)
 

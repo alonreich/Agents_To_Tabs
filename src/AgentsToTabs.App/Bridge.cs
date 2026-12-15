@@ -283,6 +283,7 @@ public sealed class Bridge : IDisposable
             case "history": return _c.ConversationHistory(S(a, "missionId"));
             case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
             case "accounts.rename": return _c.RenameAccount(S(a, "accountId"), S(a, "alias"));
+            case "accounts.setKey": return _c.ReplaceApiKey(S(a, "accountId"), S(a, "apiKey"));
             case "accounts.authStatus": return await _c.AuthStatusAsync(S(a, "accountId"));
             case "accounts.signin": return _c.StartSignIn(S(a, "accountId"), SN(a, "method") ?? "claudeai");
             case "accounts.signinInput": return _c.SignInInput(S(a, "accountId"), S(a, "text"));
@@ -501,7 +502,34 @@ public sealed class Bridge : IDisposable
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
-            case "settings.reset": return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
+            case "settings.reset":
+                if (HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
+                return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
+            case "settings.resetAll":
+                if (!ConfirmNative("Restore all defaults", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Start with Windows.")) return OpResult.Fail("Nothing was changed.");
+                _c.ResetAllSettings();
+                return OpResult.Success(message: "All settings are back to their defaults.");
+            case "settings.export":
+            {
+                var sd = new Microsoft.Win32.SaveFileDialog { Title = "Export settings", Filter = "Settings file|*.json", FileName = "AgentsToTabs-settings.json", AddExtension = true };
+                if (sd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was exported.");
+                try { File.WriteAllText(sd.FileName, _c.ExportSettingsJson()); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be written: " + ex.Message); }
+                return OpResult.Success(message: "Settings exported. Accounts and keys are not included.");
+            }
+            case "settings.import":
+            {
+                var od = new Microsoft.Win32.OpenFileDialog { Title = "Import settings", Filter = "Settings file|*.json" };
+                if (od.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was imported.");
+                string text;
+                try
+                {
+                    if (new FileInfo(od.FileName).Length > 256 * 1024) return OpResult.Fail("This file is too large to be a settings file.");
+                    text = File.ReadAllText(od.FileName);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be read: " + ex.Message); }
+                return _c.ImportSettingsJson(text);
+            }
             case "components": return await Task.Run(Components);
             case "components.chooseClaude":
                 var path = S(a, "path");

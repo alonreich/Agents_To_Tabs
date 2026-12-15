@@ -10,7 +10,8 @@ public sealed class ChangeCapture : IDisposable
 {
     private readonly Db _db;
     private readonly BlobStore _blobs;
-    private readonly AppSettings _settings;
+    private readonly Func<AppSettings> _getSettings;
+    private AppSettings Cfg => _getSettings();
     private readonly Func<string, DateTimeOffset, string?, Attribution> _attribute;
     public Func<long, bool>? Reserve { get; set; }
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _pending = new(StringComparer.OrdinalIgnoreCase);
@@ -30,12 +31,12 @@ public sealed class ChangeCapture : IDisposable
 
     public TimeSpan Debounce { get; set; } = TimeSpan.FromMilliseconds(350);
 
-    public ChangeCapture(Db db, BlobStore blobs, AppSettings settings, Project project, string accountId, long ownerGeneration,
+    public ChangeCapture(Db db, BlobStore blobs, Func<AppSettings> settings, Project project, string accountId, long ownerGeneration,
         Func<string, DateTimeOffset, string?, Attribution> attribute)
     {
         _db = db;
         _blobs = blobs;
-        _settings = settings;
+        _getSettings = settings;
         Project = project;
         AccountId = accountId;
         OwnerGeneration = ownerGeneration;
@@ -47,7 +48,7 @@ public sealed class ChangeCapture : IDisposable
     public bool IsExcluded(string relPath)
     {
         var parts = relPath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(p => _settings.ExcludePatterns.Contains(p, StringComparer.OrdinalIgnoreCase))) return true;
+        if (parts.Any(p => Cfg.ExcludePatterns.Contains(p, StringComparer.OrdinalIgnoreCase))) return true;
         var name = parts.LastOrDefault() ?? "";
         if (name.Equals("TASK-IN-PROGRESS.md", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.StartsWith(".TASK-IN-PROGRESS.md.", StringComparison.OrdinalIgnoreCase)) return true;
@@ -69,7 +70,7 @@ public sealed class ChangeCapture : IDisposable
         return false;
     }
 
-    private DateTimeOffset Expires(DateTimeOffset at) => at.AddHours(_settings.RetentionHours);
+    private DateTimeOffset Expires(DateTimeOffset at) => at.AddHours(Cfg.RetentionHours);
 
     public List<ChangeRecord> Reconcile(string reason)
     {
@@ -85,11 +86,11 @@ public sealed class ChangeCapture : IDisposable
         {
             var rel = Rel(file);
             if (IsExcluded(rel)) continue;
-            if (++count > _settings.MaxBaselineFiles) { SkippedFiles++; continue; }
+            if (++count > Cfg.MaxBaselineFiles) { SkippedFiles++; continue; }
             seen.Add(rel);
             FileInfo fi;
             try { fi = new FileInfo(file); } catch { continue; }
-            if (fi.Length > _settings.MaxCaptureFileBytes) { SkippedFiles++; UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks); continue; }
+            if (fi.Length > Cfg.MaxCaptureFileBytes) { SkippedFiles++; UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks); continue; }
             if (manifest.TryGetValue(rel, out var m) && m.Size == fi.Length && m.MTime == fi.LastWriteTimeUtc.Ticks) continue;
             var bytes = StableRead(file);
             if (bytes is null || LooksBinary(bytes)) { SkippedFiles++; continue; }
@@ -252,7 +253,7 @@ public sealed class ChangeCapture : IDisposable
                 return Record(new ChangeRecord { Path = rel, OldHash = prev.Value.Hash, Kind = "delete", At = now, Evidence = "Observed deletion" });
             }
             var fi = new FileInfo(fullPath);
-            if (fi.Length > _settings.MaxCaptureFileBytes)
+            if (fi.Length > Cfg.MaxCaptureFileBytes)
             {
                 UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks);
                 return Record(new ChangeRecord { Path = rel, Kind = "modify", At = now, Size = fi.Length, Evidence = "Metadata only · file exceeds capture size limit" });

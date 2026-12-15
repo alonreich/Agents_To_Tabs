@@ -6,6 +6,8 @@ using AgentsToTabs.Core.Ipc;
 using AgentsToTabs.Core.Model;
 using AgentsToTabs.Core.Storage;
 using AgentsToTabs.Core.Terminal;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AgentsToTabs.Core.Coordinator;
 
@@ -357,7 +359,6 @@ public sealed partial class Coordinator : IDisposable
             if (copy.NeverStartAutomatically) copy.StartWithWindows = false;
             copy.RetentionHours = Math.Clamp(copy.RetentionHours, 1, 168);
             copy.StorageBudgetBytes = Math.Max(64L * 1024 * 1024, copy.StorageBudgetBytes);
-            copy.UsageRefreshSeconds = Math.Clamp(copy.UsageRefreshSeconds, 5, 600);
             copy.FiveHourThreshold = Math.Clamp(copy.FiveHourThreshold, 50, 99);
             copy.WeeklyThreshold = Math.Clamp(copy.WeeklyThreshold, 50, 99.5);
             copy.FiveHourMinRemainingHours = Math.Clamp(copy.FiveHourMinRemainingHours, 0, 5);
@@ -371,6 +372,53 @@ public sealed partial class Coordinator : IDisposable
             Scheduler.MaxConcurrentStarts = copy.MaxConcurrentStarts;
         }
         Changed();
+    }
+
+    public static readonly string[] MachineSettings =
+        [nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds)];
+
+    public void ResetAllSettings()
+    {
+        var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        UpdateSettings(s =>
+        {
+            var defaults = new AppSettings();
+            foreach (var p in typeof(AppSettings).GetProperties().Where(p => p.CanWrite && !keep.Contains(p.Name)))
+                p.SetValue(s, p.GetValue(defaults));
+        });
+    }
+
+    public string ExportSettingsJson()
+    {
+        var doc = JsonSerializer.SerializeToNode(Json.Clone(Settings), Json.Options)!.AsObject();
+        foreach (var name in MachineSettings) doc.Remove(JsonNamingPolicy.CamelCase.ConvertName(name));
+        doc["format"] = "agentstotabs-settings-1";
+        return doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public OpResult ImportSettingsJson(string json)
+    {
+        JsonElement root;
+        try { root = JsonDocument.Parse(json).RootElement.Clone(); }
+        catch (JsonException) { return OpResult.Fail("This file is not a settings file."); }
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var f) || f.GetString() != "agentstotabs-settings-1")
+            return OpResult.Fail("This file is not an Agents To Tabs settings file.");
+        var machine = MachineSettings.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var props = typeof(AppSettings).GetProperties().Where(p => p.CanWrite && !machine.Contains(p.Name)).ToList();
+        var applied = 0;
+        var skipped = 0;
+        UpdateSettings(s =>
+        {
+            foreach (var item in root.EnumerateObject())
+            {
+                if (item.Name == "format") continue;
+                var pi = props.FirstOrDefault(p => string.Equals(p.Name, item.Name, StringComparison.OrdinalIgnoreCase));
+                if (pi is null) { skipped++; continue; }
+                try { pi.SetValue(s, JsonSerializer.Deserialize(item.Value.GetRawText(), pi.PropertyType, Json.Options)); applied++; }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException) { skipped++; }
+            }
+        });
+        return OpResult.Success(message: skipped == 0 ? $"Imported {applied} settings." : $"Imported {applied} settings; {skipped} were not recognized and were skipped.");
     }
 
     public object? ResetSetting(string name)

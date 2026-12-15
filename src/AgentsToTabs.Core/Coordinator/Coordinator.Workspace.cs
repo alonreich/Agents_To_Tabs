@@ -597,6 +597,21 @@ public sealed partial class Coordinator
         return OpResult.Success();
     }
 
+    public OpResult ReplaceApiKey(string accountId, string apiKey)
+    {
+        apiKey = (apiKey ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(apiKey, "^sk-ant-[A-Za-z0-9_-]{20,}$")) return OpResult.Fail("This does not look like an API key. It starts with sk-ant-.");
+        lock (_gate)
+        {
+            if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("This account no longer exists.");
+            if (a.Kind != AccountKind.ApiKey) return OpResult.Fail("Only API key accounts have a key.");
+            a.ProtectedApiKey = Protector.ProtectSecret(apiKey);
+            SaveAccount(a);
+        }
+        Changed();
+        return OpResult.Success(message: "Key replaced. Sessions you start from now on use it.");
+    }
+
     public OpResult RenameAccount(string accountId, string alias)
     {
         lock (_gate)

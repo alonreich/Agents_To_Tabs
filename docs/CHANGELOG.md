@@ -6,6 +6,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### Fixed
+- Settings are simpler and safer: Turbo as the default now asks first, settings can be searched, exported, imported and restored, an API key can be replaced, History and Data are one Storage tab with a Danger zone, labels and explanations are plain, and folder exclusions apply at once even to running sessions.
 - Esc no longer stops Claude when you only meant to cancel a rename or close the command list; settings refuse impossible numbers; the Sessions menu works from the keyboard and offers Undo; copy buttons are readable in the light theme; shorter tab menu, complete shortcut list and clearer wording.
 
 ### Changed

@@ -33,10 +33,10 @@
 | "Transfer interrupted" after a restart | The handover file was saved (or changed by someone else) but ownership did not change. Sessions are held for review. | Check TASK-IN-PROGRESS.md (a backup of the old version is in the app's private storage), clear the review hold to keep working, or prepare the transfer again. |
 | Copy & Go says the recipient is archived or moved | The note could not be delivered. It stays on the card with your edits. | Copy it, send it to another tab, or dismiss it. |
 | "Restore was interrupted" | The app closed in the middle of a multi-file undo. Sessions in that project wait. | Choose **Finish restore** or **Undo the partial restore**. Files someone else changed in between are left as they are and named. |
-| History shows "not recorded" | Changes in that period could not be saved (storage limit or watcher overflow). | Nothing to fix; raise the budget in Settings › History if it happens often. |
+| History shows "not recorded" | Changes in that period could not be saved (storage limit or watcher overflow). | Nothing to fix; raise the budget in Settings › Storage if it happens often. |
 | Editor says "Not saved · your text is still here" | The app could not store the draft. | Press **Retry**. Do not close the tab until it says Saved or Autosaved. |
 | "Two versions of this draft" | The draft changed here and in Notepad++ on the same lines. | Choose per part or keep one version. Both originals stay in the draft's History. Text with <<<<<<< markers cannot be sent. |
-| Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › History: *Clean up now* or raise the budget. |
+| Storage limit reached | New file versions are not saved (gaps in history); drafts, queues and sign-ins are kept. | Settings › Storage: *Clean up now* or raise the budget. |
 | Notepad++ exchange file deleted | The draft keeps its text and shows *detached*. | Open in Notepad++ again. |
 | Claude Code not ready at setup | *Start working* stays locked and says whether Claude Code is missing, too old or not verified. | Install or choose Claude Code, then **Retry**. |
 | Remove the app completely | Uninstall keeps data. | Delete `%LOCALAPPDATA%\AgentsToTabs` manually after uninstall if you want it gone (removes encrypted drafts, history, isolated profiles). |
