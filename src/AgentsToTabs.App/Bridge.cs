@@ -243,7 +243,7 @@ public sealed class Bridge : IDisposable
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
 
     private string? Guard(string name, JsonElement a)
     {
@@ -302,6 +302,7 @@ public sealed class Bridge : IDisposable
                 var results = _c.Search(_c.ActiveAccountId, S(a, "query"), SN(a, "filter") ?? "all", out var unverified);
                 return new { results, unverified };
             case "finder.remove": return _c.RemoveFromList(S(a, "kind"), S(a, "id"));
+            case "finder.summary": return _isMain ? await Task.Run(() => _c.SessionSummary(S(a, "kind"), S(a, "id"))) : null;
             case "finder.open":
             {
                 var target = S(a, "accountId");

@@ -21,8 +21,16 @@ const tabsBar = h("div", { class: "tabs", role: "tablist" });
 const banner = h("div", { class: "banners" });
 const work = h("main", { class: "work" });
 const toasts = h("div", { class: "toasts", "aria-live": "polite" });
+const announcer = h("div", { class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
+const alertAnnouncer = h("div", { class: "sr-only", role: "alert", "aria-atomic": "true" });
 const drawer = h("aside", { class: "drawer hidden", id: "notifications-drawer", "aria-label": "Notifications" });
-app.append(header, tabsBar, banner, work, drawer, toasts);
+app.append(header, tabsBar, banner, work, drawer, toasts, announcer, alertAnnouncer);
+const spoken = new Map<HTMLElement, string>();
+function announce(text: string, el: HTMLElement = announcer) {
+  if (spoken.get(el) === text) return;
+  spoken.set(el, text);
+  el.textContent = text;
+}
 
 function toast(text: string, kind = "info") {
   showToast(toasts, text, kind);
@@ -174,9 +182,10 @@ function renderHeader() {
       }, h("span", { class: "u-label" }, "Spend (est.)"),
         h("span", { class: "u-val" }, `${money(c.session)} tab · ${money(c.workspace)} ${c.days ?? 7}d`)));
     }
-    else if (usageCalm(u)) header.append(h("span", { class: "usage-ok", tabindex: 0, role: "status", dataset: { fk: "usage-ok" },
-      title: `Usage is fine. 5-hour window: ${Math.round(u.fiveHourPct ?? 0)}% used${u.fiveHourReset ? `, resets ${new Date(u.fiveHourReset).toLocaleString()}` : ""}. Week: ${Math.round(u.weeklyPct ?? 0)}% used${u.weeklyReset ? `, resets ${new Date(u.weeklyReset).toLocaleString()}` : ""}. Bars appear from ${USAGE_SHOW_AT}%.`,
-      "aria-label": "Usage OK" }, h("span", { class: "dot ok", "aria-hidden": "true" }), "Usage OK"));
+    else if (usageCalm(u)) {
+      const okText = `Usage is fine. 5-hour window: ${Math.round(u.fiveHourPct ?? 0)}% used${u.fiveHourReset ? `, resets ${new Date(u.fiveHourReset).toLocaleString()}` : ""}. Week: ${Math.round(u.weeklyPct ?? 0)}% used${u.weeklyReset ? `, resets ${new Date(u.weeklyReset).toLocaleString()}` : ""}. Bars appear from ${USAGE_SHOW_AT}%.`;
+      header.append(h("span", { class: "usage-ok", tabindex: 0, role: "img", dataset: { fk: "usage-ok" }, title: okText, "aria-label": okText }, h("span", { class: "dot ok", "aria-hidden": "true" }), "Usage OK"));
+    }
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
       usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance", u.weeklyAt));
@@ -362,6 +371,8 @@ async function smartClose(viewId: string) {
 const autoResumeChoice = new Map<string, boolean>();
 let recoveryKeptPaused = "";
 
+let bannerDetailsOpen = "";
+
 function renderBanners() {
   clear(banner);
   const u = S.usage;
@@ -379,15 +390,24 @@ function renderBanners() {
       ...(u.affectedProjects ?? []).map((p: any) => `${p.name}: ${p.tabs.map((x: any) => `tab ${x.tab}${x.background ? " (background)" : ""}`).join(", ")}`),
     ].filter(Boolean).join("\n");
     const autoRow = h("label", { class: "row check small usage-auto" }, auto, " Resume automatically after this reset");
-    banner.append(h("div", { class: "banner usage-decision one-line", role: "alert", title: detail },
-      h("strong", null, d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} limit ${Math.round(d.triggerPct)}%`),
-      h("span", { class: "grow ub-text" }, ` · ${u.affected > 0 ? `${plural(u.affected, "session")} paused` : "no sessions paused yet"}${d.resetAt ? ` · resets in ${until(d.resetAt)}` : ""}`),
+    const headline = d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} limit ${Math.round(d.triggerPct)}%`;
+    const line = `${u.affected > 0 ? `${plural(u.affected, "session")} paused` : "no sessions paused yet"}${d.resetAt ? ` · resets in ${until(d.resetAt)}` : ""}`;
+    const open = bannerDetailsOpen === key;
+    banner.append(h("div", { class: "banner usage-decision one-line", title: detail },
+      h("strong", null, headline),
+      h("span", { class: "grow ub-text" }, ` · ${line}`),
+      h("button", { class: "link compact", dataset: { fk: "usage-details" }, "aria-expanded": String(open), "aria-controls": "usage-details", onclick: () => { bannerDetailsOpen = open ? "" : key; renderBanners(); } }, open ? "Hide details" : "Details"),
       !u.exhausted && h("button", { class: "compact", dataset: { fk: "usage-continue" }, onclick: () => answer("continue") }, "Continue"),
+      h("button", { class: "compact", dataset: { fk: "usage-wait" }, title: "Keep sessions paused and resume them by themselves after the reset", onclick: () => act("usage.answer", { answer: "handover", autoResume: true, decisionId: d.id }) }, "Wait for reset"),
       h("button", { class: "compact primary", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover"), autoRow); else answer("handover"); } }, "Hand over…")));
-  } else if (u?.exhausted) banner.append(h("div", { class: "banner usage-decision", role: "alert" },
+    if (open) banner.append(h("div", { class: "banner usage-details small", id: "usage-details" }, detail));
+    announce(`${headline}. ${line}.`, alertAnnouncer);
+  } else if (u?.exhausted) banner.append(h("div", { class: "banner usage-decision" },
     h("div", { class: "grow" }, h("strong", null, "Usage limit reached"),
       h("div", null, (u.explanations?.[0] ?? "Claude refused new work for this account.") + " Sessions stay paused. They continue once a fresh reading shows allowance again."))));
   else if (u?.hint90) banner.append(h("div", { class: "banner hint" }, "Usage is above 90%. Consider finishing or handing over long tasks."));
+  if (u?.exhausted && !u.needsDecision?.length) announce("Usage limit reached. Sessions stay paused.", alertAnnouncer);
+  if (!u?.needsDecision?.length && !u?.exhausted) spoken.delete(alertAnnouncer);
   const rc = S.recovery;
   const rcKey = rc ? `${rc.unfinished}-${rc.queued}-${rc.uncertain}` : "";
   if (rc && rc.unfinished + rc.queued + rc.uncertain > 0 && recoveryKeptPaused !== rcKey) banner.append(h("div", { class: "banner recovery" },
@@ -916,6 +936,7 @@ function renderTitleRow(p: Pane, t: any) {
   const starting = isStarting(t);
   const status = tabStatus(t);
   const stateText = status.word ?? t.state;
+  if (t.viewId === activeViewId) announce(`Tab ${t.number}: ${stateText}`);
   const stateTip = starting ? (t.hooks ? "Waiting for Claude Code to confirm the conversation. Nothing is sent until it does." : "Waiting for Claude Code to report in.") : t.state;
   const modeTips = MODE_TIPS;
   const mirror = t.role === "Mirror";
@@ -934,7 +955,7 @@ function renderTitleRow(p: Pane, t: any) {
   }, "More ▾");
   put(p.title,
     h("div", { class: "tr-left" },
-      h("span", { class: `state-label ${status.cls}`, title: stateTip, role: "status" }, stateText),
+      h("span", { class: `state-label ${status.cls}`, title: stateTip }, stateText),
       noteChip(t),
       h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(t.fullPath)),
       t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
@@ -991,7 +1012,6 @@ function renderHolds(p: Pane, t: any) {
     w.tab ? `Waits for tab ${w.tab}${w.satisfied ? " · done" : ""}` : (w.reason ?? "Waits for unavailable work"), h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
   if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => { p.term.focus(); p.term.el.querySelector(".ask:last-of-type")?.scrollIntoView({ block: "center" }); } }, " Show")));
   if (t.stillStopping) p.holds.append(h("span", { class: "hold needs", role: "status" }, "Still stopping. Claude has not confirmed the stop; nothing more is sent until it does.",
-    h("button", { class: "link", title: "Keep waiting for Claude to confirm", onclick: () => p.term.focus() }, " Wait"),
     h("button", { class: "link", title: "Use this only if the conversation shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId, viewId: t.viewId }) }, " Claude has stopped"),
     h("button", { class: "link danger", title: "Ends this tab's Claude Code process and its child processes only. Changes already made stay and can be reviewed; the conversation can be resumed.", onclick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }, " Force stop")));
   if (t.identityProblem) p.holds.append(h("span", { class: "hold billing" }, t.identityProblem));

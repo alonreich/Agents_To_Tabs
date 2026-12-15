@@ -381,7 +381,11 @@ public sealed partial class Coordinator
     {
         var claim = ClaimProject(folder, accountId);
         if (!claim.Ok)
-            return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true, owner = claim.OwnerAlias } : null);
+        {
+            Project? owned;
+            lock (_gate) owned = claim.ProjectId is { } pid ? Projects.GetValueOrDefault(pid) : null;
+            return new(false, claim.Message, claim.ProjectId, claim.NeedsTransfer ? new { needsTransfer = true, owner = claim.OwnerAlias, ownerId = owned?.OwnerAccountId, ownerPath = owned?.Path } : null);
+        }
         string missionId;
         lock (_gate)
         {

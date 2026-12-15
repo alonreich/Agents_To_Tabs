@@ -773,3 +773,19 @@ body.narrow .tr-right { flex: none; flex-wrap: nowrap; }
 .banner.one-line .ub-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .usage-auto { margin: 8px 0; }
 .toast.quiet { padding: 5px 10px; font-size: 12.5px; box-shadow: 0 3px 10px #0004; }
+.finder-bar .finder-start { flex: none; }
+.finder-bar input[type=search] { flex: 1 1 200px; width: auto; }
+.finder-heading { margin-top: 2px; }
+.finder-results.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 10px; max-height: min(60vh, 560px); align-content: start; }
+.finder-results.gallery .empty { grid-column: 1 / -1; }
+.finder-row.finder-card { height: auto; min-height: 120px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--acc, var(--line)); border-radius: 8px; background: var(--bg2); display: flex; flex-direction: column; justify-content: flex-start; gap: 6px; }
+.finder-row.finder-card.sel { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); border-color: var(--accent); border-left-color: var(--acc, var(--accent)); }
+.fc-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.fc-head .fr-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fc-acc { flex: 0 1 auto; max-width: 50%; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-acc .acc-dot { width: 8px; height: 8px; margin: 0; }
+.fc-summary { flex: 1 1 auto; font-size: 12px; line-height: 1.4; color: var(--muted); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.fc-foot { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.finder-more { align-self: center; }
+.finder-more[hidden] { display: none; }
+.finder-foot { display: flex; justify-content: flex-end; }

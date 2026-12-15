@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Rebuild `openFinder` as a card gallery (all accounts, 10 per page, Show more) with lazy `finder.summary` (`Coordinator.SessionSummary`/`SummaryFrom`, unscoped, main window only, required `kind`/`id`); drop filter chips, account select and the priority/mode panel; `newSession` failures carry `ownerId`/`ownerPath` for a start-with-owner dialog.
+- `SetMode` stores a non-Turbo mode as `Settings.DefaultMode`.
+- UX audit fixes: usage banner Wait for reset and Details, lasting `announce()` live regions instead of rebuilt `role=alert`/`status`, modal focus return by `data-fk`, no-op Wait link removed, Settings wording, Storage text moved to help, Start with Windows built with `check()`.
 - Poll GitHub after draft creation, upload and publication without replaying writes. Recheck the draft before promotion.
 
 ## [v26.12.1518.0] - 2026-12-15

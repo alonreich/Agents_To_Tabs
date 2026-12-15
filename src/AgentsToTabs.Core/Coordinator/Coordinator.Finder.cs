@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
@@ -82,6 +83,51 @@ public sealed partial class Coordinator
             .OrderByDescending(r => q.Length == 0 ? r.LastActive.ToUnixTimeSeconds() : r.Score)
             .ThenByDescending(r => r.LastActive)
             .Take(1000).ToList();
+    }
+
+    public const int SummaryBytes = 256 * 1024;
+
+    public string? SessionSummary(string kind, string id)
+    {
+        string? path = null;
+        lock (_gate)
+        {
+            if (kind == "mission")
+            {
+                if (Missions.TryGetValue(id, out var m) && Accounts.TryGetValue(m.AccountId, out var acc)) path = TranscriptFor(m, acc);
+            }
+            else if (kind == "external")
+                path = _externalCache.Values.SelectMany(c => c.Sessions).FirstOrDefault(x => string.Equals(x.SessionId, id, StringComparison.OrdinalIgnoreCase))?.TranscriptPath;
+        }
+        return path is null ? null : SummaryFrom(ReadHistory(path, SummaryBytes));
+    }
+
+    internal static string? SummaryFrom(IEnumerable<string> history)
+    {
+        string? lastAssistant = null, lastUser = null;
+        foreach (var line in history)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var r = doc.RootElement;
+                var type = r.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                if (type is not ("user" or "assistant") || !r.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object || !msg.TryGetProperty("content", out var content)) continue;
+                var text = content.ValueKind == JsonValueKind.String ? content.GetString()
+                    : content.ValueKind == JsonValueKind.Array ? string.Join("\n", content.EnumerateArray()
+                        .Where(b => b.ValueKind == JsonValueKind.Object && b.TryGetProperty("type", out var bt) && bt.GetString() == "text" && b.TryGetProperty("text", out var tx) && tx.ValueKind == JsonValueKind.String)
+                        .Select(b => b.GetProperty("text").GetString())) : null;
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                if (type == "assistant") lastAssistant = text; else if (!text.TrimStart().StartsWith('<')) lastUser = text;
+            }
+            catch (JsonException) { }
+        }
+        var source = lastAssistant ?? lastUser;
+        if (source is null) return null;
+        var lines = source.Split('\n').Select(x => x.Trim().TrimStart('#', '>', '-', '*', ' ').Replace("**", "").Replace("`", "").Trim()).Where(x => x.Length > 0).ToList();
+        if (lines.Count == 0) return null;
+        var joined = string.Join("\n", lines.TakeLast(3).Select(x => Bound(x, 160)));
+        return joined.Length <= 300 ? joined : joined[..300] + "…";
     }
 
     public OpResult RemoveFromList(string kind, string id)

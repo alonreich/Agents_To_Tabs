@@ -500,6 +500,7 @@ function confirmLeave(onDiscard: () => void) {
 
 export function modal(title: string, body: Node, opts: { wide?: boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
   const opener = document.activeElement as HTMLElement | null;
+  const openerKey = opener?.dataset?.fk;
   const close = () => {
     const a = document.activeElement as HTMLElement | null;
     if (a && box.contains(a)) a.blur();
@@ -526,7 +527,8 @@ export function modal(title: string, body: Node, opts: { wide?: boolean; onClose
   dlg.remove = () => {
     if (!dlg.isConnected) return;
     nativeRemove();
-    if (opener?.isConnected) opener.focus();
+    const back = opener?.isConnected ? opener : openerKey ? document.querySelector<HTMLElement>(`[data-fk="${CSS.escape(openerKey)}"]`) : null;
+    back?.focus();
   };
   (dlg as any).close = close;
   (dlg as any).requestClose = requestClose;

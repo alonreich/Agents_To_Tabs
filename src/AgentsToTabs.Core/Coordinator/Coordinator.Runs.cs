@@ -277,6 +277,7 @@ public sealed partial class Coordinator
             SaveMission(m);
             restart = run;
         }
+        if (mode != PermissionMode.Turbo) UpdateSettings(s => s.DefaultMode = mode);
         if (restart is null)
         {
             Changed();

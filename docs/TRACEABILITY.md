@@ -104,7 +104,7 @@ Status legend: **V** verified by automated test or observation · **I** implemen
 | 44 Note delivery | V / I | `DeliveringANoteTwiceCreatesOneReviewDraft`; Copy & go UI is I |
 | 45 Peers share private work | V | `PeersShowOnlyTheCurrentOwnersSessions` |
 | 48 Last account | V | `RemovingLastProfileReturnsToSetup`, `AccountCanBeAddedAgainAfterRemovingTheLastOne` |
-| 50 Search scope | I | current account by default, *All accounts* labelled |
+| 50 Search scope | I | every account on this PC, each card labelled with its account email or name |
 | 52 Downgrades | I | release MSI blocks downgrades |
 | 55 Test report | V | live tests report as skipped; junction fallback replaces the early return |
 | 03 Wrong blame | V | `F03_OnlyACompletedWriteWithMatchingContentIsConfirmed`, `F03_FailedWriteIsNotEvidence` |

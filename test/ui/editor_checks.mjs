@@ -180,12 +180,9 @@ async function restoreFromFinder(owner) {
   app.openFinder(state, () => {}, () => { opened = true; });
   await settle();
   const body = document.body;
-  body.find(el => el.children.includes("Removed")).click();
+  body.find(el => el.children.includes("Removed sessions")).click();
   await settle();
   await settle();
-  const select = body.find(el => el["aria-label"] === "Account");
-  select.value = owner;
-  select.dispatchEvent(new Event("change"));
   body.find(el => el.id === "finder-row-0").click();
   if (owner === other.id) body.find(el => el.children.includes("Switch to Receiver and open")).click();
   await settle();

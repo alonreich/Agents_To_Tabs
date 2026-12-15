@@ -47,7 +47,7 @@ The [offline runner](../tests/README.md) includes the original project and the a
 | `ResumeTests.cs` | Pick-up after a Windows restart or power loss, user exit stays paused, pick-up off, exit kinds, sleep does not create unknown deliveries, lease given back after sleep, continue after a dropped connection (max 3/h) |
 | `LiveTests.cs` | With explicit approval, `-IncludeLive` runs Claude discovery, headless startup, a permission round trip and an image plus session-name round trip. The real CLI runs in disposable profiles with a dummy key and a local fake Anthropic API on 127.0.0.1. See [the test guide](../tests/README.md) for the focused command. |
 | `test/ui/renderer_checks.py` | Headless Edge against the real bundle with a mocked host (see `test/README.md`) |
-| `test/ui/editor_checks.mjs` | Node test runner: bundles `web/src/main.ts` in memory with simulated DOM/WebView (draft switching, close, flush, Removed restore, `/permissions`) |
+| `test/ui/editor_checks.mjs` | Node test runner: bundles `web/src/main.ts` in memory with simulated DOM/WebView (draft switching, close, flush, *Removed sessions* restore, `/permissions`) |
 
 Rules: tests use temp folders only, never the user's projects or `~/.claude`, and never send prompts.
 

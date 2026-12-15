@@ -166,34 +166,36 @@ export function weeklyMeter(a: any, label = "Week") {
     h("span", { class: "u-val" }, v === null ? "—" : `${Math.round(v)}%`));
 }
 
+const summaries = new Map<string, Promise<string | null>>();
+function summaryFor(it: any): Promise<string | null> {
+  const key = `${it.kind}:${it.id}:${it.lastActive}`;
+  let p = summaries.get(key);
+  if (!p) {
+    p = call<string | null>("finder.summary", { kind: it.kind, id: it.id }).then((r) => (r.ok && typeof r.data === "string" ? r.data : null), () => null);
+    summaries.set(key, p);
+  }
+  return p;
+}
+
 export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (text: string, label: string, fn: () => void) => void) {
+  const PAGE = 10;
   let filter = "all";
-  let accountFilter = S.activeAccountId ?? "";
-  const results = h("div", { class: "finder-results", role: "listbox", tabindex: -1, id: "finder-results", "aria-label": "Sessions" });
+  const results = h("div", { class: "finder-results gallery", role: "listbox", tabindex: -1, id: "finder-results", "aria-label": "Recent sessions" });
   const input = h("input", {
-    type: "search", placeholder: "Search by title, folder or words you wrote…", "aria-label": "Search sessions",
+    type: "search", placeholder: "Search sessions", "aria-label": "Search sessions",
     role: "combobox", "aria-controls": "finder-results", "aria-expanded": "true", "aria-autocomplete": "list",
   }) as HTMLInputElement;
-  const foot = h("div", { class: "muted small finder-foot" });
-  const filters = h("div", { class: "chips" });
-  const accSel = h("select", { class: "compact", "aria-label": "Account", onchange: (e: any) => { accountFilter = e.target.value; sel = 0; render(); } },
-    h("option", { value: "", title: "Shows titles, folders and emails of every account on this PC" }, "All accounts"),
-    ...S.accounts.map((a: any) => h("option", { value: a.id, selected: a.id === accountFilter }, a.id === S.activeAccountId ? `${a.alias} (this account)` : a.alias))) as HTMLSelectElement;
-  const priority = h("select", { class: "compact", "aria-label": "Priority" }, ...["Normal", "Critical", "Low"].map((p) => h("option", { value: p, title: PRIORITY_HELP[p] }, p))) as HTMLSelectElement;
-  const priorityHelp = h("div", { class: "muted small priority-help" }, PRIORITY_HELP.Normal);
-  priority.addEventListener("change", () => { priorityHelp.textContent = PRIORITY_HELP[priority.value]; });
-  const mode = h("select", { class: "compact", "aria-label": "Mode" }, ...["Project", "Restricted", "Turbo"].map((p) => h("option", { value: p, selected: p.toLowerCase() === String(S.settings?.defaultMode ?? "project").toLowerCase() }, p))) as HTMLSelectElement;
+  const more = h("button", { class: "finder-more", hidden: true, onclick: () => showMore() }, "Show more");
+  const removedLink = h("button", { class: "link small finder-removed", onclick: () => { filter = filter === "archived" ? "all" : "archived"; heading(); search(); search.flush(); input.focus(); } }, "Removed sessions");
+  const title = h("div", { class: "finder-heading muted small" });
+  const heading = () => {
+    title.textContent = filter === "archived" ? "Removed sessions · open one to restore it" : "Recent sessions";
+    removedLink.textContent = filter === "archived" ? "Back to recent sessions" : "Removed sessions";
+  };
   let sel = 0;
   let all: any[] = [];
-  let shown = 30;
-  const visible = () => all.filter((it) => !accountFilter || it.accountId === accountFilter);
+  let shown = PAGE;
 
-  const renderFilters = () => {
-    clear(filters);
-    for (const [k, label] of [["all", "All"], ["open", "Open"], ["running", "Running"], ["pinned", "Pinned"], ["completed", "Completed"], ["external", "Started outside"], ["archived", "Removed"]])
-      filters.appendChild(h("button", { class: k === filter ? "chip on" : "chip", onclick: () => { filter = k; renderFilters(); search(); } }, label));
-    filters.append(h("span", { class: "grow" }), accSel);
-  };
   const confirmOtherAccount = (it: any): Promise<boolean> => new Promise((resolve) => {
     const cur = S.accounts.find((x: any) => x.id === S.activeAccountId);
     const c = modal(`This session belongs to ${it.accountAlias}`, h("div", { class: "cross-account" },
@@ -231,7 +233,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
         if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
         if (dlg.isConnected) search();
       });
-    else toast(it.kind === "mission" ? "Removed from the list. Find it again under Removed." : r.message ?? "Removed", "success");
+    else toast(it.kind === "mission" ? "Removed from the list. Find it again under Removed sessions." : r.message ?? "Removed", "success");
   };
   const showMenu = (it: any, x: number, y: number) => {
     openMenu(input, [
@@ -242,88 +244,124 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       filter !== "archived" && { label: "Remove from list", danger: true, onClick: () => remove(it) },
     ], { x, y });
   };
-  const row = (it: any, i: number) => h("div", {
-    class: "finder-row" + (i === sel ? " sel" : "") + (it.canResume ? "" : " disabled"), role: "option", "aria-selected": i === sel, id: `finder-row-${i}`,
-    "aria-label": `${it.title}, ${it.userNote ? `note: ${it.userNote}, ` : ""}${relTime(it.lastActive)}, ${it.accountAlias}, ${it.folder}, ${it.openViewId ? "open in a tab" : it.state}`,
-    style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}`,
-    onclick: () => open(it), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); sel = i; markSel(); showMenu(it, e.clientX, e.clientY); },
-    onmouseenter: () => { sel = i; markSel(); },
-  },
-    h("div", { class: "fr-line1" },
-      it.tabNumber && h("span", { class: "fr-num" }, String(it.tabNumber)),
-      h("span", { class: "fr-title" }, it.title),
-      it.userNote && h("span", { class: "fr-mynote", title: `Your note: ${it.userNote}` }, "📝 ", it.userNote),
-      it.pinned && h("span", { class: "fr-pin", title: "Pinned" }, "📌"),
-      h("span", { class: "fr-time", title: new Date(it.lastActive).toLocaleString() }, relTime(it.lastActive))),
-    h("div", { class: "fr-line2" },
-      h("span", { class: "fr-acc" }, it.accountAlias),
-      h("span", { class: "fr-folder" }, "\u200E" + it.folder + "\u200E"),
-      h("span", { class: `fr-state ${it.openViewId ? "open" : ""}` }, it.openViewId ? "Open in a tab" : it.state),
-      it.queued > 0 && h("span", { class: "fr-state" }, `${it.queued} queued`),
-      it.note && h("span", { class: "fr-note" }, it.note)));
+  const card = (it: any, i: number) => {
+    const summary = h("div", { class: "fc-summary" }, it.userNote ? `📝 ${it.userNote}` : "");
+    if (!it.userNote) void summaryFor(it).then((s) => { summary.textContent = s ?? it.preview ?? ""; });
+    return h("div", {
+      class: "finder-row finder-card" + (i === sel ? " sel" : "") + (it.canResume ? "" : " disabled"), role: "option", "aria-selected": i === sel, id: `finder-row-${i}`,
+      "aria-label": `${it.title}, ${it.accountAlias}, ${relTime(it.lastActive)}, ${it.folder}${it.openViewId ? ", open in a tab" : ""}`,
+      style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}${it.note ? `\n${it.note}` : ""}`,
+      onclick: () => open(it), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); sel = i; markSel(); showMenu(it, e.clientX, e.clientY); },
+      onmouseenter: () => { sel = i; markSel(); },
+    },
+      h("div", { class: "fc-head" },
+        h("span", { class: "fr-title" }, it.title),
+        h("span", { class: "fc-acc", title: it.accountEmail ?? it.accountAlias }, h("span", { class: "acc-dot", "aria-hidden": "true" }), it.accountEmail || it.accountAlias)),
+      summary,
+      h("div", { class: "fc-foot" },
+        h("span", { class: "fr-folder" }, "‎" + it.folder + "‎"),
+        it.openViewId && h("span", { class: "fr-state open" }, "Open in a tab"),
+        it.kind === "external" && h("span", { class: "fr-state" }, "Outside the app"),
+        h("span", { class: "fr-time", title: new Date(it.lastActive).toLocaleString() }, relTime(it.lastActive))));
+  };
   const markSel = () => {
     results.querySelectorAll(".finder-row").forEach((el, i) => { el.classList.toggle("sel", i === sel); el.setAttribute("aria-selected", String(i === sel)); });
     if (results.querySelector(`#finder-row-${sel}`)) input.setAttribute("aria-activedescendant", `finder-row-${sel}`); else input.removeAttribute("aria-activedescendant");
   };
   const render = () => {
     clear(results);
-    const v = visible();
-    if (v.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Click + New session… to start one."));
-    v.slice(0, shown).forEach((it, i) => results.appendChild(row(it, i)));
+    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Press + New session to start one."));
+    all.slice(0, shown).forEach((it, i) => results.appendChild(card(it, i)));
+    more.hidden = shown >= all.length;
     markSel();
-    foot.textContent = `${plural(v.length, "session")}, newest first · right-click a session for more` + (unverified > 0 ? ` · ${unverified} started by a different sign-in` : "");
   };
-  results.addEventListener("scroll", () => {
-    if (results.scrollTop + results.clientHeight > results.scrollHeight - 120 && shown < visible().length) {
-      const from = shown; shown += 30;
-      visible().slice(from, shown).forEach((it, k) => results.appendChild(row(it, from + k)));
-    }
-  });
-  let unverified = 0;
+  const showMore = () => {
+    if (shown >= all.length) return;
+    const from = shown; shown += PAGE;
+    all.slice(from, shown).forEach((it, k) => results.appendChild(card(it, from + k)));
+    more.hidden = shown >= all.length;
+  };
+  results.addEventListener("scroll", () => { if (results.scrollTop + results.clientHeight > results.scrollHeight - 60) showMore(); });
   const search = debounce(async () => {
     const r = await call<any>("finder.search", { query: input.value, filter });
     if (!r.ok || !r.data) return;
-    all = r.data.results; unverified = r.data.unverified; sel = 0; shown = 30;
+    all = r.data.results; sel = 0; shown = PAGE;
     if (filter === "all" && !input.value) renderRecent();
     render();
     results.scrollTop = 0;
   }, 120);
   input.addEventListener("input", () => search());
+  const columns = () => {
+    const cards = [...results.querySelectorAll<HTMLElement>(".finder-row")];
+    const top = cards[0]?.offsetTop;
+    return Math.max(1, cards.filter((c) => c.offsetTop === top).length);
+  };
   input.addEventListener("keydown", (e) => {
-    const v = visible();
-    const move = (d: number) => { sel = Math.max(0, Math.min(v.length - 1, sel + d)); markSel(); results.querySelectorAll(".finder-row")[sel]?.scrollIntoView({ block: "nearest" }); e.preventDefault(); };
-    if (e.key === "ArrowDown") move(1);
-    else if (e.key === "ArrowUp") move(-1);
-    else if (e.key === "Enter" && v[sel]) { open(v[sel]); e.preventDefault(); }
-    else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && v[sel]) {
+    const count = Math.min(all.length, shown);
+    const move = (d: number) => {
+      const next = sel + d;
+      if (next >= count && count < all.length) showMore();
+      sel = Math.max(0, Math.min(Math.min(all.length, shown) - 1, next)); markSel();
+      results.querySelectorAll(".finder-row")[sel]?.scrollIntoView({ block: "nearest" }); e.preventDefault();
+    };
+    if (e.key === "ArrowDown") move(columns());
+    else if (e.key === "ArrowUp") move(-columns());
+    else if (e.key === "ArrowRight" && !input.value) move(1);
+    else if (e.key === "ArrowLeft" && !input.value) move(-1);
+    else if (e.key === "Enter" && all[sel]) { open(all[sel]); e.preventDefault(); }
+    else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && all[sel]) {
       const el = results.querySelectorAll(".finder-row")[sel]?.getBoundingClientRect();
-      if (el) { kbMenu = true; setTimeout(() => { kbMenu = false; }, 400); showMenu(v[sel], el.left + 40, el.bottom); }
+      if (el) { kbMenu = true; setTimeout(() => { kbMenu = false; }, 400); showMenu(all[sel], el.left + 40, el.bottom); }
       e.preventDefault();
     }
   });
   let kbMenu = false;
   input.addEventListener("contextmenu", (e) => { if (kbMenu) { kbMenu = false; e.preventDefault(); } });
   const recent = h("div", { class: "chips recent-folders" });
-  const recentFolders = () => [...new Set(all.filter((x) => x.kind === "mission").map((x) => x.fullPath as string))].slice(0, 3);
+  const recentFolders = () => [...new Set(all.filter((x) => x.kind === "mission" && x.accountId === S.activeAccountId).map((x) => x.fullPath as string))].slice(0, 3);
   const renderRecent = () => {
     clear(recent);
     const list = recentFolders();
     if (!list.length) return;
     recent.append(h("span", { class: "muted small" }, "or start in:"),
-      ...list.map((f) => h("button", { class: "chip", title: `New session in ${f}`, onclick: () => startIn(f) }, "\u200E" + (f.split(/[\\/]/).filter(Boolean).pop() ?? f))));
+      ...list.map((f) => h("button", { class: "chip", title: `New session in ${f}`, onclick: () => startIn(f) }, "‎" + (f.split(/[\\/]/).filter(Boolean).pop() ?? f))));
   };
   let starting = false;
   const busy = (on: boolean) => {
     starting = on;
-    dlg?.querySelectorAll<HTMLButtonElement>(".finder-new button, .recent-folders button").forEach((b) => { b.disabled = on; });
+    dlg?.querySelectorAll<HTMLButtonElement>(".finder-start, .recent-folders button").forEach((b) => { b.disabled = on; });
     dlg?.setAttribute("aria-busy", String(on));
   };
   const begin = async (folder: string) => {
-    if (mode.value === "Turbo" && !(await confirmTurbo())) return;
-    const r = await call("newSession", { folder, priority: priority.value, mode: mode.value });
-    if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
+    if (String(S.settings?.defaultMode ?? "").toLowerCase() === "turbo" && !(await confirmTurbo())) return;
+    const r = await call<any>("newSession", { folder, priority: "Normal" });
+    if (!r.ok) {
+      if (r.data?.needsTransfer && r.data.ownerId && r.data.ownerId !== S.activeAccountId && S.accounts.some((a: any) => a.id === r.data.ownerId)) { ownedElsewhere(folder, r.data); return; }
+      toast(r.error ?? "Could not start", "failure");
+      return;
+    }
+    if (r.message) toast(r.message, "info");
     dlg.remove();
     onOpened();
+  };
+  const ownedElsewhere = (folder: string, d: any) => {
+    const owner = d.owner ?? "another account";
+    const c = modal(`${owner} already works in this folder`, h("div", null,
+      h("p", null, `${d.ownerPath && d.ownerPath.toLowerCase() !== folder.toLowerCase() ? `${d.ownerPath} belongs to ${owner}, and it overlaps ${folder}.` : `${folder} belongs to ${owner}.`} One folder works with one account, so two accounts never edit the same files.`),
+      h("p", { class: "muted small" }, `To move it to this account later: open a session there, then More › Hand over and share › Transfer ownership.`),
+      h("div", { class: "actions" },
+        h("button", { onclick: () => c.remove() }, "Cancel"),
+        h("button", { class: "primary", onclick: async () => {
+          c.remove();
+          const sw = await call("accounts.switch", { accountId: d.ownerId });
+          if (!sw.ok) { toast(sw.error ?? "Could not switch accounts", "failure"); return; }
+          S.activeAccountId = d.ownerId;
+          const r = await call<any>("newSession", { folder, priority: "Normal" });
+          if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
+          if (r.message) toast(r.message, "info");
+          dlg.remove();
+          onOpened();
+        } }, `Start it with ${owner}`))));
   };
   const startIn = async (folder: string) => {
     if (starting) return;
@@ -339,22 +377,13 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       await begin(f.data);
     } finally { busy(false); }
   };
-  const newPanel = h("div", { class: "finder-new", hidden: true },
-    h("label", { class: "inline" }, "Priority", priority), priorityHelp,
-    h("label", { class: "inline" }, "Mode", mode),
-    h("span", { class: "grow" }),
-    h("button", { class: "primary", onclick: newSession }, "Choose folder…"));
-  const newToggle = h("button", { class: "primary", "aria-expanded": "false", onclick: () => {
-    newPanel.hidden = !newPanel.hidden;
-    newToggle.setAttribute("aria-expanded", String(!newPanel.hidden));
-    if (!newPanel.hidden) newPanel.querySelector<HTMLElement>("button.primary")?.focus();
-  } }, "＋ New session…");
+  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: newSession }, "+ New session");
   const dlg = modal("Sessions", h("div", { class: "finder" },
-    input,
-    h("div", { class: "finder-bar" }, newToggle, recent),
-    newPanel,
-    filters, results, foot), { wide: true, onClose: closeMenu });
-  renderFilters();
+    h("div", { class: "finder-bar" }, startBtn, input),
+    recent,
+    title, results, more,
+    h("div", { class: "finder-foot" }, removedLink)), { wide: true, onClose: closeMenu });
+  heading();
   search();
   search.flush();
   input.focus();
@@ -525,11 +554,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     return b;
   };
 
-  const check = (name: string, label: string, help?: string, opts: { disabled?: boolean; onChange?: () => void } = {}) => {
+  const check = (name: string, label: string, help?: string, opts: { disabled?: boolean; onChange?: () => void; checked?: boolean; patch?: (on: boolean) => Record<string, unknown> } = {}) => {
     const hid = help ? nid("h") : undefined, cid = nid("c");
     return h("div", { class: "row check" + (opts.disabled ? " is-disabled" : "") },
-      h("input", { type: "checkbox", id: cid, checked: !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
-        onchange: async (e: any) => { s[name] = e.target.checked; await patch({ [name]: s[name] }); opts.onChange?.(); } }),
+      h("input", { type: "checkbox", id: cid, checked: opts.checked ?? !!s[name], disabled: opts.disabled, "aria-describedby": hid, dataset: { setting: name },
+        onchange: async (e: any) => { const on = e.target.checked; const change = opts.patch ? opts.patch(on) : { [name]: on }; Object.assign(s, change); await patch(change); opts.onChange?.(); } }),
       h("div", null, h("label", { for: cid }, label), infoBtn(hid, label), helpLine(hid, help)));
   };
 
@@ -608,12 +637,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. It never switches while you type or a dialog is open.",
         }),
-        h("label", { class: "row check" },
-          h("input", {
-            type: "checkbox", checked: startsWithWindows, dataset: { setting: "startWithWindows" },
-            onchange: async (e: any) => { const on = e.target.checked; s.startWithWindows = on; s.neverStartAutomatically = !on; await patch({ startWithWindows: on, neverStartAutomatically: !on }); rerender('[data-setting="startWithWindows"]'); },
-          }),
-          h("div", null, "Start with Windows", h("div", { class: "muted small" }, "Opens the app every time you sign in to Windows."))),
+        check("startWithWindows", "Start with Windows", "Opens the app every time you sign in to Windows.", {
+          checked: startsWithWindows, patch: (on) => ({ startWithWindows: on, neverStartAutomatically: !on }), onChange: () => rerender('[data-setting="startWithWindows"]'),
+        }),
         check("startMinimized", "Start hidden when Windows starts", startsWithWindows ? "The app starts in the tray instead of opening a window." : "Turn on Start with Windows first.", { disabled: !startsWithWindows }),
         h("details", { class: "advanced" }, h("summary", null, "Advanced"),
           num("staggerSeconds", "Wait between session starts", { min: 0, max: 60, unit: "s", help: "Gives each session a moment to start, so they don't all reach Claude at the same time." }),
@@ -625,7 +651,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       return [
         check("usageDecisionsEnabled", "Ask me near usage limits", "Sessions pause before their next step and the app asks whether to continue, wait or hand over.", { onChange: () => rerender('[data-setting="usageDecisionsEnabled"]') }),
         num("fiveHourThreshold", "5-hour limit: ask at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
-        num("fiveHourMinRemainingHours", "Only if the reset is at least", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "Skips the question when the 5-hour allowance comes back soon anyway." }),
+        num("fiveHourMinRemainingHours", "Ask only if reset is over", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "Skips the question if the 5-hour limit resets soon." }),
         num("weeklyThreshold", "Weekly limit: ask at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
         check("earlyHint90", "Warn me at 90%", "Shows a banner at 90% so you can finish or hand over long tasks in time."),
         h("p", { class: "muted small" }, "Readings come from Claude Code itself. Subscription percentages appear after the first reply in a session."),
@@ -659,7 +685,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       return [
         select("retentionHours", "Keep change history for", [["12", "12 hours"], ["24", "1 day"], ["72", "3 days"], ["168", "7 days"]], {
           numeric: true, extra: (v) => `${v} hours`,
-          help: "Older file versions are removed after this time. Undo and checkpoints only reach back this far.",
+          help: "Older file versions are removed after this time. Undo and checkpoints only reach back this far. History, checkpoints, usage readings and handover backups go first, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed.",
         }),
         num("storageBudgetBytes", "Max disk space", { min: 0.1, max: 200, step: 0.1, scale: gb, unit: "GB", help: "When history reaches this size, the oldest parts are removed first." }),
         check("adaptiveLowSpace", "Use less when the disk is nearly full", "Shrinks history by itself so at least 5 GB stay free on the drive."),
@@ -674,18 +700,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             } }, "Restore default list")),
           folders,
           h("div", { class: "muted small", id: foldersId + "-h" }, "One folder name per line. Changes in these folders are not saved. Secret files (.env, keys, credentials) are never recorded.")),
-        h("div", { class: "row" }, h("span", { class: "grow" }, `Removable data: ${bytes(d.used)} of ${bytes(d.limit)} · kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
+        h("div", { class: "row" }, h("span", { class: "grow", title: `Kept data: ${bytes(d.protectedBytes)} · ${d.root ?? ""}` }, `Using ${bytes(d.used)} of ${bytes(d.limit)}`),
           h("button", { dataset: { fk: "cleanup" }, onclick: async () => { const r = await call<any>("cleanupNow"); toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); if (r.ok) await rerender(); } }, "Clean up now")),
         d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
         h("details", null, h("summary", null, "What is stored"),
+          h("div", { class: "muted small" }, `Kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
           h("div", { class: "list small" }, ...(d.parts ?? []).map((p: any) => h("div", { class: "row", title: p.note ?? "" }, h("span", { class: "grow" }, p.name),
             h("span", { class: p.protected ? "badge" : "badge ok" }, p.protected ? "kept" : "removable"), h("span", null, " ", bytes(p.bytes)))))),
         d.limit != null && d.protectedBytes > d.limit && h("p", { class: "warn-text" }, "Kept data alone is larger than the limit. It holds current work, sign-ins or unfinished restores and is never removed automatically."),
-        h("p", { class: "muted small" }, "History, checkpoints, usage readings and handover backups are removed after the time above, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed."),
         h("h3", null, "Backup and reset"),
-        h("p", { class: "muted small" }, "A backup holds your settings only: no accounts, keys, sessions or history."),
         h("div", { class: "actions start" },
-          h("button", { dataset: { fk: "export" }, onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
+          h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
           h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
           h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")),
         h("section", { class: "danger-zone", "aria-label": "Danger zone" },
