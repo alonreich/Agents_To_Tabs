@@ -16,6 +16,7 @@ Root `%LOCALAPPDATA%\AgentsToTabs` (override: `AGENTSTOTABS_DATA` env var in the
 | `renderer\` | WebView2 user data (one profile per account) |
 | `exchange\<account>\` | Notepad++ draft exchange files |
 | `attachments\` | pasted images waiting to be sent, encrypted with the account's draft key and bound to their session; removed 2 days after use |
+| `memos\` | one voice memo per session (`<missionId>.bin`: WAV, 16 kHz mono, ≤ 2 min), encrypted with the account's draft key and bound to its session (`Coordinator.Memos.cs`); `memos\tmp\` holds the plain WAV only while MCI saves it, deleted right after |
 | `diagnostics\`, `staging\`, `runtime\` | logs, temporary files |
 
 `EnsureCreated(harden: true)` applies an ACL allowing only the current user and SYSTEM (`TryHarden`) and verifies it with `IsPrivate` before any subfolder is created; if that fails it returns the problem and the Coordinator throws `StorageNotPrivateException` (the app then offers another folder, stored in `%LOCALAPPDATA%\AgentsToTabs.location`). `instance.lock` (exclusive file handle) keeps a second copy, also from another logon session of the same user, off the same data folder (`InstanceLockedException`). Project folders keep their own permissions: other users who can read a project can read what Claude writes there.

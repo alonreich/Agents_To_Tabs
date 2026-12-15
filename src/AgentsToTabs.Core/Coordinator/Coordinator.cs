@@ -386,6 +386,7 @@ public sealed partial class Coordinator : IDisposable
             copy.MaxConcurrentStarts = Math.Clamp(copy.MaxConcurrentStarts, 1, 10);
             copy.IdleNavigateSeconds = Math.Clamp(copy.IdleNavigateSeconds, 0, 120);
             copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
+            if (copy.NoteKind is not ("audio" or "text")) copy.NoteKind = "audio";
             Settings = copy;
             Db.Put("settings", "app", null, copy);
             Scheduler.Stagger = TimeSpan.FromSeconds(copy.StaggerSeconds);

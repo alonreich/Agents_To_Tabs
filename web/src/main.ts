@@ -154,6 +154,12 @@ function accountSwitcher() {
     h("span", { class: "acc-caret" }, "▾"));
 }
 
+const USAGE_SHOW_AT = 70;
+
+function usageCalm(u: any) {
+  return u.fiveHourPct != null && u.weeklyPct != null && u.fiveHourPct < USAGE_SHOW_AT && u.weeklyPct < USAGE_SHOW_AT && !u.stale && !u.exhausted && !u.needsDecision?.length;
+}
+
 function renderHeader() {
   clear(header);
   header.append(h("img", { src: "icon.png", class: "logo", alt: "" }), accountSwitcher());
@@ -168,6 +174,9 @@ function renderHeader() {
       }, h("span", { class: "u-label" }, "Spend (est.)"),
         h("span", { class: "u-val" }, `${money(c.session)} tab · ${money(c.workspace)} ${c.days ?? 7}d`)));
     }
+    else if (usageCalm(u)) header.append(h("span", { class: "usage-ok", tabindex: 0, role: "status", dataset: { fk: "usage-ok" },
+      title: `Usage is fine. 5-hour window: ${Math.round(u.fiveHourPct ?? 0)}% used${u.fiveHourReset ? `, resets ${new Date(u.fiveHourReset).toLocaleString()}` : ""}. Week: ${Math.round(u.weeklyPct ?? 0)}% used${u.weeklyReset ? `, resets ${new Date(u.weeklyReset).toLocaleString()}` : ""}. Bars appear from ${USAGE_SHOW_AT}%.`,
+      "aria-label": "Usage OK" }, h("span", { class: "dot ok", "aria-hidden": "true" }), "Usage OK"));
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
       usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance", u.weeklyAt));
@@ -177,7 +186,7 @@ function renderHeader() {
     if (!u.observedAt || u.stale) header.append(h("span", { class: `small u-updated ${u.stale ? "warn-text" : "muted"}`, title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
       u.observedAt ? `⚠ usage from ${relTime(u.observedAt)}` : "No reading yet"));
     const t = activeTab();
-    if (t?.context != null) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
+    if (t?.context != null && !simple()) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
   }
   const needing = S.tabs.filter((x: any) => stateClass(x) === "needs");
   if (needing.length) header.append(h("button", { class: "need-chip", dataset: { fk: "need-chip" }, title: needing.map((x: any) => `Tab ${x.number} · ${x.title}`).join("\n"),
@@ -293,7 +302,10 @@ function renderTabs() {
       h("span", { class: "t-num" }, String(t.number)),
       h("span", { class: "t-text" },
         hasTitle(t) && h("span", { class: "t-title" }, t.title),
-        tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word) : h("span", { class: "t-label" }, ltr(t.label))),
+        tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word)
+          : t.note ? h("span", { class: "t-label t-note" }, "📝 ", t.note)
+          : t.memo ? h("span", { class: "t-label t-note" }, `🎙 memo ${clock(t.memo.seconds)}`)
+          : h("span", { class: "t-label" }, ltr(t.label))),
       t.turbo && h("span", { class: "badge turbo", title: "Turbo: no permission prompts" }, "TURBO"),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
       t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
@@ -353,23 +365,17 @@ function renderBanners() {
       onchange: (e: any) => autoResumeChoice.set(key, e.target.checked) }) as HTMLInputElement;
     const more = u.needsDecision.length - 1;
     const answer = (kind: string) => act("usage.answer", { answer: kind, autoResume: auto.checked, decisionId: d.id });
-    banner.append(h("div", { class: "banner usage-decision", role: "alert" },
-      h("div", { class: "grow" },
-        h("strong", null, d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} usage at ${Math.round(d.triggerPct)}%`),
-        h("div", null, [
-          u.affected > 0 ? `${plural(u.affected, "session")} paused before the next step.` : "No sessions paused yet.",
-          d.resetAt ? `${weekly ? "Weekly allowance" : "5-hour window"} resets in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()}).` : "Reset time not known yet.",
-          more > 0 ? `${plural(more, "more usage warning")} after this one.` : "",
-        ].filter(Boolean).join(" ")),
-        (u.affectedProjects ?? []).length > 0 && h("ul", { class: "small affected" }, ...(u.affectedProjects ?? []).map((p: any) => h("li", null,
-          h("strong", null, p.name), ": ", p.tabs.map((x: any) => `Tab ${x.tab}${x.background ? " (background)" : ""}`).join(", "),
-          p.owned && h("button", { class: "link", title: "Review a handover of this project's work, with a preview", onclick: () => {
-            const t = S.tabs.find((x: any) => x.projectId === p.projectId);
-            if (t) openHandover(S, t, toast); else goToMission(p.tabs[0].missionId).then((g) => { if (g) openHandover(S, g, toast); });
-          } }, " Hand over…")))),
-        h("label", { class: "small" }, auto, " Resume automatically after this reset")),
-      !u.exhausted && h("button", { dataset: { fk: "usage-continue" }, onclick: () => answer("continue") }, "Continue anyway"),
-      h("button", { class: "primary", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover")); else answer("handover"); } }, "Pause and hand over…")));
+    const detail = [
+      d.resetAt ? `${weekly ? "Weekly allowance" : "5-hour window"} resets in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()}).` : "Reset time not known yet.",
+      more > 0 ? `${plural(more, "more usage warning")} after this one.` : "",
+      ...(u.affectedProjects ?? []).map((p: any) => `${p.name}: ${p.tabs.map((x: any) => `tab ${x.tab}${x.background ? " (background)" : ""}`).join(", ")}`),
+    ].filter(Boolean).join("\n");
+    const autoRow = h("label", { class: "row check small usage-auto" }, auto, " Resume automatically after this reset");
+    banner.append(h("div", { class: "banner usage-decision one-line", role: "alert", title: detail },
+      h("strong", null, d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} limit ${Math.round(d.triggerPct)}%`),
+      h("span", { class: "grow ub-text" }, ` · ${u.affected > 0 ? `${plural(u.affected, "session")} paused` : "no sessions paused yet"}${d.resetAt ? ` · resets in ${until(d.resetAt)}` : ""}`),
+      !u.exhausted && h("button", { class: "compact", dataset: { fk: "usage-continue" }, onclick: () => answer("continue") }, "Continue"),
+      h("button", { class: "compact primary", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover"), autoRow); else answer("handover"); } }, "Hand over…")));
   } else if (u?.exhausted) banner.append(h("div", { class: "banner usage-decision", role: "alert" },
     h("div", { class: "grow" }, h("strong", null, "Usage limit reached"),
       h("div", null, (u.explanations?.[0] ?? "Claude refused new work for this account.") + " Sessions stay paused. They continue once a fresh reading shows allowance again."))));
@@ -426,14 +432,14 @@ function ensurePane(t: any): Pane {
   const side = h("aside", { class: "side" });
   const vsplit = h("div", { class: "splitter-v", title: "Drag or use the arrow keys to resize", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize changes panel" });
   const left = h("div", { class: "left" }, termHost, edHost);
-  const root = h("section", { class: "pane", dataset: { view: t.viewId } }, title, holds, h("div", { class: "pane-body" }, left, vsplit, side));
+  const root = h("section", { class: "pane", dataset: { view: t.viewId } }, title, holds, h("div", { class: "pane-body" }, left, side));
   p = { viewId: t.viewId, missionId: t.missionId, root, title, holds, termHost, edHost, queue, cards, side, changes, peers, term, editor, changeScope: "session" };
   const pane = p;
   side.style.width = `${t.changesWidth || 340}px`;
   side.classList.toggle("hidden", t.changesOpen === false);
-  drag(vsplit, (dx) => { const w = Math.max(220, Math.min(900, side.clientWidth - dx)); side.style.width = `${w}px`; },
+  drag(vsplit, (dx) => { const w = Math.max(260, Math.min(900, side.clientWidth - dx)); side.style.width = `${w}px`; },
     () => call("layout", { viewId: t.viewId, changesWidth: side.clientWidth }), "x");
-  side.append(
+  side.append(vsplit,
     h("div", { class: "side-head" }, h("strong", null, "Changes"),
       h("select", { "aria-label": "Show changes for", onchange: (e: any) => { pane.changeScope = e.target.value; loadChanges(pane); } },
         h("option", { value: "session" }, "This session"), h("option", { value: "project" }, "Whole project")),
@@ -658,8 +664,13 @@ function tabMenuItems(t: any): MenuEntry[] {
       act("newSession", { folder: t.fullPath, priority: "Normal", mode });
     } },
     { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
-    { label: t.note ? "Edit my note…" : "Add a note for myself…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
+    audioNotes()
+      ? { label: t.memo ? "My memo ›" : "Record a memo for myself  Ctrl+Shift+N", detail: t.memo ? clock(t.memo.seconds) : undefined, onClick: () => { if (!t.memo) { void startMemo(t); return; } const a = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (a) requestAnimationFrame(() => memoMenu(t, a)); } }
+      : { label: t.note ? "Edit my note…" : "Add a note for myself…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
+    audioNotes() && { label: t.note ? "Edit my text note…" : "Write a text note…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
+    simple() && t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" },
+      ...["Restricted", "Project", "Turbo"].map((x) => ({ label: x, detail: MODE_TIPS[x], checked: x === t.mode, onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); } }))]) },
     { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
       ? { label: "Mark complete", detail: "the work is checked and finished", onClick: () => completeMission(t) }
@@ -680,7 +691,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       { label: "Live changes window  F12", onClick: () => toggleLive(t) },
       { label: "Rescan project for changes", onClick: () => act("rescan", { projectId: t.projectId }).then(() => { const p = panes.get(t.viewId); if (p) loadChanges(p); }) },
       "sep",
-      { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); if (narrowLayout()) panes.get(t.viewId)?.side.classList.add("peek"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
+      { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); panes.get(t.viewId)?.side.classList.add("peek"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
       { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
       { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
       t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
@@ -694,10 +705,136 @@ function tabMenuItems(t: any): MenuEntry[] {
 let noteEdit: { viewId: string; el: HTMLElement } | null = null;
 let dictatingAt = 0;
 
+function clock(sec: number) {
+  const n = Math.max(0, Math.round(sec));
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+}
+
+function simple() { return S.settings?.simpleMode !== false; }
+
+function audioNotes() { return S.settings?.noteKind !== "text"; }
+
+const MEMO_MAX = 120;
+let memoRec: { viewId: string; missionId: string; started: number; timer: number } | null = null;
+let memoPlay: { missionId: string; timer: number } | null = null;
+
+function refreshTitle(viewId: string) {
+  const p = panes.get(viewId);
+  const t = S.tabs.find((x: any) => x.viewId === viewId);
+  if (p && t) renderTitleRow(p, t);
+}
+
+async function startMemo(t: any) {
+  if (memoRec) { const same = memoRec.missionId === t.missionId; await stopMemo(true); if (same) return; }
+  stopMemoPlayback();
+  const r = await act("memo.start", { missionId: t.missionId, viewId: t.viewId });
+  if (!r.ok) return;
+  memoRec = { viewId: t.viewId, missionId: t.missionId, started: Date.now(), timer: 0 };
+  memoRec.timer = window.setInterval(() => {
+    if (!memoRec) return;
+    const sec = (Date.now() - memoRec.started) / 1000;
+    if (sec >= MEMO_MAX) { void stopMemo(true); return; }
+    document.querySelectorAll<HTMLElement>(".memo-rec .memo-time").forEach((e) => { e.textContent = clock(sec); });
+  }, 250);
+  refreshTitle(t.viewId);
+}
+
+async function stopMemo(save: boolean) {
+  const rec = memoRec;
+  if (!rec) return;
+  memoRec = null;
+  clearInterval(rec.timer);
+  const r = await call<any>("memo.stop", { missionId: rec.missionId, viewId: rec.viewId, cancel: !save });
+  if (save && !r.ok) toast(r.error ?? "The memo was not saved.", "failure");
+  refreshTitle(rec.viewId);
+}
+
+function stopMemoPlayback() {
+  if (!memoPlay) return;
+  const missionId = memoPlay.missionId;
+  clearTimeout(memoPlay.timer);
+  memoPlay = null;
+  call("memo.play", { missionId, stop: true });
+  for (const t of S.tabs) refreshTitle(t.viewId);
+}
+
+async function playMemo(t: any) {
+  if (memoPlay?.missionId === t.missionId) { stopMemoPlayback(); return; }
+  stopMemoPlayback();
+  const r = await call<number>("memo.play", { missionId: t.missionId });
+  if (!r.ok) { toast(r.error ?? "The memo could not be played.", "failure"); return; }
+  const ms = Math.max(500, Number(r.data ?? t.memo?.seconds ?? 1) * 1000 + 300);
+  memoPlay = { missionId: t.missionId, timer: window.setTimeout(() => { memoPlay = null; for (const x of S.tabs) refreshTitle(x.viewId); }, ms) };
+  for (const x of S.tabs) refreshTitle(x.viewId);
+}
+
+function memoMenu(t: any, anchor: HTMLElement) {
+  openMenu(anchor, [
+    t.memo && { label: memoPlay?.missionId === t.missionId ? "Stop playing" : "Play my memo", detail: clock(t.memo.seconds), onClick: () => playMemo(t) },
+    { label: t.memo ? "Record my memo again" : "Record a memo", detail: "up to 2 minutes · Ctrl+Shift+N", onClick: () => startMemo(t) },
+    t.memo && { label: "Delete my memo", danger: true, onClick: () => { stopMemoPlayback(); act("memo.delete", { missionId: t.missionId, viewId: t.viewId }); } },
+    "sep",
+    { label: t.note ? "Edit my text note…" : "Write a text note instead…", onClick: () => openNoteEditor(t.viewId) },
+  ]);
+}
+
 function noteChip(t: any) {
-  return t.note
-    ? h("button", { class: "note-chip", dataset: { fk: "note-chip-" + t.viewId }, title: `Your note for this session (Ctrl+Shift+N to edit)\n${t.note}`, "aria-label": `Your note: ${t.note}. Edit note`, onclick: () => openNoteEditor(t.viewId) }, "📝 ", h("span", { class: "note-text" }, t.note))
-    : h("button", { class: "link note-add", dataset: { fk: "note-chip-" + t.viewId }, title: "Leave yourself a short note about what you are doing here (Ctrl+Shift+N)", onclick: () => openNoteEditor(t.viewId) }, "+ Note");
+  const box = h("span", { class: "note-box", dataset: { fk: "note-chip-" + t.viewId } });
+  const rec = memoRec;
+  if (rec && rec.viewId === t.viewId) {
+    put(box,
+      h("button", { class: "note-chip memo-rec", dataset: { fk: "memo-stop-" + t.viewId }, title: "Recording your memo. Click or press Ctrl+Shift+N to save it, Esc to throw it away.", "aria-label": "Stop and save the memo",
+        onclick: () => stopMemo(true) }, "● ", h("span", { class: "memo-time" }, clock((Date.now() - rec.started) / 1000)), " · Save"),
+      h("button", { class: "icon", title: "Throw this recording away (Esc)", "aria-label": "Cancel the recording", onclick: () => stopMemo(false) }, "✕"));
+    return box;
+  }
+  const playing = memoPlay?.missionId === t.missionId;
+  if (t.memo) put(box,
+    h("button", { class: `note-chip memo ${playing ? "playing" : ""}`, dataset: { fk: "memo-play-" + t.viewId }, title: `Your voice memo for this session, ${clock(t.memo.seconds)}${t.memo.at ? ` · recorded ${relTime(t.memo.at)}` : ""}`,
+      "aria-label": playing ? "Stop playing your memo" : `Play your memo, ${clock(t.memo.seconds)}`, onclick: () => playMemo(t) }, playing ? "■ Stop" : `▶ Memo ${clock(t.memo.seconds)}`),
+    h("button", { class: "icon note-more", title: "Memo options", "aria-label": "Memo options", "aria-haspopup": "menu", onclick: (e: MouseEvent) => memoMenu(t, e.currentTarget as HTMLElement) }, "▾"));
+  if (t.note) box.append(h("button", { class: "note-chip", dataset: { fk: "note-text-" + t.viewId }, title: `Your note for this session\n${t.note}`, "aria-label": `Your note: ${t.note}. Edit note`, onclick: () => openNoteEditor(t.viewId) }, "📝 ", h("span", { class: "note-text" }, t.note)));
+  if (!t.memo && !t.note) box.append(audioNotes()
+    ? h("button", { class: "link note-add", dataset: { fk: "memo-add-" + t.viewId }, title: "Record a short voice memo about what you are doing here (Ctrl+Shift+N). Right-click for a text note.",
+        onclick: () => startMemo(t), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); memoMenu(t, e.currentTarget as HTMLElement); } }, "🎙 Memo")
+    : h("button", { class: "link note-add", dataset: { fk: "note-add-" + t.viewId }, title: "Leave yourself a short note about what you are doing here (Ctrl+Shift+N)", onclick: () => openNoteEditor(t.viewId) }, "+ Note"));
+  return box;
+}
+
+function noteShortcut(viewId: string) {
+  const t = S.tabs.find((x: any) => x.viewId === viewId);
+  if (!t) return;
+  if (memoRec) { void stopMemo(true); return; }
+  if (audioNotes()) void startMemo(t); else openNoteEditor(viewId);
+}
+
+const lastSeen = new Map<string, number>();
+let shownView: string | null = null;
+const WHERE_AFTER_MS = 30 * 60 * 1000;
+
+function trackReturn(p: Pane, t: any) {
+  if (shownView === t.viewId) return;
+  const now = Date.now();
+  if (shownView) lastSeen.set(shownView, now);
+  shownView = t.viewId;
+  const seen = lastSeen.get(t.viewId);
+  if (seen === undefined || now - seen < WHERE_AFTER_MS || (!t.note && !t.memo)) return;
+  showWhereWasI(p, t, now - seen);
+}
+
+function showWhereWasI(p: Pane, t: any, away: number) {
+  p.root.querySelector(".where-strip")?.remove();
+  const last = [...p.termHost.querySelectorAll<HTMLElement>(".msg.assistant .bubble")].pop()?.innerText.trim().replace(/\s+/g, " ") ?? "";
+  const strip = h("div", { class: "where-strip", role: "status" },
+    h("strong", null, "Where you were"), h("span", { class: "muted small" }, ` · away ${relTime(new Date(Date.now() - away).toISOString()).replace(" ago", "")}`),
+    t.note && h("span", { class: "where-note" }, "📝 ", t.note),
+    t.memo && h("button", { class: "compact", onclick: () => playMemo(t) }, `▶ Play my memo (${clock(t.memo.seconds)})`),
+    last && h("span", { class: "muted small where-last", title: last }, "Claude: ", last.length > 140 ? last.slice(0, 140) + "…" : last),
+    h("span", { class: "grow" }),
+    h("button", { class: "icon", "aria-label": "Hide", title: "Hide", onclick: () => strip.remove() }, "✕"));
+  p.holds.after(strip);
+  const timer = window.setTimeout(() => { if (!strip.matches(":hover, :focus-within")) strip.remove(); }, 12000);
+  strip.addEventListener("mouseleave", () => { if (!document.contains(strip)) clearTimeout(timer); else setTimeout(() => { if (!strip.matches(":hover, :focus-within")) strip.remove(); }, 4000); });
 }
 
 function openNoteEditor(viewId: string) {
@@ -749,17 +886,19 @@ function renderTitle(p: Pane, t: any) {
   renderHolds(p, t);
 }
 
+const MODE_TIPS: Record<string, string> = {
+  Restricted: "Claude asks every time",
+  Project: "Project edits and safe commands allowed, risky actions denied. Policy-enforced, not an OS sandbox.",
+  Turbo: "No permission prompts",
+};
+
 function renderTitleRow(p: Pane, t: any) {
   clear(p.title);
   const starting = isStarting(t);
   const status = tabStatus(t);
   const stateText = status.word ?? t.state;
   const stateTip = starting ? (t.hooks ? "Waiting for Claude Code to confirm the conversation. Nothing is sent until it does." : "Waiting for Claude Code to report in.") : t.state;
-  const modeTips: Record<string, string> = {
-    Restricted: "Claude asks every time",
-    Project: "Project edits and safe commands allowed, risky actions denied. Policy-enforced, not an OS sandbox.",
-    Turbo: "No permission prompts",
-  };
+  const modeTips = MODE_TIPS;
   const mirror = t.role === "Mirror";
   const mode = h("button", {
     class: `compact mode ${t.mode.toLowerCase()}`, "aria-haspopup": "menu", "aria-expanded": "false", dataset: { fk: "mode-" + t.viewId },
@@ -787,10 +926,10 @@ function renderTitleRow(p: Pane, t: any) {
       t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
     h("div", { class: "tr-right" },
-    narrowLayout() && h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
+    h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
       onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
-    h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
-    mode,
+    !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
+    (!simple() || t.mode === "Turbo") && mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
     busy && !mirror && stopButton(p, t),
@@ -927,6 +1066,8 @@ async function editQueued(t: any, q: any) {
 
 const cardEdits = new Map<string, { base: string; text: string }>();
 
+const openCards = new Set<string>();
+
 function renderCards(p: Pane) {
   clear(p.cards);
   const mine = (S.cards ?? []).filter((c: any) => c.toMissionId === p.missionId || c.fromMissionId === p.missionId);
@@ -934,6 +1075,16 @@ function renderCards(p: Pane) {
   for (const c of mine) {
     const incoming = c.toMissionId === p.missionId;
     const edit = cardEdits.get(c.id);
+    if (!openCards.has(c.id) && !edit) {
+      const who = incoming ? `Tab ${c.from}` : `To tab ${c.to}`;
+      p.cards.append(h("div", { class: `card-strip ${c.type}`, dataset: { fk: "card-strip-" + c.id } },
+        h("span", { class: "cs-icon", "aria-hidden": "true" }, c.type === "warning" ? "⚠" : "✉"),
+        h("button", { class: "link cs-text", title: c.text, onclick: () => { openCards.add(c.id); renderCards(p); p.cards.querySelector<HTMLElement>(`[data-fk="card-${CSS.escape(c.id)}"]`)?.focus(); } },
+          h("strong", null, who + ": "), c.text),
+        h("button", { class: "compact", dataset: { fk: "card-open-" + c.id }, onclick: () => { openCards.add(c.id); renderCards(p); } }, "Open"),
+        h("button", { class: "icon", title: "Dismiss", "aria-label": `Dismiss the note from ${who}`, onclick: () => act("cards.dismiss", { cardId: c.id }) }, "✕")));
+      continue;
+    }
     const changedElsewhere = edit && edit.base !== c.text;
     const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Note ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
       oninput: (e: any) => cardEdits.set(c.id, { base: edit?.base ?? c.text, text: e.target.value }) }) as HTMLTextAreaElement;
@@ -944,6 +1095,7 @@ function renderCards(p: Pane) {
       changedElsewhere && h("div", { class: "small warn-text" }, "This note changed elsewhere while you edited it. Your text is kept; the new text is: ", c.text),
       h("div", { class: "actions" },
         h("button", { dataset: { fk: "card-x-" + c.id }, onclick: async () => { const r = await act("cards.dismiss", { cardId: c.id }); if (r.ok) cardEdits.delete(c.id); } }, "Dismiss"),
+        !edit && h("button", { class: "link", onclick: () => { openCards.delete(c.id); renderCards(p); } }, "Fold"),
         h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the note in your message box so you can review it before sending. It is also copied." : `Opens the note for review in tab ${c.to} · ${c.toTitle ?? ""}. It is also copied.`, onclick: async (e: MouseEvent) => {
           const btn = e.currentTarget as HTMLButtonElement;
           if (btn.disabled) return;
@@ -1013,7 +1165,7 @@ function renderWork() {
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
         h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
-        h("li", null, "Leave yourself a note on each session (More › Add a note) so you know where you were when you come back.")),
+        h("li", null, "Leave yourself a voice memo on each session (🎙 Memo or Ctrl+Shift+N) so you know where you were when you come back.")),
       h("div", { class: "muted small" }, h("button", { class: "link", onclick: () => modal("Keyboard shortcuts", shortcutSheet()) }, "Keyboard shortcuts"))));
     void fillRecent(recent);
     return;
@@ -1022,6 +1174,7 @@ function renderWork() {
   for (const t of S.tabs) {
     const p = ensurePane(t);
     p.root.classList.toggle("hidden", t.viewId !== activeViewId);
+    if (t.viewId === activeViewId) trackReturn(p, t);
     p.term.leaseGen = t.leaseGen;
     p.editor.setMirror(t.role === "Mirror");
     p.editor.applySettings({ wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
@@ -1277,7 +1430,11 @@ on("state", (m) => {
 });
 on("out", (m) => { for (const p of panes.values()) p.term.output(m.runId, m.first ?? m.seq, m.seq, m.lens, m.data); });
 on("exit", (m) => { for (const p of panes.values()) p.term.exited(m.runId, m.code); });
-on("toast", (m) => toast(`${m.notice.headline}: ${m.notice.sentence}`, m.notice.kind));
+const LOUD_NOTICES = new Set(["failure", "safety", "usage", "denied"]);
+on("toast", (m) => {
+  if (!LOUD_NOTICES.has(m.notice.kind) && !m.notice.actionable) { renderHeader(); return; }
+  toast(`${m.notice.headline}: ${m.notice.sentence}`, m.notice.kind);
+});
 on("change", () => { const p = activeViewId ? panes.get(activeViewId) : null; if (p) loadChanges(p); });
 on("draftChanged", () => {  });
 let lastInteraction = Date.now();
@@ -1338,6 +1495,7 @@ window.addEventListener("keydown", (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === "Escape") {
     if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) return;
+    if (memoRec && !document.querySelector(".modal-backdrop")) { void stopMemo(false); e.preventDefault(); e.stopPropagation(); return; }
     const sf = document.activeElement as HTMLInputElement | null;
     if (sf?.tagName === "INPUT" && sf.type === "search" && sf.value) { sf.value = ""; sf.dispatchEvent(new Event("input", { bubbles: true })); e.preventDefault(); e.stopPropagation(); return; }
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
@@ -1365,7 +1523,7 @@ window.addEventListener("keydown", (e) => {
   const idx = tabs.findIndex((t: any) => t.viewId === activeViewId);
   const k = e.key.toLowerCase();
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
-  else if (k === "n" && e.shiftKey) { if (activeViewId) openNoteEditor(activeViewId); e.preventDefault(); e.stopPropagation(); }
+  else if (k === "n" && e.shiftKey) { if (activeViewId) noteShortcut(activeViewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, toastAction); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }

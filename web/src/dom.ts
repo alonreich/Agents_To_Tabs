@@ -163,7 +163,9 @@ export function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {
 }
 
 export function showToast(container: HTMLElement, text: string, kind = "info") {
-  const t = h("div", { class: `toast ${kind}`, role: kind === "failure" ? "alert" : "status" }, text);
+  const loud = kind === "failure";
+  if (!loud) container.querySelectorAll(".toast.quiet").forEach((x) => x.remove());
+  const t = h("div", { class: `toast ${kind}${loud ? "" : " quiet"}`, role: loud ? "alert" : "status" }, text);
   container.appendChild(t);
-  autoDismiss(t, kind === "failure" ? 9000 : 4500);
+  autoDismiss(t, loud ? 9000 : 2500);
 }

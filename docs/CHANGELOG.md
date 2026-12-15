@@ -6,6 +6,9 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### New
+- Voice memos: click 🎙 Memo on a session and just talk (up to 2 minutes). Play it back with ▶ when you return. Prefer typing? Choose Text note in Settings › General.
+- Coming back to a session after a while shows "Where you were": your note, your memo and Claude's last words. Idle tabs show your note under their name.
+- Simple view (on by default) and a calmer screen: a green "Usage OK" dot instead of bars until 70%, a one-line usage warning, notes from other tabs folded to one line, the changes list opens only when you ask, and only problems pop up (the rest waits in the 🔔 list).
 - Calmer, clearer screen: the changes list shows each file once (click ▸ to see every edit), one Stop button with a menu, the permission button says "Project mode", tabs and the session header show the same status, no repeated "paused" messages, and usage times only show when they are old. Backup and Notepad++ settings moved to Storage and Components.
 - Leave yourself a short note on each session (type it, or click 🎤 and speak it). You see it at the top of the session, on the tab and in the Sessions list, so you always know where you were.
 - Easier to follow: tabs say when they need you, are working or are paused; the taskbar flashes when a session needs you; fewer, clearer buttons; the changes panel folds away in small windows.

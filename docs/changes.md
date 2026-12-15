@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### Voice memos, simple view, quieter screen
+- Core: `Mission.NoteMemoSeconds`/`NoteMemoAt`, `Coordinator.Memos.cs` (`SaveMemo` checks RIFF/WAVE and length 0.3 s–2 min, seals `memos\<missionId>.bin` with the draft key + mission binding, `ReadMemo`, `DeleteMemo`), snapshot `memo`, `AppSettings.NoteKind` (`audio`|`text`, clamped) and `SimpleMode` (default true), `memo.start/stop/delete` in `MissionMutations`, `memo.*` in `RequestSchema`. Host: `MemoRecorder.cs` (MCI record/save, `SoundPlayer` playback), bridge `memo.start/stop/play/delete`. UI: memo chip/menu/shortcut, tab note line, *Where you were* strip, `simple()` view, `usageCalm` dot, `LOUD_NOTICES`, quiet toasts, one-line usage banner with auto-resume moved into `openHandover(extra)`, `card-strip`, changes panel always an overlay with its splitter inside, short composer hint. Tests: `MemoTests`, renderer checks N1–N3, S1–S7.
+
 ### UI/UX audit 4
 - `main.ts`: `groupChanges`/`changeRow`/`changeTime` (changes grouped per file, expandable, `expandedFiles`), `tabStatus`/`isStarting` shared by tabs and title row, `stopButton` split button replaces Stop + Stop & Edit (`data-fk` `stop-`, `stopmenu-`), mode button label `🛡 <mode> mode`, `.btn-short` labels for `body.narrow`, usage holds skipped while the usage banner shows, `u-updated` only when stale/missing. `dialogs.ts`: Backup and reset → Storage, Notepad++ path → Components, Sessions empty text. `styles.css`: dot-style `.state-label`, `.split-btn`, `.c-toggle`/`.c-sub`. Renderer checks UXR1–UXR7, UX8.
 

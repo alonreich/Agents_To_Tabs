@@ -8,6 +8,16 @@ import { autocompletion, type CompletionContext, type CompletionResult } from "@
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
 
+const SENT_KEY = "att.sentCount";
+
+export function sentCount(): number {
+  try { return Number(localStorage.getItem(SENT_KEY) ?? 0) || 0; } catch { return 0; }
+}
+
+function countSent() {
+  try { const n = sentCount(); if (n < 3) localStorage.setItem(SENT_KEY, String(n + 1)); } catch { }
+}
+
 export interface DraftView {
   id: string; missionId: string; text: string; revision: number; savedRevision: number; savedText: string;
   caret: number; selectionEnd: number; scroll: number; externalState: string; backedUpUnsaved: boolean; conflictMine?: string; conflictTheirs?: string;
@@ -70,7 +80,7 @@ export class PromptEditor {
         extensions: [
           history(), drawSelection(), highlightSelectionMatches(),
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          placeholder("Message Claude · Enter to send · Shift+Enter for a new line"),
+          placeholder(sentCount() >= 3 ? "Message Claude" : "Message Claude · Enter to send · Shift+Enter for a new line"),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
           autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
@@ -283,7 +293,7 @@ export class PromptEditor {
       if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
       const sentImages = this.images.slice();
       const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction", sentImages.map((i) => i.id));
-      if (ok) { this.images = this.images.filter((i) => !sentImages.includes(i)); this.renderImages(); }
+      if (ok) { this.images = this.images.filter((i) => !sentImages.includes(i)); this.renderImages(); countSent(); }
       if (ok && this.draft?.id === draft.id) {
         const after = this.view.state.doc.toString();
         const typedMeanwhile = after === text ? "" : after.startsWith(text) ? after.slice(text.length).replace(/^\r?\n/, "") : after;

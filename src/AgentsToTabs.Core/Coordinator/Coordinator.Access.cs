@@ -48,7 +48,7 @@ public sealed partial class Coordinator
     public static readonly IReadOnlySet<string> MissionMutations = new HashSet<string>
     {
         "stop", "complete", "mode", "stopProcess", "startProcess", "resumeQueue", "confirmStopped", "reopenMission", "waitFor", "removeWait",
-        "archive", "rename", "note", "priority", "autoResume", "clearReview", "handover.notes", "restoreApply", "restoreSet.apply", "checkpoint.create",
+        "archive", "rename", "note", "memo.start", "memo.stop", "memo.delete", "priority", "autoResume", "clearReview", "handover.notes", "restoreApply", "restoreSet.apply", "checkpoint.create",
         "checkpoint.apply", "reorderQueue", "saveDraft", "discardDraft", "resolveConflict", "openNpp", "editQueued", "cancelQueued",
         "resolveDelivery", "restoreQueued", "submit", "answer", "setModel", "stopEdit.resume", "stopEdit.cancel", "retryStart", "external.confirmClosed",
     };

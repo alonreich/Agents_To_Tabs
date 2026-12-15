@@ -733,7 +733,7 @@ button.reveal { min-width: 32px; }
 .head-btn:hover:not(:disabled) { background: #ffffff1a; }
 .btn-end { margin-top: auto; align-self: flex-end; font-size: 12px; }
 button.composer-more { border-radius: 6px !important; width: auto; height: 28px; padding: 0 8px; font-size: 12px; }
-.note-chip, .note-chip:hover:not(:disabled) { flex: 0 1 auto; min-width: 0; max-width: 40%; display: inline-flex; align-items: center; gap: 2px; background: color-mix(in srgb, var(--warn) 14%, transparent); border: 1px dashed color-mix(in srgb, var(--warn) 60%, transparent); color: var(--fg); box-shadow: none; }
+.note-chip, .note-chip:hover:not(:disabled) { flex: 0 1 auto; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 2px; background: color-mix(in srgb, var(--warn) 14%, transparent); border: 1px dashed color-mix(in srgb, var(--warn) 60%, transparent); color: var(--fg); box-shadow: none; }
 .note-chip .note-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-add { flex: none; color: var(--muted) !important; font-size: 12px; }
 .note-edit { flex: 1 1 320px; min-width: 200px; display: flex; align-items: center; gap: 6px; }
@@ -742,9 +742,34 @@ button.composer-more { border-radius: 6px !important; width: auto; height: 28px;
 .rr-note { display: block; font-weight: 400; }
 .empty-work .tips { text-align: left; color: var(--muted); font-size: 13px; max-width: 560px; margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
 .pane-body { position: relative; }
-body.narrow .side:not(.peek), body.narrow .splitter-v { display: none; }
-body.narrow .side.peek { position: absolute; right: 0; top: 0; bottom: 0; width: min(380px, 92%) !important; max-width: none; z-index: 20; box-shadow: -8px 0 24px #00000055; border-left: 1px solid var(--line); }
+.side:not(.peek) { display: none; }
+.side.peek { position: absolute; right: 0; top: 0; bottom: 0; min-width: 260px; max-width: 92%; z-index: 20; box-shadow: -8px 0 24px #00000055; border-left: 1px solid var(--line); }
+.side .splitter-v { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; background: transparent; z-index: 1; }
+.side .splitter-v:hover, .side .splitter-v:focus-visible { background: var(--accent); }
+body.narrow .side.peek { width: min(380px, 92%) !important; }
+body.narrow .side .splitter-v { display: none; }
 .changes-peek[aria-expanded="true"] { background: var(--bg3); }
 @media (max-width: 1000px) { header.top .u-updated { display: none; } body.narrow .tr-right .btn-word { display: none; } body.narrow .tr-right .btn-short { display: inline; } }
 .fr-line1 .fr-mynote { flex: 0 1 auto; min-width: 0; font-weight: 400; }
 body.narrow .tr-right { flex: none; flex-wrap: nowrap; }
+
+.note-box { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 45%; flex: 0 1 auto; }
+.note-box .icon { width: 24px; min-width: 24px; height: 24px; padding: 0; }
+.note-chip.memo { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.note-chip.memo.playing { border-style: solid; }
+.note-chip.memo-rec, .note-chip.memo-rec:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 18%, transparent); border: 1px solid var(--bad); color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-note { direction: ltr; color: var(--muted); }
+.where-strip { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--info) 10%, var(--bg2)); font-size: 13px; min-width: 0; }
+.where-strip .where-note, .where-strip .where-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.where-strip .where-note { flex: 0 1 auto; }
+.where-strip .where-last { flex: 1 1 0; }
+.usage-ok { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.usage-ok .dot { width: 8px; height: 8px; }
+.card-strip { display: flex; align-items: center; gap: 8px; padding: 3px 8px; margin: 3px 0; border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 6px; min-width: 0; }
+.card-strip.warning { border-left-color: var(--warn); }
+.card-strip .cs-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--fg); }
+.card-strip .icon { width: 24px; min-width: 24px; height: 24px; padding: 0; }
+.banner.one-line { flex-wrap: nowrap; padding: 5px 12px; min-width: 0; }
+.banner.one-line .ub-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.usage-auto { margin: 8px 0; }
+.toast.quiet { padding: 5px 10px; font-size: 12.5px; box-shadow: 0 3px 10px #0004; }

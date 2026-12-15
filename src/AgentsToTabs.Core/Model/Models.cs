@@ -128,6 +128,8 @@ public sealed class Mission
     public string Title { get; set; } = "New session";
     public bool TitleManual { get; set; }
     public string UserNote { get; set; } = "";
+    public double NoteMemoSeconds { get; set; }
+    public DateTimeOffset? NoteMemoAt { get; set; }
     public string Activity { get; set; } = "";
     public MissionStatus Status { get; set; } = MissionStatus.Open;
     public Priority Priority { get; set; } = Priority.Normal;
@@ -321,6 +323,8 @@ public sealed class AppSettings
     public bool ExternalDiscovery { get; set; } = true;
     public List<string> HiddenSessionIds { get; set; } = [];
     public string Theme { get; set; } = "system";
+    public string NoteKind { get; set; } = "audio";
+    public bool SimpleMode { get; set; } = true;
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }

@@ -327,6 +327,24 @@ public sealed class Bridge : IDisposable
             case "reopenClosed": return _c.ReopenClosed();
             case "rename": return _c.Rename(S(a, "missionId"), S(a, "title"));
             case "note": return _c.SetNote(S(a, "missionId"), SN(a, "note"));
+            case "memo.start":
+                if (!_isMain) return OpResult.Fail("Record memos from the main window.");
+                return MemoRecorder.Start(S(a, "missionId")) ? OpResult.Success() : OpResult.Fail("The microphone could not start. Check that a microphone is connected and that Windows lets desktop apps use it (Settings › Privacy › Microphone).");
+            case "memo.stop":
+            {
+                if (B(a, "cancel")) { if (MemoRecorder.RecordingFor == S(a, "missionId")) MemoRecorder.Cancel(); return OpResult.Success(); }
+                var wav = MemoRecorder.Stop(S(a, "missionId"), Path.Combine(_c.Paths.Root, "memos", "tmp"));
+                return _c.SaveMemo(S(a, "missionId"), wav);
+            }
+            case "memo.play":
+            {
+                if (B(a, "stop")) { MemoRecorder.StopPlaying(); return OpResult.Success(); }
+                if (!_isMain) return OpResult.Fail("Play memos from the main window.");
+                if (_c.ReadMemo(S(a, "missionId")) is not { } wav) return OpResult.Fail("This memo could not be read.");
+                MemoRecorder.Play(wav);
+                return OpResult.Success(data: Coordinator.WaveSeconds(wav));
+            }
+            case "memo.delete": return _c.DeleteMemo(S(a, "missionId"));
             case "dictate": return _isMain && Dictation.StartVoiceTyping() ? OpResult.Success() : OpResult.Fail("Windows voice typing did not start. Press Win+H yourself, or turn it on in Windows Settings.");
             case "attention": if (_isMain) Attention.Signal(_owner, S(a, "kind")); return null;
             case "priority": return _c.SetPriority(S(a, "missionId"), E(a, "priority", Priority.Normal));

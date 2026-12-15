@@ -591,6 +591,10 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           help: "Project: Claude works inside the project folder and risky actions are blocked (a policy, not an OS sandbox). Restricted: Claude asks every time. Turbo: Claude never asks.",
           onPick: (v) => v !== "Turbo" || confirmTurbo(),
         }),
+        check("simpleMode", "Simple view", "Shows only what you need: tabs, the conversation, your message box and Stop. Off: also shows Live changes, the permission button and more details.", { onChange: () => rerender('[data-setting="simpleMode"]') }),
+        select("noteKind", "My session notes", [["audio", "Voice memo (default)"], ["text", "Text note"]], {
+          help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line.",
+        }),
         check("closeToTray", "Keep running when closed", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
         check("restoreTabs", "Reopen my tabs", "Opens the tabs you had last time. Applies at the next start."),
         check("resumeAfterWindowsRestart", "Pick up after Windows restarts", "If Windows restarts, installs updates or loses power while the app is open, the app opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed."),
@@ -898,7 +902,7 @@ function conflictPicker(plan: any, choices: Record<string, string>, onChange: ()
         h("label", { class: "check" }, h("input", { type: "radio", name: "pick-" + c.id, checked: choices[c.id] === "new", onchange: () => { choices[c.id] = "new"; onChange(); } }), " Use the new version")))));
 }
 
-export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () => void) {
+export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () => void, extra?: Node) {
   const missions = (await call<any[]>("projectMissions", { projectId: tab.projectId })).data ?? [];
   const own = missions.filter((m) => m.accountId === S.activeAccountId);
   const chosen = new Set<string>([tab.missionId]);
@@ -959,6 +963,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
       h("button", { class: "link", onclick: (e: Event) => { e.preventDefault(); notesFor(m); } }, "Fill in what's missing…")))),
     warn, preview,
     h("h3", null, "Continuation text for another session or AI"), prompt,
+    extra ?? "",
     h("div", { class: "actions" },
       h("button", { onclick: () => call("clipboard.write", { text: prompt.value }).then((r) => toast(r.ok ? "Copied" : r.error ?? "Not copied", r.ok ? "success" : "failure")) }, "Copy continuation text"),
       Object.assign(saveBtn, {
