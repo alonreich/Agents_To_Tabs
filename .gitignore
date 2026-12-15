@@ -11,4 +11,5 @@ build.result.txt
 .dev-run/
 *.pfx
 ssl-certificate/private/
+ssl-certificate/thumbprint.txt
 logs/

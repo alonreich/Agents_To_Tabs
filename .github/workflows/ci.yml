@@ -1,0 +1,23 @@
+name: Private Windows CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Windows offline suite
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: [self-hosted, Windows, X64, agents-to-tabs]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: dotnet restore AgentsToTabs.sln
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: .\test\run-tests.cmd

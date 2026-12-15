@@ -29,7 +29,7 @@
   "assets": ["compiled/Agents_To_Tabs.msi"],
   "privacyScan": ["compiled/*.msi", "obj/publish/agentstotabs*.exe"],
   "sign": { "thumbprintFiles": ["ssl-certificate/thumbprint.txt"] },
-  "release": { "publish": "local", "keep": 5 },
+  "release": { "publish": "local", "keep": 5, "requiredChecks": ["Windows offline suite"] },
   "devRun": {
     "project": "src/AgentsToTabs.App/AgentsToTabs.App.csproj",
     "exe": "agentstotabs.exe",

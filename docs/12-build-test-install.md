@@ -4,6 +4,12 @@
 
 .NET SDK 11.0.1xx, Node.js + npm (UI build only), Python 3 + Pillow (only to regenerate icons). WiX v5 comes from NuGet (`WixToolset.Sdk/5.0.2`) — no global install.
 
+## Private CI and signing
+
+Pushes to main queue the Windows offline suite. Register a trusted ephemeral Windows x64 GitHub Actions runner with the extra label `agents-to-tabs` for each job, including the release commit. Check the queued workflow and commit before starting it. The runner needs the prerequisites above, Edge and Python Playwright. The workflow restores dependencies and runs the offline suite without uploading artifacts. No hosted runner is used.
+
+Keep the signing key in the current user's Personal certificate store. Put its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`. The self-signed certificate does not establish public trust. Keep the source repository private. After the private release, publish only the signed MSI and user notes with its verified SHA-256 in the separate public downloads repository.
+
 ## Commands
 
 ```powershell
