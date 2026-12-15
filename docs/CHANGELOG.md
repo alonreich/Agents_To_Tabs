@@ -5,6 +5,9 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+### Fixed
+- Esc no longer stops Claude when you only meant to cancel a rename or close the command list; settings refuse impossible numbers; the Sessions menu works from the keyboard and offers Undo; copy buttons are readable in the light theme; shorter tab menu, complete shortcut list and clearer wording.
+
 ### Changed
 - Claude now talks to you inside the app instead of a terminal: clear formatted replies, each step it takes with its result, and its questions and permission requests answered with buttons right in the conversation. Earlier messages show when you reopen a session.
 - Copy and paste anywhere with a right-click, select text to copy or quote it, and paste or drop images into the message box.

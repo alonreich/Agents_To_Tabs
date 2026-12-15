@@ -301,4 +301,13 @@ public class FinderTests
         Assert.Equal(new AppSettings().StaggerSeconds, f.C.ResetSetting("staggerSeconds"));
         Assert.Equal(new AppSettings().StaggerSeconds, f.C.Settings.StaggerSeconds);
     }
+
+    [Fact]
+    public void NumericSettingsAreKeptInsideTheirRanges()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.MaxConcurrentStarts = 0; s.FiveHourThreshold = 0; s.WeeklyThreshold = 500; s.StaggerSeconds = -4; s.IdleNavigateSeconds = 999; s.EditorFontSize = 2; s.FiveHourMinRemainingHours = 9; s.RetentionHours = 720; });
+        var x = f.C.Settings;
+        Assert.Equal((1, 50d, 99.5d, 0, 120, 10d, 5d, 168), (x.MaxConcurrentStarts, x.FiveHourThreshold, x.WeeklyThreshold, x.StaggerSeconds, x.IdleNavigateSeconds, x.EditorFontSize, x.FiveHourMinRemainingHours, x.RetentionHours));
+    }
 }

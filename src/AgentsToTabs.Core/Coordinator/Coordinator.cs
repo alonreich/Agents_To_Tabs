@@ -358,6 +358,13 @@ public sealed partial class Coordinator : IDisposable
             copy.RetentionHours = Math.Clamp(copy.RetentionHours, 1, 168);
             copy.StorageBudgetBytes = Math.Max(64L * 1024 * 1024, copy.StorageBudgetBytes);
             copy.UsageRefreshSeconds = Math.Clamp(copy.UsageRefreshSeconds, 5, 600);
+            copy.FiveHourThreshold = Math.Clamp(copy.FiveHourThreshold, 50, 99);
+            copy.WeeklyThreshold = Math.Clamp(copy.WeeklyThreshold, 50, 99.5);
+            copy.FiveHourMinRemainingHours = Math.Clamp(copy.FiveHourMinRemainingHours, 0, 5);
+            copy.StaggerSeconds = Math.Clamp(copy.StaggerSeconds, 0, 60);
+            copy.MaxConcurrentStarts = Math.Clamp(copy.MaxConcurrentStarts, 1, 10);
+            copy.IdleNavigateSeconds = Math.Clamp(copy.IdleNavigateSeconds, 0, 120);
+            copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
             Settings = copy;
             Db.Put("settings", "app", null, copy);
             Scheduler.Stagger = TimeSpan.FromSeconds(copy.StaggerSeconds);

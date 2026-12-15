@@ -1,5 +1,5 @@
 import { call, on } from "./bridge";
-import { h, clear, put, relTime, bytes, debounce } from "./dom";
+import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu } from "./dom";
 import { modal } from "./editor";
 
 export type Toast = (text: string, kind?: string) => void;
@@ -111,14 +111,14 @@ export function weeklyMeter(a: any, label = "Week") {
     return h("span", { class: "mini", title: "API usage is billed per request" }, h("span", { class: "u-label" }, "Spend"), h("span", { class: "u-val" }, a.costUsd != null ? `$${Number(a.costUsd).toFixed(2)}` : "—"));
   const v = a.weeklyPct ?? null;
   const tip = v === null ? "No weekly reading yet (appears after the first reply in a session of this account)"
-    : `Weekly allowance ${Math.round(v)}% used${a.weeklyReset ? ` · resets ${new Date(a.weeklyReset).toLocaleString()}` : ""}${a.usageStale ? " · reading is stale" : ""}`;
+    : `Weekly allowance ${Math.round(v)}% used${a.weeklyReset ? ` · resets ${new Date(a.weeklyReset).toLocaleString()}` : ""}${a.usageStale ? " · reading is old" : ""}`;
   return h("span", { class: `mini ${a.bandW ?? ""}`, title: tip },
     h("span", { class: "u-label" }, label),
     h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
     h("span", { class: "u-val" }, v === null ? "—" : `${Math.round(v)}%`));
 }
 
-export function openFinder(S: any, toast: Toast, onOpened: () => void) {
+export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (text: string, label: string, fn: () => void) => void) {
   let filter = "all";
   let accountFilter = S.activeAccountId ?? "";
   const results = h("div", { class: "finder-results", role: "listbox", tabindex: -1, id: "finder-results", "aria-label": "Sessions" });
@@ -160,27 +160,24 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void) {
   };
   const remove = async (it: any) => {
     const r = await call("finder.remove", { kind: it.kind, id: it.id });
-    toast(r.ok ? (it.kind === "mission" ? "Removed from the list. Find it again under Removed." : r.message ?? "Removed") : r.error ?? "Not removed", r.ok ? "success" : "failure");
-    if (r.ok) { all = all.filter((x) => x !== it); render(); }
+    if (!r.ok) { toast(r.error ?? "Not removed", "failure"); return; }
+    all = all.filter((x) => x !== it); render();
+    if (it.kind === "mission" && undo && it.accountId === S.activeAccountId)
+      undo(`Removed "${it.title}" from the list.`, "Undo", async () => {
+        const x = await call("reopenMission", { missionId: it.id });
+        if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
+        if (dlg.isConnected) search();
+      });
+    else toast(it.kind === "mission" ? "Removed from the list. Find it again under Removed." : r.message ?? "Removed", "success");
   };
-  let menu: HTMLElement | null = null;
-  const closeMenu = () => { menu?.remove(); menu = null; };
   const showMenu = (it: any, x: number, y: number) => {
-    closeMenu();
-    menu = h("div", { class: "ctx-menu", role: "menu", style: { left: `${x}px`, top: `${y}px` } },
-      h("button", { class: "menu-btn", disabled: !it.canResume, title: it.kind === "external" ? "Continues the original conversation: new messages are added to its history" : undefined, onclick: () => { closeMenu(); open(it); } },
-        filter === "archived" ? "Restore and open" : it.openViewId ? "Go to tab" : it.kind === "external" ? "Resume in a new tab" : "Open / resume"),
-      it.kind === "external" && h("button", { class: "menu-btn", title: "Starts a separate conversation from a copy of its history. The original is not changed.", onclick: () => { closeMenu(); open(it, true); } }, "Open as a separate copy"),
-      it.accountId !== S.activeAccountId && h("div", { class: "menu-note" }, `Switches to ${it.accountAlias}`),
-      filter !== "archived" && h("div", { class: "sep" }),
-      filter !== "archived" && h("button", { class: "menu-btn danger-text", onclick: () => { closeMenu(); remove(it); } }, "Remove from list"));
-    document.body.appendChild(menu);
-    const r = menu.getBoundingClientRect();
-    if (r.bottom > innerHeight) menu.style.top = `${Math.max(4, y - r.height)}px`;
-    if (r.right > innerWidth) menu.style.left = `${Math.max(4, x - r.width)}px`;
-    setTimeout(() => document.addEventListener("mousedown", function off(e) {
-      if (!menu?.contains(e.target as Node)) { closeMenu(); document.removeEventListener("mousedown", off); }
-    }));
+    openMenu(input, [
+      it.accountId !== S.activeAccountId && { heading: `Switches to ${it.accountAlias}` },
+      { label: filter === "archived" ? "Restore and open" : it.openViewId ? "Go to tab" : it.kind === "external" ? "Resume in a new tab" : "Open / resume", onClick: () => open(it) },
+      it.kind === "external" && { label: "Open as a separate copy", detail: "the original is not changed", onClick: () => open(it, true) },
+      filter !== "archived" && "sep",
+      filter !== "archived" && { label: "Remove from list", danger: true, onClick: () => remove(it) },
+    ], { x, y });
   };
   const row = (it: any, i: number) => h("div", {
     class: "finder-row" + (i === sel ? " sel" : "") + (it.canResume ? "" : " disabled"), role: "option", "aria-selected": i === sel, id: `finder-row-${i}`,
@@ -234,8 +231,14 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void) {
     if (e.key === "ArrowDown") move(1);
     else if (e.key === "ArrowUp") move(-1);
     else if (e.key === "Enter" && v[sel]) { open(v[sel]); e.preventDefault(); }
-    else if (e.key === "ContextMenu" && v[sel]) { const el = results.querySelectorAll(".finder-row")[sel]?.getBoundingClientRect(); if (el) showMenu(v[sel], el.left + 40, el.bottom); e.preventDefault(); }
+    else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && v[sel]) {
+      const el = results.querySelectorAll(".finder-row")[sel]?.getBoundingClientRect();
+      if (el) { kbMenu = true; setTimeout(() => { kbMenu = false; }, 400); showMenu(v[sel], el.left + 40, el.bottom); }
+      e.preventDefault();
+    }
   });
+  let kbMenu = false;
+  input.addEventListener("contextmenu", (e) => { if (kbMenu) { kbMenu = false; e.preventDefault(); } });
   const recent = h("div", { class: "chips recent-folders" });
   const recentFolders = () => [...new Set(all.filter((x) => x.kind === "mission").map((x) => x.fullPath as string))].slice(0, 3);
   const renderRecent = () => {
@@ -386,7 +389,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const s = { ...S.settings };
   const patch = (p: Record<string, unknown>) => call("settings.update", { patch: p }).then((r) => { if (!r.ok) toast(r.error ?? "Not saved", "failure"); });
   const reset = (name: string) => call<number>("settings.reset", { name });
-  const nav = h("nav", { class: "settings-nav" });
+  const nav = h("nav", { class: "settings-nav", "aria-label": "Settings sections" });
   const pane = h("div", { class: "settings-pane" });
   const check = (name: string, label: string, help?: string) => h("label", { class: "row check" },
     h("input", { type: "checkbox", checked: !!s[name], onchange: (e: any) => { s[name] = e.target.checked; patch({ [name]: s[name] }); } }),
@@ -394,7 +397,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const num = (name: string, label: string, opts: { min?: number; max?: number; step?: number; scale?: number; unit?: string } = {}) => {
     const scale = opts.scale ?? 1;
     const inp = h("input", { type: "number", value: String(Math.round((s[name] / scale) * 100) / 100), min: opts.min, max: opts.max, step: opts.step ?? 1 }) as HTMLInputElement;
-    inp.addEventListener("change", () => { const v = Number(inp.value) * scale; if (!Number.isNaN(v)) { s[name] = v; patch({ [name]: v }); } });
+    const shown = () => String(Math.round((s[name] / scale) * 100) / 100);
+    inp.addEventListener("change", () => {
+      const raw = inp.value.trim();
+      const n = Number(raw);
+      const range = `${opts.min ?? 0}–${opts.max ?? "∞"}${opts.unit ? " " + opts.unit : ""}`;
+      if (!raw || !Number.isFinite(n)) { inp.value = shown(); toast(`${label}: enter a number (${range}).`, "failure"); return; }
+      const c = Math.min(opts.max ?? Infinity, Math.max(opts.min ?? -Infinity, n));
+      if (c !== n) { inp.value = String(c); toast(`${label}: use ${range}. Set to ${c}${opts.unit ? " " + opts.unit : ""}.`, "info"); }
+      s[name] = c * scale;
+      patch({ [name]: s[name] });
+    });
     return h("label", { class: "row" }, h("span", { class: "grow" }, label), inp, opts.unit && h("span", { class: "muted" }, opts.unit),
       h("button", {
         class: "link", "aria-label": `Reset ${label} to default`, onclick: async () => {
@@ -449,7 +462,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const st = await call<any>("storage");
       const d = st.data ?? {};
       return [
-        num("retentionHours", "Keep change history for", { min: 1, max: 24 * 90, unit: "hours" }),
+        num("retentionHours", "Keep change history for", { min: 1, max: 168, unit: "hours" }),
         num("storageBudgetBytes", "Storage budget", { min: 0.1, max: 200, step: 0.1, scale: 1024 ** 3, unit: "GB" }),
         check("adaptiveLowSpace", "Shrink automatically when the disk is low"),
         h("label", { class: "field" }, "Never record these folders",
@@ -566,7 +579,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             weeklyMeter(a, "Weekly"),
             a.kind !== "ApiKey" && a.weeklyReset && h("span", { class: "muted small" }, `resets ${new Date(a.weeklyReset).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`),
             a.kind !== "ApiKey" && h("span", { class: "muted small" }, `5h ${a.fiveHourPct != null ? Math.round(a.fiveHourPct) + "%" : "—"}`),
-            h("span", { class: "muted small" }, a.usageAt ? `updated ${relTime(a.usageAt)}${a.usageStale ? " (stale)" : ""}` : "no reading yet")),
+            h("span", { class: "muted small" }, a.usageAt ? `Updated ${relTime(a.usageAt)}${a.usageStale ? " (old)" : ""}` : "No reading yet")),
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { dlg.remove(); await call("accounts.switch", { accountId: a.id }); } }, "Switch to"),
             a.kind !== "ApiKey" && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast) }, a.email ? "Sign in again…" : "Sign in…"),
@@ -608,7 +621,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   };
   const show = async (name: string) => {
     clear(nav);
-    for (const k of Object.keys(sections)) nav.appendChild(h("button", { class: k === name ? "on" : "", onclick: () => show(k) }, k));
+    for (const k of Object.keys(sections)) nav.appendChild(h("button", { class: k === name ? "on" : "", "aria-current": k === name ? "page" : undefined, onclick: () => show(k) }, k));
     clear(pane);
     pane.append(h("h3", null, name), ...(await sections[name]()).filter(Boolean));
   };
@@ -627,7 +640,8 @@ export function shortcutSheet(): Node {
     ["Enter", "Send or queue the message (composer)"], ["Shift+Enter", "New line in the composer"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T", "Open or start a session"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Middle-click a tab", "Close it"], ["Right-click a tab", "Tab menu"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
+    ["Ctrl+K", "Search sessions"], ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
+    ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
 }

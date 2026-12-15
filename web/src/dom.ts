@@ -134,14 +134,15 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: nu
     menu.style.top = `${r.bottom + m.height > innerHeight ? Math.max(4, r.top - m.height) : r.bottom + 2}px`;
     menu.style.left = `${Math.max(4, Math.min(innerWidth - m.width - 4, r.right - m.width))}px`;
   }
-  anchor.setAttribute("aria-expanded", "true");
+  const tracks = anchor.getAttribute("role") !== "combobox";
+  if (tracks) anchor.setAttribute("aria-expanded", "true");
   items[0]?.focus();
   const off = (ev: MouseEvent) => {
     if (openMenuEl !== menu) { document.removeEventListener("mousedown", off, true); return; }
     if (!menu.contains(ev.target as Node) && ev.target !== anchor) { closeMenu(); document.removeEventListener("mousedown", off, true); }
   };
   setTimeout(() => document.addEventListener("mousedown", off, true));
-  new MutationObserver((_, obs) => { if (!menu.isConnected) { anchor.setAttribute("aria-expanded", "false"); obs.disconnect(); } }).observe(document.body, { childList: true });
+  new MutationObserver((_, obs) => { if (!menu.isConnected) { if (tracks) anchor.setAttribute("aria-expanded", "false"); obs.disconnect(); } }).observe(document.body, { childList: true });
 }
 
 export function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {

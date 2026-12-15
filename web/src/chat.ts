@@ -676,7 +676,8 @@ export class ChatView {
     if (card.dataset.state === "open" && this.askId !== requestId && this.askId !== null) card.dataset.state = "closed";
     card.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button:not(.link), input").forEach((b) => (b.disabled = !open || !this.isController));
     const outcome = card.querySelector(".ask-outcome");
-    if (outcome) outcome.textContent = ({ allowed: "Allowed", denied: "Declined", withdrawn: "Claude withdrew this question", closed: "No longer waiting" } as Record<string, string>)[card.dataset.state ?? ""]
+    const question = card.dataset.tool === "AskUserQuestion";
+    if (outcome) outcome.textContent = ({ allowed: question ? "Answered" : "Allowed", denied: question ? "Skipped" : "Denied", withdrawn: "Claude withdrew this question", closed: "No longer waiting" } as Record<string, string>)[card.dataset.state ?? ""]
       ?? (open && !this.isController ? "Take control of this tab to answer" : "");
   }
 }

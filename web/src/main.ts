@@ -175,7 +175,7 @@ function renderHeader() {
       u.providerBlock.manual ? "Provider refused · paused" : `Provider asked to wait${u.providerBlock.retryAt ? ` · retry ${localTime(u.providerBlock.retryAt)}` : ""}`,
       u.providerBlock.manual && h("button", { class: "link", onclick: () => act("provider.recheck") }, " Recheck")));
     header.append(h("span", { class: "muted small", title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
-      u.observedAt ? (u.stale ? `stale · read ${relTime(u.observedAt)}` : `read ${relTime(u.observedAt)}`) : "no reading yet"));
+      u.observedAt ? (u.stale ? `Old · updated ${relTime(u.observedAt)}` : `Updated ${relTime(u.observedAt)}`) : "No reading yet"));
     const t = activeTab();
     if (t?.context != null) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
   }
@@ -186,11 +186,10 @@ function renderHeader() {
       h("span", { class: "acc-dot", style: { background: o.color } }), `${o.alias}: ${o.running} running${o.waiting ? ` · ${o.waiting} waiting` : ""}${o.attention ? ` · ${o.attention} need you` : ""}`,
       o.weeklyPct != null && h("span", { class: "muted" }, `· week ${Math.round(o.weeklyPct)}%`)));
   const isDark = document.documentElement.dataset.theme !== "light";
-  const chosenTheme = S.settings?.theme ?? "system";
   header.append(
-    ...(chosenTheme === "dark" || chosenTheme === "light" ? [h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
-      onclick: () => call("settings.update", { patch: { theme: isDark ? "light" : "dark" } }) }, isDark ? "☀" : "☾")] : []),
-    h("button", { class: "icon-btn", dataset: { fk: "search" }, title: "Search sessions (Ctrl+K)", "aria-label": "Search sessions", onclick: () => openFinder(S, toast, focusActive) }, "⌕"),
+    h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
+      onclick: () => act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }) }, isDark ? "☀" : "☾"),
+    h("button", { class: "icon-btn", dataset: { fk: "search" }, title: "Search sessions (Ctrl+K)", "aria-label": "Search sessions", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "⌕"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
 }
@@ -279,14 +278,14 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", "aria-label": `Close tab ${t.number}`, onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabsBar.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "Open or start a session (Ctrl+T)", "aria-label": "Open or start a session", onclick: () => openFinder(S, toast, focusActive) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "Open or start a session (Ctrl+T)", "aria-label": "Open or start a session", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "+"));
   tabsBar.ondblclick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
     if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
     const t = S.tabs.find((x: any) => "tab-" + x.viewId === el.dataset.fk);
     if (t) renameTab(el, t);
   };
-  tabsBar.onauxclick = (e: MouseEvent) => { if (e.button === 1 && e.target === tabsBar) openFinder(S, toast, focusActive); };
+  tabsBar.onauxclick = (e: MouseEvent) => { if (e.button === 1 && e.target === tabsBar) openFinder(S, toast, focusActive, toastAction); };
 }
 
 async function activate(viewId: string) {
@@ -528,7 +527,7 @@ function localCommand(viewId: string, text: string): boolean {
       case "config": case "settings": openSettings(S, toast); break;
       case "accounts": case "logout": case "status": openSettings(S, toast, "Accounts"); break;
       case "permissions": document.querySelector<HTMLElement>(`[data-fk="mode-${t.viewId}"]`)?.click(); break;
-      case "resume": case "continue": openFinder(S, toast, focusActive); break;
+      case "resume": case "continue": openFinder(S, toast, focusActive, toastAction); break;
       case "diff": case "changes": void toggleLive(t); break;
     }
     return true;
@@ -559,6 +558,7 @@ function openModelPicker(t: any) {
     list.append(h("button", { class: "model-opt" + (o.value === current ? " on" : ""), role: "radio", "aria-checked": String(o.value === current), onclick: () => pick(o.value) },
       h("b", null, o.name), o.desc && h("small", null, o.desc)));
   const custom = h("input", { type: "text", placeholder: "Or type a model name", "aria-label": "Model name" }) as HTMLInputElement;
+  custom.addEventListener("keydown", (e) => { if (e.key === "Enter" && custom.value.trim()) { e.preventDefault(); pick(custom.value.trim()); } });
   dlg = modal("Model for this session", h("div", { class: "model-picker" },
     models.length === 0 && h("p", { class: "muted small" }, "The list appears once Claude Code has started in this tab."),
     list,
@@ -573,6 +573,11 @@ async function toggleLive(t: any) {
 
 function tabMenuItems(t: any): MenuEntry[] {
   const waitTargets = S.tabs.filter((x: any) => x.missionId !== t.missionId);
+  const subMenu = (entries: MenuEntry[]) => {
+    const more = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`);
+    const a = more && more.offsetParent !== null && more.matches(":focus") ? more : document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`) ?? more;
+    if (a) requestAnimationFrame(() => openMenu(a, entries));
+  };
   return [
     { label: "New session here", onClick: () => act("newSession", { folder: t.fullPath, priority: "Normal" }) },
     { label: "Live changes window  F12", onClick: () => toggleLive(t) },
@@ -581,10 +586,10 @@ function tabMenuItems(t: any): MenuEntry[] {
     { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     "sep",
-    { heading: "Priority" },
-    ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
-    waitTargets.length > 0 && { heading: "Wait for another tab to finish" },
-    ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
+    { label: "Priority…", detail: t.priority, onClick: () => subMenu([{ heading: "Priority" },
+      ...["Critical", "Normal", "Low"].map((x) => ({ label: x, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) }))]) },
+    waitTargets.length > 0 && { label: "Wait for another tab…", onClick: () => subMenu([{ heading: "Wait for another tab to finish" },
+      ...waitTargets.map((x: any) => ({ label: `Tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) }))]) },
     "sep",
     { label: "Handover…", onClick: () => openHandover(S, t, toast) },
     { label: "Transfer ownership…", onClick: () => openTransfer(S, t, toast) },
@@ -845,7 +850,7 @@ function renderWork() {
     work.appendChild(h("div", { class: "empty-work" },
       h("h2", null, "No open sessions"),
       h("p", null, "Open a recent session or start a new one in a project folder."),
-      h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive) }, "Open or start a session  ·  Ctrl+T"),
+      h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Open or start a session  ·  Ctrl+T"),
       h("div", { class: "muted small" }, h("button", { class: "link", onclick: () => modal("Keyboard shortcuts", shortcutSheet()) }, "Keyboard shortcuts"))));
     return;
   }
@@ -982,7 +987,7 @@ function noticeAction(n: any, anchor?: HTMLElement) {
           h("button", { class: "primary", onclick: async () => { const r = await act("restore.recover", { journalId: arg, finish: true }); if (r.ok) { toast(r.message ?? "Finished", "success"); d.remove(); } } }, "Finish restore"))));
       break;
     }
-    case "finder": openFinder(S, toast, focusActive); break;
+    case "finder": openFinder(S, toast, focusActive, toastAction); break;
     case "usage-decision": closeDrawer(); break;
     case "settings": openSettings(S, toast, arg === "components" ? "Components" : arg === "storage" ? "History" : undefined); break;
     case "accounts": openSettings(S, toast, "Accounts"); break;
@@ -1147,7 +1152,7 @@ on("flushDrafts", async (m) => {
 });
 
 on("command", (m) => {
-  if (m.name === "finder") openFinder(S, toast, focusActive);
+  if (m.name === "finder") openFinder(S, toast, focusActive, toastAction);
   else if (m.name === "settings") openSettings(S, toast);
   else if (m.name === "activity") toggleDrawer();
   else if (m.name === "exiting") { document.body.append(h("div", { class: "exiting" }, "Stopping sessions safely…")); }
@@ -1163,7 +1168,10 @@ window.addEventListener("keydown", (e) => {
     if (!drawer.classList.contains("hidden")) { closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }
     const t = activeTab();
     const p = t ? panes.get(t.viewId) : null;
-    if (!e.defaultPrevented && t && p && !document.querySelector(".ctx-menu") && t.role !== "Mirror" && (t.runState === "Busy" || t.runState === "AwaitingInput")
+    const ae = document.activeElement as HTMLElement | null;
+    const ownEsc = !!document.querySelector(".cm-tooltip-autocomplete") || !!document.querySelector(".sel-bar:not([hidden])")
+      || (!!ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT"));
+    if (!e.defaultPrevented && !ownEsc && t && p && !document.querySelector(".ctx-menu") && t.role !== "Mirror" && (t.runState === "Busy" || t.runState === "AwaitingInput")
       && (p.root.contains(document.activeElement) || document.activeElement === document.body)) {
       e.preventDefault();
       act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId });
@@ -1181,7 +1189,7 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
-  else if (k === "t" || k === "k") { openFinder(S, toast, focusActive); e.preventDefault(); }
+  else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, toastAction); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }
   else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && idx >= 0 && (e.target as HTMLElement)?.closest?.(".tabs")) {
     const to = idx + (e.key === "ArrowLeft" ? -1 : 1);
