@@ -13,9 +13,15 @@ const label = 'Windows offline suite'
 const git = (...args) => run('git', args)
 const gh = (...args) => run('gh', args)
 const api = path => JSON.parse(gh('api', path))
-const ps = file => run('powershell.exe', ['-NoProfile','-ExecutionPolicy','Bypass','-File',file], {stdio:'inherit'})
+const ps = file => run('powershell.exe', ['-NoProfile','-ExecutionPolicy','Bypass','-File',file], {stdio:'inherit',env:windowsModules(process.env)})
 const hash = data => createHash('sha256').update(data).digest('hex')
 const check = (ok, message) => { if (!ok) throw Error(message) }
+
+export function windowsModules(env) {
+  const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PSMODULEPATH'))
+  clean.PSModulePath = join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','Modules')
+  return clean
+}
 
 function run(program, args, options = {}) {
   const result = spawnSync(program, args, {encoding:'utf8', timeout:120000, ...options})
@@ -57,10 +63,18 @@ function startRunner(source, sha) {
   run(exe, ['run'], {...opts,timeout:35*60*1000})
 }
 
+export function needsRunner(job, started) {
+  return !started && ['pending','queued','requested','in_progress'].includes(job.status)
+}
+
 async function ci({source, sha}) {
   const base = 'repos/' + source.full_name + '/actions/'
   const runs = () => api(base + 'workflows/ci.yml/runs?branch=main&head_sha=' + sha).workflow_runs.find(r => trustedRun(r,sha,source.id))
   let job = runs()
+  for (let i=0; !job && i<4; i++) {
+    await wait(3000)
+    job = runs()
+  }
   if (!job || (job.status === 'completed' && job.conclusion !== 'success')) {
     gh('workflow','run','ci.yml','-R',source.full_name,'--ref','main')
     const previous = job?.id
@@ -75,7 +89,7 @@ async function ci({source, sha}) {
   let started = false
   const deadline = Date.now() + 38*60*1000
   while (job.status !== 'completed' && Date.now() < deadline) {
-    if (!started && job.status === 'queued') {
+    if (needsRunner(job,started)) {
       const jobs = api(base + 'runs/' + job.id + '/jobs').jobs
       if (jobs.length) {
         check(jobs.length === 1 && jobs[0].name === label && jobs[0].labels.includes('agents-to-tabs-' + sha) && jobs[0].labels.includes('self-hosted'), 'Unexpected runner request')

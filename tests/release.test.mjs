@@ -1,6 +1,21 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {repositories, trustedRun, distribute} from '../build/official.mjs'
+import {repositories, trustedRun, distribute, needsRunner, windowsModules} from '../build/official.mjs'
+
+test('pending workflows can have queued jobs and only one runner starts', () => {
+  for (const status of ['pending','queued','in_progress','requested']) {
+    assert.ok(needsRunner({status},false))
+    assert.ok(!needsRunner({status},true))
+  }
+  assert.ok(!needsRunner({status:'completed'},false))
+})
+
+test('Windows signing uses the native module path even under PowerShell Core', () => {
+  const env = windowsModules({SystemRoot:'Windows',PSMODULEPATH:'Core',other:'keep'})
+  assert.equal(env.other,'keep')
+  assert.equal(env.PSMODULEPATH,undefined)
+  assert.match(env.PSModulePath,/WindowsPowerShell[\\/]v1\.0[\\/]Modules$/)
+})
 
 test('only the private source can receive git pushes', () => {
   const source = {id:1496388528,private:true,visibility:'private',clone_url:'source'}

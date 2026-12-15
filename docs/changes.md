@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Handle pending GitHub workflows with queued jobs and isolate Windows signature checks from PowerShell Core module paths.
 - Automate commit-specific self-hosted CI, verified MSI-only publication to the downloads repository and anonymous SHA-256 verification in build.cmd.
 
 ## [v26.12.1517.0] - 2026-12-15
