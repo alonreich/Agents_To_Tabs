@@ -153,11 +153,19 @@ main.work { flex: 1; min-height: 0; position: relative; display: flex; }
 .titlerow { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .m-title { font-size: 16px; font-style: italic; font-weight: 600; cursor: text; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-title-edit { max-width: 420px; font-size: 15px; }
-.state-label { font-size: 12px; padding: 1px 8px; border-radius: 9px; border: 1px solid var(--line); }
-.state-label.busy { border-color: var(--info); color: var(--info); }
-.state-label.needs { border-color: var(--warn); color: var(--warn); }
-.state-label.held { border-color: var(--warn); color: var(--warn); border-style: dashed; }
-.state-label.done { border-color: var(--ok); color: var(--ok); }
+.state-label { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.state-label::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.state-label.busy { color: var(--info); }
+.state-label.busy::before { animation: state-pulse 1.4s ease-in-out infinite; }
+.state-label.needs { color: var(--warn); font-weight: 600; }
+.state-label.held { color: var(--warn); }
+.state-label.done { color: var(--ok); }
+@keyframes state-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .state-label.busy::before { animation: none; } }
+.split-btn { display: inline-flex; }
+.split-btn > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-btn > .split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid color-mix(in srgb, var(--line) 80%, transparent); min-width: 24px; padding: 0 6px; }
+.btn-short { display: none; }
 .activity { color: var(--muted); font-size: 12px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wait { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 select.prio.critical { border-color: var(--bad); color: var(--bad); font-weight: 600; }
@@ -199,6 +207,10 @@ select.mode.restricted { border-color: var(--info); }
 .c-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
 .c-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .c-stat { font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.c-toggle { width: 24px; min-width: 24px; height: 24px; padding: 0; margin-left: -4px; }
+.c-count { white-space: nowrap; }
+.change.c-sub { padding-left: 30px; font-size: 12.5px; background: color-mix(in srgb, var(--bg3) 40%, transparent); }
+.change.c-sub .c-path { color: var(--muted); }
 .add { color: var(--ok); } .del { color: var(--bad); }
 .peers:not(:empty) { padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .peers-head { display: flex; justify-content: space-between; }
@@ -341,7 +353,7 @@ button.acc-switch:hover:not(:disabled) { background: var(--bg3); }
 .state-label, .tr-left .activity, .tr-left .wait { flex: none; }
 .tr-left .activity { flex: 0 1 auto; min-width: 0; max-width: 40%; }
 .tr-left .wait { flex: 0 1 auto; min-width: 0; max-width: 30%; }
-.state-label { font-size: 11px; padding: 0 8px; line-height: 18px; }
+.state-label { font-size: 11.5px; line-height: 18px; }
 select.prio.critical { background: transparent; }
 select.mode.turbo { background: var(--danger); color: #fff; }
 
@@ -733,6 +745,6 @@ button.composer-more { border-radius: 6px !important; width: auto; height: 28px;
 body.narrow .side:not(.peek), body.narrow .splitter-v { display: none; }
 body.narrow .side.peek { position: absolute; right: 0; top: 0; bottom: 0; width: min(380px, 92%) !important; max-width: none; z-index: 20; box-shadow: -8px 0 24px #00000055; border-left: 1px solid var(--line); }
 .changes-peek[aria-expanded="true"] { background: var(--bg3); }
-@media (max-width: 1000px) { header.top .u-updated { display: none; } body.narrow .live-btn .btn-word { display: none; } }
+@media (max-width: 1000px) { header.top .u-updated { display: none; } body.narrow .tr-right .btn-word { display: none; } body.narrow .tr-right .btn-short { display: inline; } }
 .fr-line1 .fr-mynote { flex: 0 1 auto; min-width: 0; font-weight: 400; }
 body.narrow .tr-right { flex: none; flex-wrap: nowrap; }

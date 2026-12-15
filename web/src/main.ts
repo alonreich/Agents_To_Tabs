@@ -174,8 +174,8 @@ function renderHeader() {
     if (u.providerBlock) header.append(h("span", { class: "hold needs", role: "status", title: u.providerBlock.text },
       u.providerBlock.manual ? "Provider refused · paused" : `Provider asked to wait${u.providerBlock.retryAt ? ` · retry ${localTime(u.providerBlock.retryAt)}` : ""}`,
       u.providerBlock.manual && h("button", { class: "link", onclick: () => act("provider.recheck") }, " Recheck")));
-    header.append(h("span", { class: "muted small u-updated", title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
-      u.observedAt ? (u.stale ? `Old · updated ${relTime(u.observedAt)}` : `Updated ${relTime(u.observedAt)}`) : "No reading yet"));
+    if (!u.observedAt || u.stale) header.append(h("span", { class: `small u-updated ${u.stale ? "warn-text" : "muted"}`, title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
+      u.observedAt ? `⚠ usage from ${relTime(u.observedAt)}` : "No reading yet"));
     const t = activeTab();
     if (t?.context != null) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
   }
@@ -214,6 +214,14 @@ function stateClass(t: any) {
   if (t.holds?.length) return "held";
   if (t.status !== "Open") return "done";
   return "idle";
+}
+
+function isStarting(t: any) { return !!(t.runId && !t.identityVerified && !t.identityProblem); }
+
+function tabStatus(t: any): { cls: string; word: string | null } {
+  const cls = stateClass(t);
+  if (isStarting(t) && cls !== "needs") return { cls: "busy", word: "Starting…" };
+  return { cls, word: TAB_WORD[cls] ?? null };
 }
 
 const PROJECT_COLORS = ["#6aa5ec", "#6cc28f", "#e3a35a", "#b39ddb", "#5fc4c9", "#e57d9a", "#c9b458", "#8fa3c4"];
@@ -285,7 +293,7 @@ function renderTabs() {
       h("span", { class: "t-num" }, String(t.number)),
       h("span", { class: "t-text" },
         hasTitle(t) && h("span", { class: "t-title" }, t.title),
-        TAB_WORD[stateClass(t)] ? h("span", { class: `t-label t-word ${stateClass(t)}` }, TAB_WORD[stateClass(t)]) : h("span", { class: "t-label" }, ltr(t.label))),
+        tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word) : h("span", { class: "t-label" }, ltr(t.label))),
       t.turbo && h("span", { class: "badge turbo", title: "Turbo: no permission prompts" }, "TURBO"),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
       t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
@@ -461,6 +469,48 @@ function drag(handle: HTMLElement, move: (d: number) => void, end: () => void, a
 }
 
 const CHANGE_PAGE = 200;
+const expandedFiles = new Map<string, Set<string>>();
+
+function groupChanges(list: any[]): { key: string; items: any[] }[] {
+  const out: { key: string; items: any[] }[] = [];
+  const byKey = new Map<string, { key: string; items: any[] }>();
+  for (const c of list) {
+    if (c.kind === "gap" || !c.path) { out.push({ key: "gap:" + c.id, items: [c] }); continue; }
+    const key = "f:" + c.path.toLowerCase();
+    let g = byKey.get(key);
+    if (!g) { g = { key, items: [] }; byKey.set(key, g); out.push(g); }
+    g.items.push(c);
+  }
+  return out;
+}
+
+function changeTime(at: string) {
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return today ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function changeRow(p: Pane, t: any, c: any, sum: { added: number; removed: number; reviewed: boolean } | null) {
+  const label = c.kind === "gap" ? "History gap" : c.kind === "rename" ? `${c.oldPath} → ${c.path}` : c.path;
+  const reviewed = sum ? sum.reviewed : c.reviewed;
+  return h("div", {
+    class: `change ${c.attribution} ${reviewed ? "reviewed" : ""}`, tabindex: 0, title: `${c.path}\n${c.evidence ?? ""}\n${new Date(c.at).toLocaleString()}`,
+    role: "button",
+    onclick: () => c.kind !== "gap" && openChange(c.id, c.missionId ?? t.missionId),
+    onkeydown: (e: KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && c.kind !== "gap" && e.target === e.currentTarget) { e.preventDefault(); openChange(c.id, c.missionId ?? t.missionId); } },
+  },
+    h("span", { class: "c-time" }, changeTime(c.at)),
+    h("span", { class: "c-path" }, h("bdi", null, label)),
+    c.kind === "create" && h("span", { class: "badge ok" }, "new"),
+    c.kind === "delete" && h("span", { class: "badge bad" }, "deleted"),
+    c.kind === "restore" && h("span", { class: "badge" }, "restored"),
+    c.attribution === "possible" && h("span", { class: "badge warn", title: "Changed while this session was active, but not confirmed as its edit" }, "possible"),
+    c.attribution === "unknown" && h("span", { class: "badge", title: "Found by a scan; author unknown" }, "found"),
+    c.attribution === "external" && h("span", { class: "badge", title: "Changed while no session of this app was running here" }, "outside"),
+    c.kind === "gap" && h("span", { class: "badge warn", title: c.evidence ?? "Changes in this period could not be recorded" }, "not recorded"),
+    p.changeScope === "project" && c.tab && h("span", { class: "badge" }, `tab ${c.tab}`),
+    h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${sum ? sum.added : c.added}`), " ", h("span", { class: "del" }, `−${sum ? sum.removed : c.removed}`)));
+}
 const changeCache = new Map<string, { key: string; items: any[]; more: boolean }>();
 
 async function loadChanges(p: Pane, older = false) {
@@ -493,25 +543,31 @@ async function loadChanges(p: Pane, older = false) {
   clear(p.changes);
   const list = st.items.slice().sort((a: any, b: any) => b.id - a.id);
   if (list.length === 0) { p.changes.appendChild(h("div", { class: "empty" }, "No changes recorded yet.")); return; }
-  for (const c of list) {
-    const label = c.kind === "gap" ? "History gap" : c.kind === "rename" ? `${c.oldPath} → ${c.path}` : c.path;
-    p.changes.appendChild(h("div", {
-      class: `change ${c.attribution} ${c.reviewed ? "reviewed" : ""}`, tabindex: 0, title: `${c.path}\n${c.evidence ?? ""}\n${new Date(c.at).toLocaleString()}`,
-      role: "button",
-      onclick: () => c.kind !== "gap" && openChange(c.id, c.missionId ?? t.missionId),
-      onkeydown: (e: KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && c.kind !== "gap") { e.preventDefault(); openChange(c.id, c.missionId ?? t.missionId); } },
-    },
-      h("span", { class: "c-time" }, new Date(c.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
-      h("span", { class: "c-path" }, h("bdi", null, label)),
-      c.kind === "create" && h("span", { class: "badge ok" }, "new"),
-      c.kind === "delete" && h("span", { class: "badge bad" }, "deleted"),
-      c.kind === "restore" && h("span", { class: "badge" }, "restored"),
-      c.attribution === "possible" && h("span", { class: "badge warn", title: "Changed while this session was active, but not confirmed as its edit" }, "possible"),
-      c.attribution === "unknown" && h("span", { class: "badge", title: "Found by a scan; author unknown" }, "found"),
-      c.attribution === "external" && h("span", { class: "badge", title: "Changed while no session of this app was running here" }, "outside"),
-      c.kind === "gap" && h("span", { class: "badge warn", title: c.evidence ?? "Changes in this period could not be recorded" }, "not recorded"),
-      p.changeScope === "project" && c.tab && h("span", { class: "badge" }, `tab ${c.tab}`),
-      h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${c.added}`), " ", h("span", { class: "del" }, `−${c.removed}`))));
+  const groups = groupChanges(list);
+  const open = expandedFiles.get(p.viewId) ?? new Set<string>();
+  expandedFiles.set(p.viewId, open);
+  for (const g of groups) {
+    const c = g.items[0];
+    const many = g.items.length > 1;
+    const isOpen = many && open.has(g.key);
+    const added = g.items.reduce((n: number, x: any) => n + (x.added ?? 0), 0);
+    const removed = g.items.reduce((n: number, x: any) => n + (x.removed ?? 0), 0);
+    const row = changeRow(p, t, c, { added, removed, reviewed: g.items.every((x: any) => x.reviewed) });
+    if (many) {
+      row.classList.add("c-group");
+      row.setAttribute("aria-expanded", String(isOpen));
+      row.insertBefore(h("button", {
+        class: "icon c-toggle", "aria-label": `${isOpen ? "Hide" : "Show"} the ${g.items.length} edits of ${c.path}`, title: isOpen ? "Hide each edit" : "Show each edit",
+        onclick: (e: MouseEvent) => { e.stopPropagation(); if (open.has(g.key)) open.delete(g.key); else open.add(g.key); loadChanges(p); },
+      }, isOpen ? "▾" : "▸"), row.firstChild);
+      row.insertBefore(h("span", { class: "badge c-count", title: "Edits to this file, newest opens first" }, plural(g.items.length, "edit")), row.querySelector(".c-stat"));
+    }
+    p.changes.appendChild(row);
+    if (isOpen) for (const x of g.items) {
+      const sub = changeRow(p, t, x, null);
+      sub.classList.add("c-sub");
+      p.changes.appendChild(sub);
+    }
   }
   if (st.more) p.changes.appendChild(h("button", { class: "link more-changes", onclick: () => loadChanges(p, true) }, "Show older changes"));
   p.changes.scrollTop = scroll > 0 ? scroll + (p.changes.scrollHeight - anchorHeight) : 0;
@@ -695,8 +751,9 @@ function renderTitle(p: Pane, t: any) {
 
 function renderTitleRow(p: Pane, t: any) {
   clear(p.title);
-  const starting = !!(t.runId && !t.identityVerified && !t.identityProblem);
-  const stateText = starting ? "Starting…" : t.state;
+  const starting = isStarting(t);
+  const status = tabStatus(t);
+  const stateText = status.word ?? t.state;
   const stateTip = starting ? (t.hooks ? "Waiting for Claude Code to confirm the conversation. Nothing is sent until it does." : "Waiting for Claude Code to report in.") : t.state;
   const modeTips: Record<string, string> = {
     Restricted: "Claude asks every time",
@@ -712,7 +769,7 @@ function renderTitleRow(p: Pane, t: any) {
       label: x, detail: modeTips[x], checked: x === t.mode,
       onClick: async () => { if (x === t.mode) return; if (x === "Turbo" && !(await confirmTurbo())) return; act("mode", { missionId: t.missionId, mode: x, viewId: t.viewId }); },
     }))),
-  }, `${t.mode} ▾`);
+  }, "🛡 ", h("span", { class: "btn-word" }, `${t.mode} mode`), h("span", { class: "btn-short" }, t.mode), " ▾");
   const others = S.tabs.filter((x: any) => x.missionId !== t.missionId && x.projectId === t.projectId);
   const busy = t.runState === "Busy";
   const multiView = S.tabs.some((x: any) => x.missionId === t.missionId && x.viewId !== t.viewId);
@@ -722,7 +779,7 @@ function renderTitleRow(p: Pane, t: any) {
   }, "More ▾");
   put(p.title,
     h("div", { class: "tr-left" },
-      h("span", { class: `state-label ${starting ? "busy" : stateClass(t)}`, title: stateTip, role: "status" }, stateText),
+      h("span", { class: `state-label ${status.cls}`, title: stateTip, role: "status" }, stateText),
       noteChip(t),
       h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(t.fullPath)),
       t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
@@ -731,20 +788,35 @@ function renderTitleRow(p: Pane, t: any) {
       t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
     h("div", { class: "tr-right" },
     narrowLayout() && h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
-      onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${changeCache.get(p.viewId)!.items.length})` : ""}`),
-    h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes")),
+      onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
+    h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
     mode,
     mirror ? h("button", { class: "warn", dataset: { fk: "take-" + t.viewId }, onclick: () => act("takeControl", { viewId: t.viewId }) }, "Take control")
       : multiView && h("span", { class: "badge ok", title: "This view controls the session" }, "In control"),
-    busy && !mirror && h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId }), title: "Interrupt the current turn (Esc)" }, "Stop"),
-    busy && !mirror && h("button", { dataset: { fk: "stopedit-" + t.viewId }, onclick: async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } }, title: "Interrupt and write a correction" }, "Stop & Edit"),
+    busy && !mirror && stopButton(p, t),
     t.status !== "Open" && h("button", { dataset: { fk: "reopen-" + t.viewId }, disabled: mirror, onclick: () => act("reopenMission", { missionId: t.missionId, viewId: t.viewId }) }, "Reopen"),
     more));
 }
 
+function stopButton(p: Pane, t: any) {
+  const stop = () => act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId });
+  const stopEdit = async () => { const r = await act("stop", { missionId: t.missionId, edit: true, viewId: t.viewId }); if (r.ok) { await p.editor.load(r.resultId ?? undefined); p.editor.focus(); } };
+  return h("span", { class: "split-btn", role: "group", "aria-label": "Stop" },
+    h("button", { dataset: { fk: "stop-" + t.viewId }, onclick: stop, title: "Interrupt the current turn (Esc)" }, "Stop"),
+    h("button", {
+      class: "split-arrow", dataset: { fk: "stopmenu-" + t.viewId }, "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": "More ways to stop", title: "More ways to stop",
+      onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, [
+        { label: "Stop", detail: "interrupt the current turn (Esc)", onClick: stop },
+        { label: "Stop and correct my message", detail: "interrupt, then edit what you asked; waiting messages stay paused", onClick: stopEdit },
+      ]),
+    }, "▾"));
+}
+
 function renderHolds(p: Pane, t: any) {
   clear(p.holds);
+  const usageBanner = !!(S.usage?.needsDecision?.length || S.usage?.exhausted);
   for (const hd of t.holds) {
+    if (usageBanner && String(hd.kind).startsWith("usage")) continue;
     p.holds.append(h("span", { class: `hold ${hd.kind}` }, hd.text,
       hd.kind === "review" && h("button", { class: "link", onclick: () => act("clearReview", { missionId: t.missionId }) }, " Clear"),
       hd.kind === "manual-pause" && h("button", { class: "link", onclick: () => act("resumeQueue", { missionId: t.missionId, viewId: t.viewId }) }, " Resume"),

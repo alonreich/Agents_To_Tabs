@@ -4,6 +4,9 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+### UI/UX audit 4
+- `main.ts`: `groupChanges`/`changeRow`/`changeTime` (changes grouped per file, expandable, `expandedFiles`), `tabStatus`/`isStarting` shared by tabs and title row, `stopButton` split button replaces Stop + Stop & Edit (`data-fk` `stop-`, `stopmenu-`), mode button label `🛡 <mode> mode`, `.btn-short` labels for `body.narrow`, usage holds skipped while the usage banner shows, `u-updated` only when stale/missing. `dialogs.ts`: Backup and reset → Storage, Notepad++ path → Components, Sessions empty text. `styles.css`: dot-style `.state-label`, `.split-btn`, `.c-toggle`/`.c-sub`. Renderer checks UXR1–UXR7, UX8.
+
 ### Session notes and UI/UX audit 3
 - `Mission.UserNote` + `Coordinator.SetNote` (trim, newlines folded, `NoteMaxLength` 280, `note` in `MissionMutations`/`RequestSchema`), snapshot `note`, `FinderResult.UserNote` (searched with the title); host `note`, `attention` (`Attention.cs`, FlashWindowEx) and `dictate` (`Dictation.cs`, SendInput Win+H). UI: tab state words, need-you chip, note chip/editor (Ctrl+Shift+N), Complete moved to More, *Advanced ›* submenu (details, live, rescan), narrow `body.narrow` changes overlay, queue/composer/header wording, account Remove as link, richer start screen. Tests: `SessionNoteTests`, renderer checks UXN1–UXN7.
 

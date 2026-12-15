@@ -6,6 +6,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 ## [Unreleased]
 
 ### New
+- Calmer, clearer screen: the changes list shows each file once (click ▸ to see every edit), one Stop button with a menu, the permission button says "Project mode", tabs and the session header show the same status, no repeated "paused" messages, and usage times only show when they are old. Backup and Notepad++ settings moved to Storage and Components.
 - Leave yourself a short note on each session (type it, or click 🎤 and speak it). You see it at the top of the session, on the tab and in the Sessions list, so you always know where you were.
 - Easier to follow: tabs say when they need you, are working or are paused; the taskbar flashes when a session needs you; fewer, clearer buttons; the changes panel folds away in small windows.
 

@@ -263,7 +263,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   const render = () => {
     clear(results);
     const v = visible();
-    if (v.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Start one in a project folder above."));
+    if (v.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Click + New session… to start one."));
     v.slice(0, shown).forEach((it, i) => results.appendChild(row(it, i)));
     markSel();
     foot.textContent = `${plural(v.length, "session")}, newest first · right-click a session for more` + (unverified > 0 ? ` · ${unverified} started by a different sign-in` : "");
@@ -606,18 +606,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           }),
           h("div", null, "Start with Windows", h("div", { class: "muted small" }, "Opens the app every time you sign in to Windows."))),
         check("startMinimized", "Start hidden when Windows starts", startsWithWindows ? "The app starts in the tray instead of opening a window." : "Turn on Start with Windows first.", { disabled: !startsWithWindows }),
-        h("div", { class: "row" }, h("span", { class: "grow" }, "Notepad++ (optional)", h("div", { class: "muted small" }, s.notepadPlusPlusPath ?? "Found automatically. Used to edit drafts in Notepad++.")),
-          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } } }, "Choose…"),
-          s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } } }, "Find automatically")),
         h("details", { class: "advanced" }, h("summary", null, "Advanced"),
           num("staggerSeconds", "Wait between session starts", { min: 0, max: 60, unit: "s", help: "Gives each session a moment to start, so they don't all reach Claude at the same time." }),
           num("maxConcurrentStarts", "Sessions starting at once", { min: 1, max: 10, help: "How many sessions may start at the same moment." })),
-        h("h3", null, "Backup and reset"),
-        h("p", { class: "muted small" }, "A backup holds your settings only: no accounts, keys, sessions or history."),
-        h("div", { class: "actions start" },
-          h("button", { dataset: { fk: "export" }, onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
-          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
-          h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")),
       ];
     },
     Usage: () => {
@@ -682,6 +673,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             h("span", { class: p.protected ? "badge" : "badge ok" }, p.protected ? "kept" : "removable"), h("span", null, " ", bytes(p.bytes)))))),
         d.limit != null && d.protectedBytes > d.limit && h("p", { class: "warn-text" }, "Kept data alone is larger than the limit. It holds current work, sign-ins or unfinished restores and is never removed automatically."),
         h("p", { class: "muted small" }, "History, checkpoints, usage readings and handover backups are removed after the time above, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed."),
+        h("h3", null, "Backup and reset"),
+        h("p", { class: "muted small" }, "A backup holds your settings only: no accounts, keys, sessions or history."),
+        h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "export" }, onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
+          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
+          h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")),
         h("section", { class: "danger-zone", "aria-label": "Danger zone" },
           h("h3", null, "Danger zone"),
           h("p", { class: "muted" }, `App data lives in ${dd.root ?? d.root ?? ""}. Removing it never touches your project files or your regular Claude Code login.`),
@@ -738,7 +735,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("button", { onclick: () => call("openExternal", { url: "https://nodejs.org/" }) }, "nodejs.org")) : undefined),
         line("npm", c.npm, !!c.npm),
         line("Git", c.git, !!c.git),
-        line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp),
+        line("Notepad++ (optional)", s.notepadPlusPlusPath ?? c.notepadpp ?? "Used to edit drafts in Notepad++", !!(s.notepadPlusPlusPath || c.notepadpp), h("span", { class: "row" },
+          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } } }, "Choose…"),
+          s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } } }, "Find automatically"))),
         h("h3", null, "Claude Code"),
         ...(c.claudeInstalls ?? []).map((i: any) => h("label", { class: "row" },
           h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); } }),
