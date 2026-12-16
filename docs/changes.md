@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1617.0] - 2026-12-16
 - Separate account and model usage windows, deduplicate grants, guard merges and restores, consolidate removal confirmation, and cover settings failures, focus, shortcuts and theme updates in offline Edge.
 
 ## [v26.12.1615.0] - 2026-12-16

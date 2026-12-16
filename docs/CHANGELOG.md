@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1617.0] - 2026-12-16
 - See five-hour and weekly usage for each account, choose temporary tool access, and keep edits safe while comparing drafts or restoring files.
 
 ## [v26.12.1615.0] - 2026-12-16
