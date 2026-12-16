@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1615.0] - 2026-12-16
 - Session delete: `Coordinator.DeleteSession` (replaces `RemoveFromList`, used by `finder.remove` and `archive`) hides the session, stores a `PendingSessionDelete` (`session-delete` doc) and commits after `SessionUndoWindow` (10 s), at exit and at the next start; `UndoSessionDelete` (`session.undoDelete`) restores it. `CommitSessionDelete` removes the mission, queue, drafts, cards, checkpoints, dependencies, workspace views and memo, then `ClaudeSessionFiles.Delete` wipes the session's Claude Code files (GUID-validated, config-root bound) and its `history.jsonl` lines. `Reopen`/`OpenMission` refuse pending deletes. UI: no archived filter or Removed sessions link; card shows `accountAlias`; `sessionUndo` toast with Ctrl+Z (`pendingUndo.ctrlZ`).
 - Turbo: `AppSettings.TurboRiskAccepted` (host-only, consent setting) via `risk.accept`; `SetMode`/`settings.update` refuse Turbo with `needsWaiver` until accepted; `SetMode` remembers every mode as `DefaultMode`; `NewSession` falls back to Project without the waiver; `startSession` no longer asks; `turboWaiver`/`riskWaiver` in dialogs.ts.
 - Updates: `UpdateCheck` (Core) + `UpdateProbe` (App, startup when `CheckUpdates`), snapshot `updates`, requests `updates.check|skip|dismiss|install|setAuto`; `SkippedVersions`; `SetAutoUpdateCheck(off)` needs `acceptRisk`. `ConsentSettings` are excluded from export/import.

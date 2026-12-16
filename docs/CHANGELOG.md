@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1615.0] - 2026-12-16
 - Deleting a session (right-click in Sessions, or More › Advanced › Delete session) now really deletes it, including Claude Code's own files for it. Press Ctrl+Z within 10 seconds to undo. Sessions no longer has a Removed sessions list.
 - Session cards show the account nickname instead of the email, so it is never cut off. The start screen button is now *Resume session*.
 - New sessions use the mode you picked last, with no Turbo popup. The first time you switch a session to Turbo, a one-time risk waiver asks you to accept the risks.
