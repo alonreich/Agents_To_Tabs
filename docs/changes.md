@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1620.0] - 2026-12-16
 - Restore identity-bound usage for display and query Claude Code through prompt-free control requests with refresh status, expiry checks and precise percentages. Separate failed usage checks from rejected logins and add account-specific recovery.
 
 ## [v26.12.1617.0] - 2026-12-16

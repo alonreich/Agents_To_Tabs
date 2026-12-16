@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1620.0] - 2026-12-16
 - See saved five-hour and weekly usage after reopening the app and refresh both limits without sending a message. Sign-in warnings now include a way to reconnect.
 
 ## [v26.12.1617.0] - 2026-12-16
