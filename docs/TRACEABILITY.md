@@ -35,7 +35,8 @@ Use the [verification legend](CAPABILITIES.md#verification-scope). The [offline 
 | Q35 | V / I | Both checkboxes honored in code; return path tested for the default combination. |
 | Q36 | V | Cycle refusal and release on completion tests; suggestions shown. |
 | Q37 | P | Permanent Mark Complete; automatic completion verification not implemented. |
-| Q38 | V / I | Folder/network/MCP grants enforced by policy (tests); per-project access dialog (More › Folder & website access). |
+| Q38 | V / I | Folder/network/MCP grants enforced by policy (tests); per-project access dialog (More › Project access). |
+| UI review | V / I | Offline Edge checks cover access, manual merges, restore, settings, focus, shortcuts, themes and account usage. HeadlessTests covers account windows. R2Tests checks duplicate grants. |
 | Q39, Q42, Q43 | V | Policy tests: quiet deny with short agent message, direction heuristics, Turbo bell notices. |
 | Q40, Q41 | I | Turbo = `bypassPermissions`, session-only (reset on process exit); default setting. |
 | Q44, Q45 | V | Git compound commands allowed without extra notifications. |

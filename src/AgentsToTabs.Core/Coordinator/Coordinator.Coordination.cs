@@ -322,6 +322,10 @@ public sealed partial class Coordinator
             g.RunIds = g.Scope == "session" ? Runs.Values.Where(r => r.ProjectId == projectId && r.Live).Select(r => r.RunId).ToList() : [];
             g.UsedBy = null;
             g.UsedRunId = null;
+            if (p.Grants.Any(x => x.Kind == g.Kind && x.Target.Equals(g.Target, StringComparison.OrdinalIgnoreCase)
+                && x.Write == g.Write && x.Direction == g.Direction && x.Scope == g.Scope && x.UsedBy is null
+                && !GrantLifetime.Expired(x, Now, RunLive) && g.RunIds.All(x.RunIds.Contains)))
+                return OpResult.Fail("This access is already granted.");
             p.Grants.Add(g);
             SaveProject(p);
         }

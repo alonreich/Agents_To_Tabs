@@ -1,3 +1,13 @@
+let lastHostTheme = "";
+export function applyWindowTheme(S: any) {
+  const theme = S?.settings?.theme ?? "system";
+  const dark = theme === "dark" || theme === "contrast" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const applied = theme === "contrast" ? "contrast" : dark ? "dark" : "light";
+  document.documentElement.dataset.theme = applied;
+  if (applied !== lastHostTheme) { lastHostTheme = applied; send("theme", { theme: applied }); }
+  document.documentElement.classList.toggle("reduced-motion", !!S?.settings?.reducedMotion);
+}
+
 export interface Res<T = any> {
   ok: boolean;
   error?: string | null;

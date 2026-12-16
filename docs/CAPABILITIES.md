@@ -31,7 +31,7 @@ Historical v0.1.0 baseline (individual checks below can use later versions): Win
 
 ## Known limitations
 
-- Folder / website / MCP **grants** are managed per project (tab › More › *Folder & website access*). Folder grants reach a running Claude process only after it restarts (`--add-dir`).
+- Folder / website / MCP **grants** are managed per project (tab › More › *Project access*). Folder grants reach a running Claude process only after it restarts (`--add-dir`).
 - Undo sets cover one prompt or the whole session; renamed files must be restored one by one. Prompt grouping needs Claude Code's `prompt_id` (falls back to the queue item).
 - App data removal: selected categories immediately (Settings › Storage (Danger zone)); *everything* is deleted after Exit (native confirmation shows the exact folder). Uninstall alone preserves data.
 - Component installation: Claude Code (visible npm install) and Node.js LTS (visible `winget install OpenJS.NodeJS.LTS`, may ask for elevation).

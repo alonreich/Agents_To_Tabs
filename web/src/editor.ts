@@ -671,7 +671,13 @@ export class PromptEditor {
     const result = h("textarea", { class: "mono", rows: 10, "aria-label": "Result that will be kept" }) as HTMLTextAreaElement;
     let manual = false;
     const refresh = () => { if (!manual) result.value = parts.length ? combine() : mine; };
-    result.addEventListener("input", () => { manual = true; });
+    const setManual = (value: boolean) => {
+      manual = value;
+      for (const row of partRows) (row as HTMLFieldSetElement).disabled = manual;
+      automatic.hidden = !manual || !parts.length;
+    };
+    const automatic = h("button", { class: "link", hidden: true, onclick: () => confirmLeave(() => { setManual(false); refresh(); }) }, "Resume version choices and discard edits…");
+    result.addEventListener("input", () => setManual(true));
     const partRows = parts.map((p, i) => h("fieldset", { class: "conflict-part" },
       h("legend", null, `Part ${i + 1}`),
       h("div", { class: "row split-boxes" },
@@ -686,14 +692,14 @@ export class PromptEditor {
       dlg.remove(); this.draft = null; await this.load();
     };
     const stale = h("div", { class: "banner warn hidden" }, "Notepad++ saved again while you were comparing. ",
-      h("button", { class: "link", onclick: () => { dlg.remove(); this.resolveConflict(); } }, "Compare again"), " (your typed result above is kept until you do).");
+      h("button", { class: "link", onclick: () => { const restart = () => { dlg.remove(); this.resolveConflict(); }; if (manual) confirmLeave(restart); else restart(); } }, "Compare again"), " (your typed result above is kept until you do).");
     const dlg = modal("Two versions of this draft", h("div", null,
       h("p", null, "The draft changed here and in Notepad++. Nothing was sent. Both versions are kept in the draft history whatever you choose."),
       !info?.hasBase && h("p", { class: "muted small" }, "The last shared version is not known, so every difference is shown as a choice."),
       stale,
       h("div", { class: "row split-boxes" }, box("Workspace version", mine), box("Notepad++ version", theirs)),
       ...partRows,
-      h("strong", null, parts.length ? "Result (updates as you choose; you can also edit it)" : "Result (edit by hand)"), result,
+      h("strong", null, parts.length ? "Result (typing pauses version choices)" : "Result (edit by hand)"), result, automatic,
       h("div", { class: "actions" },
         h("button", { onclick: () => keep(mine) }, "Keep workspace version"),
         h("button", { onclick: () => keep(theirs) }, "Keep Notepad++ version"),
@@ -789,7 +795,7 @@ function confirmLeave(onDiscard: () => void) {
       h("button", { class: "danger", onclick: () => { dlg.remove(); onDiscard(); } }, "Discard text"))));
 }
 
-export function modal(title: string, body: Node, opts: { wide?: boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
+export function modal(title: string, body: Node, opts: { wide?: boolean; busy?: () => boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
   const opener = document.activeElement as HTMLElement | null;
   const openerKey = opener?.dataset?.fk;
   const close = () => {
@@ -799,6 +805,7 @@ export function modal(title: string, body: Node, opts: { wide?: boolean; onClose
     opts.onClose?.();
   };
   const requestClose = (fromBackdrop = false) => {
+    if (opts.busy?.()) return;
     if (!opts.dirty?.()) { close(); return; }
     if (!fromBackdrop) confirmLeave(close);
   };

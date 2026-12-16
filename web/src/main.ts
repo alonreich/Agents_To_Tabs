@@ -1,9 +1,9 @@
-import { call, on, send, setViewResolver } from "./bridge";
+import { applyWindowTheme, call, on, send, setViewResolver } from "./bridge";
 import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDismiss, showToast, plural } from "./dom";
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
-import { openSignIn, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, updatesWaiver, shortcutSheet, accountWho, weeklyMeter, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, updatesWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -88,25 +88,18 @@ const ltr = (s: string) => "\u200E" + s + "\u200E";
 
 const activeTab = () => S?.tabs?.find((t: any) => t.viewId === activeViewId) ?? null;
 
-let lastHostTheme = "";
-function applyTheme() {
-  const theme = S?.settings?.theme ?? "system";
-  const dark = theme === "dark" || theme === "contrast" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-  const applied = theme === "contrast" ? "contrast" : dark ? "dark" : "light";
-  document.documentElement.dataset.theme = applied;
-  if (applied !== lastHostTheme) { lastHostTheme = applied; send("theme", { theme: applied }); }
-  document.documentElement.classList.toggle("reduced-motion", !!S?.settings?.reducedMotion);
-}
+function applyTheme() { applyWindowTheme(S); }
 
 function usageBar(label: string, pct: number | null | undefined, band: string, reset: string | null | undefined, title: string, seenAt?: string | null) {
   const v = pct ?? null;
+  if (reset && Date.parse(reset) <= Date.now()) reset = null;
   const seen = seenAt ? `, reading from ${new Date(seenAt).toLocaleTimeString()}` : "";
-  const spoken = `${title}: ${v === null ? "no reading yet" : `${Math.round(v)}% used`}${seen}${reset ? `, resets ${new Date(reset).toLocaleString()}` : ""}`;
+  const spoken = `${title}: ${v === null ? "no reading yet" : `${usagePercent(v)}% used`}${seen}${reset ? `, resets ${new Date(reset).toLocaleString()}` : ""}`;
   title = spoken;
-  return h("div", { class: `usage ${band}`, title, tabindex: 0, role: "meter", "aria-label": spoken, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": v === null ? undefined : Math.round(v), "aria-valuetext": spoken },
+  return h("div", { class: `usage ${band}`, title, tabindex: 0, role: "meter", "aria-label": spoken, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": v === null ? undefined : usagePercent(v), "aria-valuetext": spoken },
     h("span", { class: "u-label" }, label),
     h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
-    h("span", { class: "u-val" }, v === null ? "—" : `${Math.round(v)}%`),
+    h("span", { class: "u-val" }, v === null ? "—" : `${usagePercent(v)}%${oldReading(seenAt) ? " (old)" : ""}`),
     reset && h("span", { class: "u-reset", title: `Resets ${new Date(reset).toLocaleString()}` }, `resets ${label === "5h" ? until(reset) : localTime(reset)}`));
 }
 
@@ -144,8 +137,8 @@ function openAccMenu(anchor: HTMLElement) {
       h("span", { class: "acc-alias" }, a.alias, a.id === S.activeAccountId && h("span", { class: "muted small" }, "  ✓ active"),
         a.attention > 0 && h("span", { class: "badge warn", style: { marginLeft: "6px" } }, `${a.attention} need you`)),
       h("span", { class: "acc-email" }, accountWho(a))),
-    weeklyMeter(a));
-  accMenu = h("div", { class: "acc-menu", role: "menu", onkeydown: accMenuKeys, style: { position: "fixed", top: `${r.bottom + 6}px`, left: `${r.left}px` } },
+    accountMeters(a));
+  accMenu = h("div", { class: "acc-menu", role: "menu", onkeydown: accMenuKeys, style: { position: "fixed", "--available": `calc(100vw - ${r.left + 6}px)`, top: `${r.bottom + 6}px`, left: `${r.left}px` } },
     ...S.accounts.map(item),
     h("div", { class: "sep" }),
     h("button", { class: "menu-btn", role: "menuitem", onclick: () => { closeAccMenu(); openAddAccount(S, toast); } }, "+ Add account…"),
@@ -176,7 +169,7 @@ function accountSwitcher() {
 const USAGE_SHOW_AT = 70;
 
 function usageCalm(u: any) {
-  return u.fiveHourPct != null && u.weeklyPct != null && u.fiveHourPct < USAGE_SHOW_AT && u.weeklyPct < USAGE_SHOW_AT && !u.stale && !u.exhausted && !u.needsDecision?.length;
+  return u.fiveHourPct != null && u.weeklyPct != null && u.fiveHourPct < USAGE_SHOW_AT && u.weeklyPct < USAGE_SHOW_AT && !oldReading(u.fiveHourAt) && !oldReading(u.weeklyAt) && !u.stale && !u.exhausted && !u.needsDecision?.length;
 }
 
 function renderHeader() {
@@ -194,8 +187,8 @@ function renderHeader() {
         h("span", { class: "u-val" }, `${money(c.session)} tab · ${money(c.workspace)} ${c.days ?? 7}d`)));
     }
     else if (usageCalm(u)) {
-      const okText = `Usage is fine. 5-hour window: ${Math.round(u.fiveHourPct ?? 0)}% used${u.fiveHourReset ? `, resets ${new Date(u.fiveHourReset).toLocaleString()}` : ""}. Week: ${Math.round(u.weeklyPct ?? 0)}% used${u.weeklyReset ? `, resets ${new Date(u.weeklyReset).toLocaleString()}` : ""}. Bars appear from ${USAGE_SHOW_AT}%.`;
-      header.append(h("span", { class: "usage-ok", tabindex: 0, role: "img", dataset: { fk: "usage-ok" }, title: okText, "aria-label": okText }, h("span", { class: "dot ok", "aria-hidden": "true" }), "Usage OK"));
+      const okText = `Usage is fine. 5-hour window: ${usagePercent(u.fiveHourPct ?? 0)}% used${u.fiveHourReset ? `, resets ${new Date(u.fiveHourReset).toLocaleString()}` : ""}. Week: ${usagePercent(u.weeklyPct ?? 0)}% used${u.weeklyReset ? `, resets ${new Date(u.weeklyReset).toLocaleString()}` : ""}. Bars appear from ${USAGE_SHOW_AT}%.`;
+      header.append(h("span", { class: "usage-ok", tabindex: 0, role: "img", dataset: { fk: "usage-ok" }, title: okText, "aria-label": okText }, h("span", { class: "dot ok", "aria-hidden": "true" }), `Usage OK · 5h ${usagePercent(u.fiveHourPct)}% · Week ${usagePercent(u.weeklyPct)}%`));
     }
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
@@ -218,7 +211,8 @@ function renderHeader() {
   for (const o of others)
     header.append(h("button", { class: "other", title: `${o.alias} — ${accountWho(o)}\nActivity in another account (details stay private until you switch)`, onclick: () => act("accounts.switch", { accountId: o.id }) },
       h("span", { class: "acc-dot", style: { background: o.color } }), `${o.alias}: ${o.running} running${o.waiting ? ` · ${o.waiting} waiting` : ""}${o.attention ? ` · ${o.attention} need you` : ""}`,
-      o.weeklyPct != null && h("span", { class: "muted" }, `· week ${Math.round(o.weeklyPct)}%`)));
+      o.fiveHourPct != null && h("span", { class: "muted" }, `· 5h ${usagePercent(o.fiveHourPct)}%`),
+      o.weeklyPct != null && h("span", { class: "muted" }, `· week ${usagePercent(o.weeklyPct)}%`)));
   const isDark = document.documentElement.dataset.theme !== "light";
   header.append(
     h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
@@ -747,7 +741,7 @@ function tabMenuItems(t: any): MenuEntry[] {
     audioNotes() && { label: t.note ? "Edit my text note…" : "Write a text note…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
-    { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
+    { label: `Project access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
     { label: "Save checkpoint…", key: "Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
       ? { label: "Mark complete", detail: "the work is checked and finished", onClick: () => completeMission(t) }
@@ -1626,7 +1620,7 @@ window.addEventListener("keydown", (e) => {
     }
   }
   if (e.altKey && !ctrl && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); return; }
-  if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo?.ctrlZ) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); e.stopPropagation(); return; }
+  if (!e.defaultPrevented && !(e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable=true]") && ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo?.ctrlZ) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); e.stopPropagation(); return; }
   if (document.querySelector(".modal-backdrop")) {
     if (ctrl && (e.key === "Tab" || /^[1-9wtk]$/i.test(e.key) || (e.shiftKey && e.key.toLowerCase() === "s"))) { e.preventDefault(); e.stopPropagation(); }
     return;
@@ -1638,7 +1632,7 @@ window.addEventListener("keydown", (e) => {
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
   else if (k === "n" && e.shiftKey) { if (activeViewId) noteShortcut(activeViewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
-  else if (k === "n" && !e.altKey && activeTab()) { e.preventDefault(); void startSession(S, toast, focusActive, activeTab().fullPath); }
+  else if (k === "n" && !e.altKey) { e.preventDefault(); void startSession(S, toast, focusActive, activeTab()?.fullPath); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, sessionUndo); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }
   else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.target as HTMLElement)?.closest?.(".tab")) {

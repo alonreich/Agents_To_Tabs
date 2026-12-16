@@ -154,17 +154,45 @@ export function aliasEditor(a: any, toast: Toast): HTMLElement {
   return wrap;
 }
 
-export function weeklyMeter(a: any, label = "Week") {
-  if (a.kind === "ApiKey")
-    return h("span", { class: "mini", title: "API usage is billed per request" }, h("span", { class: "u-label" }, "Spend"), h("span", { class: "u-val" }, a.costUsd != null ? `$${Number(a.costUsd).toFixed(2)}` : "—"));
-  const v = a.weeklyPct ?? null;
-  const tip = v === null ? "No weekly reading yet (appears after the first reply in a session of this account)"
-    : `Weekly allowance ${Math.round(v)}% used${a.weeklyReset ? ` · resets ${new Date(a.weeklyReset).toLocaleString()}` : ""}${a.usageStale ? " · reading is old" : ""}`;
-  return h("span", { class: `mini ${a.bandW ?? ""}`, title: tip },
-    h("span", { class: "u-label" }, label),
-    h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
-    h("span", { class: "u-val" }, v === null ? "—" : `${Math.round(v)}%`));
+export function usagePercent(value: number) {
+  return Math.min(value < 100 ? 99.9 : 100, Math.round(value * 10) / 10);
 }
+
+export function oldReading(at?: string | null) {
+  return !!at && Date.now() - Date.parse(at) > 300000;
+}
+
+export function accountMeters(a: any, detailed = false) {
+  const box = h("div", { class: "account-meters", dataset: { usageAccount: a.id, detailed: String(detailed) } });
+  if (a.kind === "ApiKey") {
+    box.append(h("span", { class: "mini", title: "API usage is billed per request" }, "Spend ", a.costUsd != null ? `$${Number(a.costUsd).toFixed(2)}` : "—"));
+    return box;
+  }
+  const meter = (label: string, pct: number | null, reset: string, seen: string, band: string) => {
+    const expired = reset && Date.parse(reset) <= Date.now();
+    const v = expired ? null : pct;
+    const old = seen ? oldReading(seen) : a.usageStale;
+    const status = v == null ? expired ? "Awaiting new reading" : "No reading yet" : `${usagePercent(v)}% used${old ? " (old)" : ""}`;
+    const detail = [!expired && reset && "Resets " + new Date(reset).toLocaleString(), seen && "Read " + relTime(seen)].filter(Boolean).join(" · ");
+    const title = [label, status, detail].filter(Boolean).join(" · ");
+    box.append(h("div", { class: "row", title },
+      h("span", { class: `mini ${v == null ? "" : band ?? ""}`, role: "img", "aria-label": title },
+        h("span", { class: "u-label" }, label),
+        h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
+        h("span", { class: "u-val" }, v == null && !detailed ? "—" : status)),
+      detailed && detail && h("span", { class: "muted small" }, detail)));
+  };
+  meter("5h", a.fiveHourPct, a.fiveHourReset, a.fiveHourAt, a.band5);
+  meter("Weekly", a.weeklyPct, a.weeklyReset, a.weeklyAt, a.bandW);
+  return box;
+}
+
+on("state", ({ data }) => {
+  for (const box of document.querySelectorAll<HTMLElement>("[data-usage-account]")) {
+    const account = data.accounts?.find((a: any) => a.id === box.dataset.usageAccount);
+    if (account) box.replaceWith(accountMeters(account, box.dataset.detailed === "true"));
+  }
+});
 
 const summaries = new Map<string, Promise<string | null>>();
 function summaryFor(it: any): Promise<string | null> {
@@ -651,6 +679,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   };
   const rerender = (focus?: string) => show(current, focus);
 
+  const unavailable = (section: string, message: string) => [
+    h("div", { role: "alert" }, message, " ", h("button", { onclick: () => { search.value = ""; show(section); } }, "Retry")),
+  ];
   const sections: Record<string, () => Promise<Node[]> | Node[]> = {
     General: () => {
       const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
@@ -702,6 +733,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     ],
     Storage: async () => {
       const [st, ds] = await Promise.all([call<any>("storage"), call<any>("data.summary")]);
+      if (!st.ok || !st.data || !ds.ok || !ds.data) return unavailable("Storage", st.error || ds.error || "Storage information is unavailable.");
       const d = st.data ?? {};
       const dd = ds.data ?? {};
       const foldersId = nid("f");
@@ -711,10 +743,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       }) as HTMLTextAreaElement;
       folders.value = (s.excludePatterns ?? []).join("\n");
       const boxes: Record<string, HTMLInputElement> = {};
-      const labels: Record<string, string> = {};
       const opt = (key: string, label: string, detail: string) => {
         boxes[key] = h("input", { type: "checkbox" }) as HTMLInputElement;
-        labels[key] = label;
         return h("label", { class: "row check" }, boxes[key], h("div", null, h("strong", null, label), h("div", { class: "muted small" }, detail)));
       };
       const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off", "aria-label": "Type REMOVE to confirm" }) as HTMLInputElement;
@@ -762,26 +792,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             class: "danger", onclick: async () => {
               const categories = Object.keys(boxes).filter((k) => boxes[k].checked);
               if (!categories.length) { toast("Choose what to remove.", "failure"); return; }
-              const names = categories.map((k) => labels[k]);
-              const c = modal("Remove app data?", h("div", null,
-                h("p", null, "This deletes for good:"),
-                h("ul", null, ...names.map((n) => h("li", null, n))),
-                h("p", { class: "muted small" }, "Project files and sign-ins are not touched."),
-                h("div", { class: "actions" },
-                  h("button", { class: "primary", onclick: () => c.remove() }, "Cancel"),
-                  h("button", { class: "danger", onclick: async () => {
-                    c.remove();
-                    const x = await call("data.remove", { categories });
-                    toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
-                    if (x.ok) await rerender();
-                  } }, names.length === 1 ? `Remove ${names[0].toLowerCase()}` : `Remove ${names.length} items`))));
+              const x = await call("data.remove", { categories });
+              toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
+              if (x.ok) await rerender();
             },
           }, "Remove selected")),
           h("h4", null, "Remove everything"),
           h("p", { class: "muted" }, "Deletes all Agents To Tabs data when you choose Exit: settings, tabs, queues, drafts, history, and the separate sign-in profiles of added accounts (you would sign in again). The app itself stays installed; uninstall it from Windows Settings › Apps."),
           dd.fullRemovalScheduled
             ? h("div", { class: "row" }, h("span", { class: "grow error-text" }, "Scheduled: all app data will be removed when you choose Exit."),
-                h("button", { onclick: async () => { await call("data.removeAll", { on: false }); await rerender(); } }, "Cancel removal"))
+                h("button", { onclick: async () => { const r = await call("data.removeAll", { on: false }); if (!r.ok) toast(r.error ?? "Could not cancel removal.", "failure"); await rerender(); } }, "Cancel removal"))
             : h("div", { class: "row" }, confirmIn, h("button", {
                 class: "danger", onclick: async () => {
                   if (confirmIn.value.trim() !== "REMOVE") { toast("Type REMOVE to confirm.", "failure"); return; }
@@ -794,6 +814,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     },
     Components: async () => {
       const r = await call<any>("components");
+      if (!r.ok || !r.data) return unavailable("Components", r.error || "Could not check installed components.");
       const c = r.data ?? {};
       const picked = "Claude Code selected. Sessions you start from now on use it.";
       const line = (label: string, value: any, ok: boolean, action?: Node) => h("div", { class: "row" },
@@ -869,11 +890,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               h("button", { onclick: () => openSignIn(a, toast) }, "Sign in again…"))),
           a.sharesWith?.length > 0 && h("p", { class: "warn-text small" }, `Same sign-in as ${a.sharesWith.join(", ")}: they share one allowance, so usage limits pause both.`),
           a.billingScope === "unverified" && a.kind !== "ApiKey" && h("p", { class: "muted small" }, "Not yet known which allowance this profile uses. Do not count it as extra capacity until it is signed in and verified."),
-          h("div", { class: "quota" },
-            weeklyMeter(a, "Weekly"),
-            a.kind !== "ApiKey" && a.weeklyReset && h("span", { class: "muted small" }, `resets ${new Date(a.weeklyReset).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`),
-            a.kind !== "ApiKey" && h("span", { class: "muted small" }, `5h ${a.fiveHourPct != null ? Math.round(a.fiveHourPct) + "%" : "—"}`),
-            h("span", { class: "muted small" }, a.usageAt ? `Updated ${relTime(a.usageAt)}${a.usageStale ? " (old)" : ""}` : "No reading yet")),
+          h("div", { class: "quota" }, accountMeters(a, true)),
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { const r = await call("accounts.switch", { accountId: a.id }); if (r.ok) dlg.remove(); else toast(r.error ?? "Could not switch accounts. Try again.", "failure"); } }, `Use ${a.alias} now`),
             a.kind !== "ApiKey" && signedIn && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in again…"),
@@ -925,6 +942,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     lastSettingsSection = name;
     const nodes = (await sections[name]()).filter(Boolean);
     if (mine !== seq) return;
+    const fromNav = nav.contains(document.activeElement);
     clear(nav);
     for (const k of Object.keys(sections)) nav.appendChild(h("button", { class: k === name && !search.value ? "on" : "", "aria-current": k === name && !search.value ? "page" : undefined, onclick: () => { search.value = ""; show(k); } }, k));
     clear(pane);
@@ -934,7 +952,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     if (box) box.scrollTop = keepScroll;
     const target = focus ? pane.querySelector<HTMLElement>(focus) : null;
     if (target) target.focus({ preventScroll: true });
-    else if (hadFocus) head.focus({ preventScroll: true });
+    else if (hadFocus || fromNav) head.focus({ preventScroll: true });
   };
   const runSearch = debounce(async () => {
     const q = search.value.trim().toLowerCase();
@@ -944,7 +962,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     for (const k of Object.keys(sections)) {
       const items: Element[] = [];
       for (const n of (await sections[k]()).filter(Boolean) as Element[]) {
-        const parts = n instanceof HTMLDetailsElement ? [...n.children].filter((c) => c.tagName !== "SUMMARY") : n.matches?.("section.danger-zone") ? [...n.children] : [n];
+        const parts = n instanceof HTMLDetailsElement ? [...n.children].filter((c) => c.tagName !== "SUMMARY") : [n];
         for (const p of parts) if (!/^H[1-6]$/.test(p.tagName) && (p.textContent ?? "").toLowerCase().includes(q)) items.push(p);
       }
       if (items.length) found.push(h("h4", { class: "search-group" }, k, " ", h("button", { class: "link", onclick: () => { search.value = ""; show(k); } }, "Open")), ...items);
@@ -1113,7 +1131,7 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
     commitBtn.disabled = !!plan.blocked;
   };
   const destSel = h("select", { onchange: (e: any) => { dest = e.target.value || null; prepare(); } },
-    ...S.accounts.filter((a: any) => a.id !== S.activeAccountId).map((a: any) => h("option", { value: a.id, selected: a.id === dest }, `${a.alias} — ${accountWho(a)}${a.weeklyPct != null ? ` — week ${Math.round(a.weeklyPct)}%` : ""}`)),
+    ...S.accounts.filter((a: any) => a.id !== S.activeAccountId).map((a: any) => h("option", { value: a.id, selected: a.id === dest }, `${a.alias} — ${accountWho(a)}${a.weeklyPct != null ? ` — week ${usagePercent(a.weeklyPct)}%` : ""}`)),
     h("option", { value: "", selected: dest === null }, "Another AI (outside this app)"));
   commitBtn.onclick = async () => {
     if (!plan) return;
@@ -1197,21 +1215,26 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
   const body = h("div");
   const scopeSel = (allowOnce: boolean) => h("select", { "aria-label": "How long" },
     allowOnce && h("option", { value: "once" }, "Once (one action)"),
-    h("option", { value: "session", selected: true }, "This session (until Claude Code stops)"),
+    h("option", { value: "session", selected: true }, "Current project sessions"),
     h("option", { value: "tomorrow" }, "Until tomorrow (ends at midnight)"),
     h("option", { value: "persistent" }, "Always (this project)")) as HTMLSelectElement;
-  const add = async (args: Record<string, unknown>) => {
+  const granted = h("div");
+  const add = async (input: HTMLInputElement, args: Record<string, unknown>) => {
+    const section = input.closest("fieldset")!;
+    if (section.disabled) return;
+    section.disabled = true;
     const r = await call("grants.add", { projectId, ...args });
-    if (!r.ok) { toast(r.error ?? "Not added", "failure"); return false; }
-    if (r.message) toast(r.message, "info");
+    section.disabled = false;
+    if (!r.ok) { toast(r.error ?? "Not added", "failure"); input.focus(); return; }
+    input.value = "";
+    input.focus();
+    toast(r.message ?? "Access granted.", "success");
     setTimeout(render, 250);
-    return true;
   };
   const render = () => {
     const S = getS();
     const t = S.tabs.find((x: any) => x.projectId === projectId);
     if (!t) { dlg.remove(); return; }
-    clear(body);
     const now = Date.now();
     const label = (g: any) => g.kind === "folder" ? `Folder · ${g.write ? "read & write" : "read only"}`
       : g.kind === "network" ? `Website · ${g.direction === "send" ? "may send/upload" : "download only"}` : "Tool (MCP server)";
@@ -1223,6 +1246,8 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
         h("span", { class: "muted small", title: g.expires ? new Date(g.expires).toLocaleString() : "" }, g.until ?? ""),
         h("button", { class: "danger", onclick: async () => { const r = await call("grants.revoke", { projectId, grantId: g.id }); if (!r.ok) toast(r.error ?? "Not revoked", "failure"); setTimeout(render, 250); } }, "Revoke"));
     });
+    clear(granted).append(rows.length ? h("div", { class: "list" }, ...rows) : h("p", { class: "muted" }, "Nothing extra granted."));
+    if (body.childElementCount) return;
     const folderIn = h("input", { type: "text", placeholder: "C:\\path\\to\\folder", "aria-label": "Folder" }) as HTMLInputElement;
     const folderWrite = h("input", { type: "checkbox" }) as HTMLInputElement;
     const folderScope = scopeSel(false);
@@ -1230,30 +1255,31 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
     const hostDir = h("select", { "aria-label": "Direction" }, h("option", { value: "download" }, "Download only"), h("option", { value: "send" }, "May send / upload")) as HTMLSelectElement;
     const hostScope = scopeSel(true);
     const mcpIn = h("input", { type: "text", placeholder: "server name, e.g. github", "aria-label": "Tool server name" }) as HTMLInputElement;
+    const toolScope = scopeSel(true);
     put(body,
       h("p", { class: "muted" }, `Project: ${t.fullPath}. In Project mode Claude may only work inside this folder; anything below is also allowed. This is policy enforced by a hook, not an OS sandbox. Restricted mode still asks you every time; Turbo ignores these lists.`),
-      h("h3", null, "Granted"),
-      rows.length ? h("div", { class: "list" }, ...rows) : h("p", { class: "muted" }, "Nothing extra granted. Claude works only inside the project folder."),
-      h("h3", null, "Add a folder"),
+      h("p", { class: "muted small" }, "“Current project sessions” includes every running session in this project. If none are running, access lasts for the next session."),
+      h("h3", null, "Granted"), granted,
+      h("fieldset", { class: "grant-form" }, h("legend", null, "Add a folder"),
       h("div", { class: "row" }, folderIn,
         h("button", { onclick: async () => { const f = await call<string | null>("pickFolder"); if (f.ok && f.data) folderIn.value = f.data; } }, "Browse…")),
       h("div", { class: "row" }, h("label", { class: "row" }, folderWrite, "Allow writing"), h("span", { class: "grow" }), folderScope,
-        h("button", { class: "primary", onclick: () => { if (!folderIn.value.trim()) { toast("Choose a folder first.", "failure"); folderIn.focus(); return; } add({ kind: "folder", target: folderIn.value.trim(), write: folderWrite.checked, scope: folderScope.value }); } }, "Add folder")),
-      h("h3", null, "Allow a website or Git repository"),
+        h("button", { class: "primary", onclick: () => { if (!folderIn.value.trim()) { toast("Choose a folder first.", "failure"); folderIn.focus(); return; } add(folderIn, { kind: "folder", target: folderIn.value.trim(), write: folderWrite.checked, scope: folderScope.value }); } }, "Add folder"))),
+      h("fieldset", { class: "grant-form" }, h("legend", null, "Allow a website or Git repository"),
       h("div", { class: "row" }, hostIn, hostDir, hostScope,
         h("button", { class: "primary", onclick: () => {
           const raw = hostIn.value.trim().replace(/^[a-z+]+:\/\//i, "").replace(/^[^@/]+@/, "").replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase();
           const [hostPart, ...rest] = raw.replace(/^([^/:]+):(?!\d)/, "$1/").split("/");
           const host = hostPart.replace(/:\d+$/, "");
           if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) { toast("Enter a host name such as example.com, or a repository such as github.com/owner/repo", "failure"); return; }
-          add({ kind: "network", target: rest.length ? `${host}/${rest.join("/")}` : host, direction: hostDir.value, scope: hostScope.value });
-        } }, "Allow")),
+          add(hostIn, { kind: "network", target: rest.length ? `${host}/${rest.join("/")}` : host, direction: hostDir.value, scope: hostScope.value });
+        } }, "Allow"))),
       h("p", { class: "muted small" }, "Subdomains are included. Package registries are already allowed for downloads. Git may fetch from the project's own remotes; pushing needs \"May send / upload\" for that host or repository. Changing a Git remote always needs you."),
-      h("h3", null, "Allow a tool server (MCP)"),
-      h("div", { class: "row" }, mcpIn,
-        h("button", { class: "primary", onclick: () => { if (!mcpIn.value.trim()) { toast("Enter a tool server name, such as github.", "failure"); mcpIn.focus(); return; } add({ kind: "command", target: "mcp:" + mcpIn.value.trim(), scope: "persistent" }); } }, "Allow")));
+      h("fieldset", { class: "grant-form" }, h("legend", null, "Allow a tool server (MCP)"),
+      h("div", { class: "row" }, mcpIn, toolScope,
+        h("button", { class: "primary", onclick: () => { if (!mcpIn.value.trim()) { toast("Enter a tool server name, such as github.", "failure"); mcpIn.focus(); return; } add(mcpIn, { kind: "command", target: "mcp:" + mcpIn.value.trim(), scope: toolScope.value }); } }, "Allow"))));
   };
-  const dlg = modal("Folder, website and tool access", body, { wide: true });
+  const dlg = modal("Project access", body, { wide: true });
   render();
 }
 
@@ -1277,8 +1303,11 @@ export function saveCheckpoint(missionId: string, toast: Toast, viewId?: string,
 }
 
 export async function openRestoreSet(missionId: string, toast: Toast, done: () => void, viewId?: string) {
-  const sets = (await call<any>("restoreSets", { missionId })).data ?? { prompts: [], sessionFiles: 0, more: false, nextSkip: 0 };
-  let checkpoints: any[] = (await call<any[]>("checkpoint.list", { missionId })).data ?? [];
+  const [history, saved] = await Promise.all([call<any>("restoreSets", { missionId }), call<any[]>("checkpoint.list", { missionId })]);
+  let sets = history.data ?? { prompts: [] };
+  let checkpoints = saved.data ?? [];
+  let historyError = history.ok && history.data ? "" : history.error || "Could not load prompts.";
+  let checkpointError = saved.ok && saved.data ? "" : saved.error || "Could not load checkpoints.";
   type Sel = { kind: "prompt" | "all" | "checkpoint"; id: string | null };
   let sel: Sel = sets.prompts[0] ? { kind: "prompt", id: sets.prompts[0].promptId } : { kind: "all", id: null };
   const list = h("div", { class: "list" });
@@ -1289,23 +1318,41 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
   const choice = (k: Sel["kind"], id: string | null, title: string, meta: string, disabled = false) => h("label", { class: "choice" + (same(k, id) ? " on" : "") + (disabled ? " muted" : "") },
     h("input", { type: "radio", name: "set", checked: same(k, id), disabled, onchange: () => { sel = { kind: k, id }; renderList(); load(); } }),
     h("div", { class: "grow" }, h("strong", null, title), h("div", { class: "muted small" }, meta)));
-  const saveCp = () => saveCheckpoint(missionId, toast, viewId, async () => {
-    checkpoints = (await call<any[]>("checkpoint.list", { missionId })).data ?? [];
+  const refreshCheckpoints = async () => {
+    const r = await call<any[]>("checkpoint.list", { missionId });
+    checkpointError = r.ok && r.data ? "" : r.error || "Could not load checkpoints.";
+    if (r.ok && r.data) checkpoints = r.data;
     renderList();
-  });
+  };
+  const saveCp = () => saveCheckpoint(missionId, toast, viewId, refreshCheckpoints);
+  const retry = (message: string, action: () => void) => h("div", { role: "alert" }, message, " ", h("button", { onclick: action }, "Retry"));
   const renderList = () => {
     clear(list);
     list.appendChild(h("div", { class: "row" }, h("strong", { class: "grow" }, "Checkpoints"), h("button", { class: "link", onclick: saveCp }, "Save a checkpoint now")));
-    if (checkpoints.length === 0) list.appendChild(h("p", { class: "muted small" }, "No checkpoints yet."));
+    if (checkpointError) list.append(retry(checkpointError, refreshCheckpoints));
+    else if (checkpoints.length === 0) list.appendChild(h("p", { class: "muted small" }, "No checkpoints yet."));
     for (const c of checkpoints)
       list.appendChild(choice("checkpoint", c.id, c.name, c.expired ? `Expired · its saved versions are no longer kept (${new Date(c.expires).toLocaleString()})` : `${new Date(c.at).toLocaleString()} · ${plural(c.files.length, "file")}`, c.expired));
     list.appendChild(h("strong", null, "Prompts"));
+    if (historyError) {
+      list.append(retry(historyError, async () => {
+        const r = await call<any>("restoreSets", { missionId });
+        if (!r.ok || !r.data) { toast(r.error || historyError, "failure"); return; }
+        sets = r.data;
+        historyError = "";
+        if (sel.kind !== "checkpoint" && sets.prompts.length) sel = { kind: "prompt", id: sets.prompts[0].promptId };
+        renderList();
+        if (sel.kind !== "checkpoint") load();
+      }));
+      return;
+    }
+    if (!sets.prompts.length) list.append(h("p", { class: "muted" }, "No changes are linked to individual prompts yet."));
     for (const s of sets.prompts)
       list.appendChild(choice("prompt", s.promptId, s.preview ? `“${s.preview}”` : "Prompt without saved text",
         `${new Date(s.at).toLocaleString()} · ${plural(s.files, "file")} · +${s.added} −${s.removed}`));
     if (sets.more) list.appendChild(h("button", { class: "link", onclick: async () => {
       const next = (await call<any>("restoreSets", { missionId, skip: sets.nextSkip })).data;
-      if (!next) return;
+      if (!next) { toast("Could not load older prompts. Try again.", "failure"); return; }
       sets.prompts.push(...next.prompts);
       sets.more = next.more;
       sets.nextSkip = next.nextSkip;
@@ -1350,7 +1397,6 @@ export async function openRestoreSet(missionId: string, toast: Toast, done: () =
   };
   renderList();
   const dlg = modal("Undo changes", h("div", null,
-    sets.prompts.length === 0 && h("p", { class: "muted" }, "No changes are linked to individual prompts yet. You can still undo the whole session or use a checkpoint."),
     list, preview, h("div", { class: "actions" }, h("button", { onclick: () => dlg.remove() }, "Cancel"), applyBtn)), { wide: true });
-  load();
+  if (!historyError) load();
 }

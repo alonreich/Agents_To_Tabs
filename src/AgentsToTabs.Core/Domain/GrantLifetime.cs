@@ -50,7 +50,7 @@ public static class GrantLifetime
         {
             "persistent" => "always, for this project",
             "tomorrow" or "timed" => "until " + TimeZoneInfo.ConvertTime(g.Expires!.Value, zone).ToString("ddd d MMM HH:mm"),
-            "session" => g.RunIds.Count == 0 ? "for the next Claude Code session, until it ends" : "until the current Claude Code session ends",
+            "session" => g.RunIds.Count == 0 ? "for the next Claude Code session, until it ends" : "until each current project session ends",
             "once" => g.UsedBy is null ? "for one action" : "being used by one action",
             _ => "unknown",
         };

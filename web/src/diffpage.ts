@@ -1,4 +1,4 @@
-import { call, send, on } from "./bridge";
+import { applyWindowTheme, call, send, on } from "./bridge";
 import { h, clear, showToast, plural, changePreview, openMenu } from "./dom";
 import { modal } from "./editor";
 
@@ -202,13 +202,20 @@ async function restore(hunk: number | null, mode: "change" | "whole" | "lines" =
   if (!p) { toast(r.error ?? "The preview could not be prepared. Nothing was changed.", "failure"); return; }
   const title = mode === "whole" ? "Undo whole file" : mode === "lines" ? "Undo selected lines" : hunk === null ? "Undo change" : "Undo block";
   const preview = changePreview(p.lines ?? []);
+  let applying = false;
   const dlg = modal(title, h("div", null,
     h("p", null, p.canApply ? (p.reason ?? `This changes ${p.path} as shown. Later edits by others are kept${p.conflicts ? `, except ${p.conflicts} ${p.conflicts === 1 ? "conflicting block" : "conflicting blocks"}` : ""}.`) + " A recovery copy of the current file is stored first, and this restore can itself be undone from the timeline." : p.reason),
     preview,
     h("div", { class: "actions" },
       h("button", { onclick: () => dlg.remove() }, "Cancel"),
       p.canApply && h("button", {
-        class: "warn", onclick: async () => {
+        class: "warn", onclick: async (event: MouseEvent) => {
+          if (applying) return;
+          applying = true;
+          const button = event.currentTarget as HTMLButtonElement;
+          button.textContent = "Restoring…";
+          button.setAttribute("role", "status");
+          for (const b of dlg.querySelectorAll("button")) b.disabled = true;
           const x = await call<any>("restoreApply", { changeId: reviewedId, hunk, currentHash: p.currentHash, ...extra });
           dlg.remove();
           if (x.ok) {
@@ -219,7 +226,7 @@ async function restore(hunk: number | null, mode: "change" | "whole" | "lines" =
             toast(x.message ?? "Undone", "success");
           } else toast(x.error ?? "Not undone", "failure");
         },
-      }, title))), { wide: true });
+      }, title))), { wide: true, busy: () => applying });
 }
 
 window.addEventListener("keydown", (e) => {
@@ -231,12 +238,10 @@ window.addEventListener("keydown", (e) => {
 
 (async () => {
   const st = await call<any>("state");
-  const motion = (state: any) => document.documentElement.classList.toggle("reduced-motion", !!state?.settings?.reducedMotion);
-  motion(st.data);
-  on("state", (m) => motion(m.data));
-  const theme = st.data?.settings?.theme ?? "system";
-  document.documentElement.dataset.theme = theme === "contrast" ? "contrast" : theme === "light" || (theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark";
-  send("theme", { theme: document.documentElement.dataset.theme });
+  let state = st.data;
+  applyWindowTheme(state);
+  on("state", (m) => { state = m.data; applyWindowTheme(state); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyWindowTheme(state));
   if (live) await startLive();
   load();
 })();

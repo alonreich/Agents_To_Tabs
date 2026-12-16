@@ -303,6 +303,7 @@ public class R2Tests
         var pid = f.C.GetMission(m)!.ProjectId;
         Assert.False(Allowed(await f.C.HookForTests(run, Fetch("before"))));
         Assert.True(f.C.AddGrant(pid, new Grant { Kind = "network", Target = "example.com", Direction = "download", Scope = "once" }, a).Ok);
+        Assert.False(f.C.AddGrant(pid, new Grant { Kind = "network", Target = "EXAMPLE.COM", Direction = "download", Scope = "once" }, a).Ok);
         Assert.True(Allowed(await f.C.HookForTests(run, Fetch("op1"))));
         Assert.True(Allowed(await f.C.HookForTests(run, Fetch("op1"))));
         Assert.False(Allowed(await f.C.HookForTests(run, Fetch("op2"))));
@@ -310,6 +311,27 @@ public class R2Tests
         f.C.RunFor(m)!.Worker!.Kill();
         for (var i = 0; i < 50 && f.C.RunFor(m) is not null; i++) await Task.Delay(20);
         Assert.Empty(f.C.GetProject(pid)!.Grants);
+    }
+
+    [Fact]
+    public async Task ToolGrantCoversCurrentProjectRunsAndCanBeRevoked()
+    {
+        using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
+        f.C.DetectClaude();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var first = f.NewMission(a, f.ProjectA.Path);
+        var second = f.NewMission(a, f.ProjectA.Path);
+        var pid = f.C.GetMission(first)!.ProjectId;
+        Assert.True(f.C.StartRun(first, false).Ok);
+        Assert.True(f.C.StartRun(second, false).Ok);
+        Assert.True(f.C.AddGrant(pid, new Grant { Kind = "command", Target = "mcp:sample", Scope = "session" }, a).Ok);
+        var grant = Assert.Single(f.C.GetProject(pid)!.Grants);
+        Assert.Equal(2, grant.RunIds.Count);
+        Assert.Contains(f.C.RunFor(first)!.RunId, grant.RunIds);
+        Assert.Contains(f.C.RunFor(second)!.RunId, grant.RunIds);
+        Assert.True(f.C.RevokeGrant(pid, grant.Id, a).Ok);
+        Assert.Empty(f.C.GetProject(pid)!.Grants);
+        await f.C.ShutdownAsync();
     }
 
     [Fact]

@@ -174,8 +174,8 @@ public sealed partial class Coordinator
 
     internal static UsageObservation? UsageFromReply(string accountId, JsonElement reply, DateTimeOffset now)
     {
-        var five = FindWindow(reply, "five_hour", 0);
-        var week = FindWindow(reply, "seven_day", 0);
+        var five = FindWindow(reply, "five_hour", 0) ?? FindWindow(reply, "fiveHour", 0);
+        var week = FindWindow(reply, "seven_day", 0) ?? FindWindow(reply, "sevenDay", 0);
         if (five is null && week is null) return null;
         var obs = new UsageObservation { AccountId = accountId, ObservedAt = now, Source = "get_usage" };
         if (five is { } f) { obs.FiveHourPct = WindowPct(f); obs.FiveHourReset = WindowReset(f); }
@@ -266,7 +266,7 @@ public sealed partial class Coordinator
         var reset = Epoch(info, "resetsAt");
         var obs = new UsageObservation { AccountId = run.AccountId, ObservedAt = Now, Source = "stream", ProviderRefused = Str(info, "status") == "rejected" };
         if (kind == "five_hour") { obs.FiveHourPct = pct; obs.FiveHourReset = reset; }
-        else if (kind is "seven_day" or "seven_day_opus" or "seven_day_sonnet") { obs.WeeklyPct = pct; obs.WeeklyReset = reset; }
+        else if (kind == "seven_day") { obs.WeeklyPct = pct; obs.WeeklyReset = reset; }
         else if (!obs.ProviderRefused) return;
         RecordUsage(obs);
     }

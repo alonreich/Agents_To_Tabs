@@ -62,7 +62,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 ### Header and usage
 
 - The header has a *Sessions* text button instead of ⌕ and usage bars say *resets …*.
-- Below 70% on both (`usageCalm`, fresh reading, no decision) the bars are replaced by a green *Usage OK* dot whose tooltip has the numbers.
+- Below 70% on both (`usageCalm`, fresh reading, no decision) the bars are replaced by a green *Usage OK* dot with both percentages.
 - The reading time (`u-updated`) shows only when there is no reading or it is old (*⚠ usage from …*); the meters' tooltips always have it.
 - While the usage banner is shown, the per-tab `usage*` hold chips are hidden (the banner explains them).
 - Double-click a tab, F2 or More › Rename… renames the session (`rename`).
@@ -117,7 +117,9 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 ### Appearance and switching
 
 - Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button (always shown; it switches to light when dark or high contrast is showing, else to dark, and saves `system` when the target matches Windows). Add new colors as CSS variables in all three theme blocks.
-- Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and weekly meter. `accountWho()` and `weeklyMeter()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, weekly %/reset, 5-hour % and reading age.
+- Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and both subscription meters. `accountWho()` and `accountMeters()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, both percentages, reset times and separate reading ages.
+
+Project access offers temporary tool access and keeps unfinished entries during grant updates. Settings keeps removal controls together in search, with one host confirmation for selected categories. Failed storage, component and undo requests offer Retry. Manual merge edits pause automatic choices and require confirmation before replacement. Diff windows follow theme changes and block repeat restore submissions.
 
 ## Rendering model
 
@@ -127,9 +129,9 @@ See [BRIDGE](BRIDGE.md) for host messages, account scope and window permissions.
 
 ## Shortcuts
 
-- Up/Down in an empty message box recall prompts sent in this session; Tab or → uses the suggestion; Ctrl+Z right after a session delete undoes it
+- Up/Down in an empty message box recall prompts sent in this session; Tab or → uses the suggestion; Ctrl+Z outside editable fields right after a session delete undoes it
 - Enter send/queue by default (Ctrl+Enter always sends, Shift+Enter adds a line, Settings › Appearance can make Enter add a line), Ctrl+Shift+E expand/collapse message box, Ctrl+S save, F6 composer↔conversation
-- Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here, Ctrl+Plus/Minus/0 zooms or resets
+- Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here or opens the folder picker without a tab, Ctrl+Plus/Minus/0 zooms or resets
 - Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it
 - Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first)
 - Ctrl+Shift+S save a checkpoint, Ctrl+Shift+N start/save a memo or edit the text note according to the note setting, Alt+Z undo the last removal
@@ -148,7 +150,7 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 - Pass `dirty: () => boolean` when the dialog holds typed text: an outside click is then ignored and Esc/× asks "Discard your text?".
 - Esc calls the dialog's `requestClose`.
 - Action menus use `openMenu(anchor, entries)` from `dom.ts`, never a `<select>` (arrow keys on a closed select fire `change`).
-- The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Rename, Add/Edit my note, Model, Permission mode ›, Folder & website access, Save checkpoint, Mark complete (or Reopen), three short second menus (*Order and waiting ›*: priority, wait for another session by name, auto-resume; *Hand over and share ›*: handover, transfer, reclaim; *Advanced ›*: session details, live changes window, rescan, pin, folder, process start/stop, Delete session) and Close tab.
+- The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Rename, Add/Edit my note, Model, Permission mode ›, Project access, Save checkpoint, Mark complete (or Reopen), three short second menus (*Order and waiting ›*: priority, wait for another session by name, auto-resume; *Hand over and share ›*: handover, transfer, reclaim; *Advanced ›*: session details, live changes window, rescan, pin, folder, process start/stop, Delete session) and Close tab.
 - Complete is no longer a title-row button; the changes panel head has *Undo changes…* and × only.
 - Title row: state label (plain text with a colored dot; while busy the dot of the label and of the tab is a larger green `#6CC28F` wheel that spins and slowly fades, still under reduced motion; `tabStatus()` gives the tab and the title row the same word, "Starting…" with the readiness sentence as its tooltip until Claude Code confirms the conversation), one split *Stop ▾* button while busy (`stopButton`: Stop, or *Stop and correct my message* = Stop & Edit), the project folder (opens it) and the model (opens the picker) on the left, the session name centered (`.tr-title`, grid from 1000 px), and the memo/note chip first on the right, left of *Changes*. Tabs show no mode badge and no number; Turbo shows as the red edge of the pane.
 - With no tabs, the start screen lists the eight newest sessions of the account with their notes (`fillRecent`, built once per account), a primary *New session* button (folder picker) beside *Resume session* (Sessions), and three short tips (the note tip follows the note setting; the screen is rebuilt when it changes).

@@ -254,6 +254,9 @@ public class HeadlessTests
         Assert.Equal(41.5, obs.FiveHourPct!.Value, 3);
         Assert.Equal(DateTimeOffset.Parse("2026-12-16T12:00:00Z"), obs.FiveHourReset);
         Assert.Equal(87, obs.WeeklyPct!.Value, 3);
+        w.FeedForTests("""{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day_opus","utilization":0.02}}""");
+        Assert.Equal(87, f.C.LatestUsage[a].WeeklyPct);
+        Assert.Equal(41.5, f.C.LatestUsage[a].FiveHourPct);
         var before = written.Lines.Count(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_usage");
         w.FeedForTests("""{"type":"result","subtype":"success","is_error":false,"duration_ms":10}""");
         await Task.Delay(100);
@@ -270,6 +273,9 @@ public class HeadlessTests
         Assert.Null(o.WeeklyPct);
         Assert.Equal("get_usage", o.Source);
         Assert.Null(Coordinator.UsageFromReply("a", JsonDocument.Parse("""{"session":{"cost":1}}""").RootElement, now));
+        var both = Coordinator.UsageFromReply("a", JsonDocument.Parse("""{"fiveHour":{"usedPercentage":1},"sevenDay":{"usedPercentage":69}}""").RootElement, now)!;
+        Assert.Equal(1, both.FiveHourPct);
+        Assert.Equal(69, both.WeeklyPct);
         Assert.True(StreamWorker.InitializeFields()["promptSuggestions"]!.GetValue<bool>());
     }
 

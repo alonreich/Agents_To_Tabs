@@ -617,7 +617,16 @@ public sealed class Bridge : IDisposable
             {
                 var cats = SL(a, "categories");
                 if (cats.Count == 0) return OpResult.Fail("Choose what to remove.");
-                if (!ConfirmNative("Remove app data", "Agents To Tabs will permanently remove:\n\n• " + string.Join("\n• ", cats) + "\n\nfrom " + _c.Paths.Root + "\n\nYour project files are not touched. This cannot be undone.")) return OpResult.Fail("Nothing was removed.");
+                var names = cats.Select(category => category switch
+                {
+                    "history" => "Change history",
+                    "draftRevisions" => "Draft revisions",
+                    "notices" => "Notifications and activity log",
+                    "usage" => "Usage reading history",
+                    "diagnostics" => "Diagnostic logs",
+                    _ => throw new ArgumentException("Unknown removal category.")
+                });
+                if (!ConfirmNative("Remove app data", "Agents To Tabs will permanently remove:\n\n• " + string.Join("\n• ", names) + "\n\nfrom " + _c.Paths.Root + "\n\nYour project files are not touched. This cannot be undone.")) return OpResult.Fail("Nothing was removed.");
                 return await Task.Run(() => _c.RemoveAppData(cats));
             }
             case "data.removeAll":

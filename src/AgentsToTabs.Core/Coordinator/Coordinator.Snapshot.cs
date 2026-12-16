@@ -23,7 +23,8 @@ public sealed partial class Coordinator
                     attention = Notices.Values.Count(n => n.AccountId == a.Id && n.Actionable && !n.Resolved),
                     limitHeld = ev is not null && ev.Holds.Count > 0,
                     live = runs.Count,
-                    weeklyPct = au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
+                    weeklyPct = au?.WeeklyReset <= Now ? null : au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourReset <= Now ? null : au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
+                    fiveHourAt = au?.FiveHourSeenAt, weeklyAt = au?.WeeklySeenAt,
                     costUsd = au?.CostUsd, usageAt = au?.ObservedAt, usageStale = ev?.Stale ?? true,
                     bandW = ev?.WeeklyBand ?? "unknown", band5 = ev?.FiveHourBand ?? "unknown", exhausted = ev?.Exhausted ?? false,
                     identityChanged = a.IdentityChangedAt is not null, identityRevision = a.IdentityRevision, previousEmail = a.IdentityChangedAt is null ? null : a.PreviousEmail,
@@ -82,7 +83,7 @@ public sealed partial class Coordinator
             var usage = new
             {
                 kind = acc.Kind == AccountKind.ApiKey ? "api" : "subscription",
-                fiveHourPct = u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
+                fiveHourPct = u?.FiveHourReset <= Now ? null : u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyReset <= Now ? null : u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
                 fiveHourAt = u?.FiveHourSeenAt, weeklyAt = u?.WeeklySeenAt,
                 providerBlock = ProviderBlocks.TryGetValue(accId, out var pb) ? new { kind = pb.Kind.ToString(), text = Refusals.Explain(pb.Kind), retryAt = pb.RetryAt, manual = !pb.ClearsByTime } : null,
@@ -99,7 +100,7 @@ public sealed partial class Coordinator
                         tabs = g.OrderBy(m => m.TabNumber).Select(m => new { missionId = m.Id, tab = m.TabNumber, title = m.Title, background = Workspace(accId).Tabs.All(t => t.MissionId != m.Id), running = RunFor(m.Id) is not null }).ToList(),
                     }).ToList(),
             };
-            var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.bandW }).ToList();
+            var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.fiveHourPct, a.bandW }).ToList();
             var notices = Notices.Values.Where(n => n.AccountId == accId && !(n.Resolved && Now - n.Created > TimeSpan.FromDays(2)))
                 .OrderByDescending(n => n.Created).Take(150).ToList();
             var cards = Cards.Values.Where(c => c.AccountId == accId && c.State == "proposed").Select(c => new
