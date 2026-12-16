@@ -130,13 +130,17 @@ public sealed partial class Coordinator
         {
             using var doc = JsonDocument.Parse(json);
             var r = doc.RootElement;
-            var logged = r.TryGetProperty("loggedIn", out var l) && l.ValueKind == JsonValueKind.True;
+            if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("loggedIn", out var l) || l.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return new AuthStatus(false, "unknown", null, "Claude Code did not report its sign-in state.");
+            var logged = l.ValueKind == JsonValueKind.True;
             return new AuthStatus(logged, Str(r, "authMethod") ?? "none", Str(r, "email") ?? Str(r, "emailAddress"), null);
         }
         catch (JsonException) { return new AuthStatus(false, "unknown", null, "Claude Code did not report its sign-in state."); }
     }
 
-    public async Task<AuthStatus> AuthStatusAsync(string accountId)
+    private readonly HashSet<string> _signedOut = new();
+
+    public async Task<AuthStatus> AuthStatusAsync(string accountId, bool checkOnly = false)
     {
         Account a;
         string exe;
@@ -155,7 +159,24 @@ public sealed partial class Coordinator
             var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(20))) == read;
             if (!finished) { p.TerminateTree(); return new AuthStatus(false, "unknown", null, "Claude Code did not answer in time."); }
             var status = ParseAuthStatus(await read);
-            if (status.LoggedIn) lock (_gate) { VerifyAccountLocked(a); ReleaseProviderBlockLocked(a.Id, "signed in"); }
+            if (!checkOnly && status.Problem is null)
+            {
+                lock (_gate)
+                {
+                    if (ShuttingDown || !Accounts.ContainsKey(a.Id)) return status;
+                    if (status.LoggedIn)
+                    {
+                        _signedOut.Remove(a.Id);
+                        VerifyAccountLocked(a);
+                        if (ProviderBlocks.GetValueOrDefault(a.Id)?.Kind == Domain.RefusalKind.Authentication)
+                            ReleaseProviderBlockLocked(a.Id, "signed in");
+                        _usageChecks.Remove(a.Id);
+                        if (_opt.StartTimers && a.Kind != AccountKind.ApiKey) _ = Task.Run(() => RefreshAccountUsageAsync(a.Id));
+                    }
+                    else _signedOut.Add(a.Id);
+                }
+                Changed();
+            }
             return status with { Email = status.Email ?? a.Email };
         }
         catch (Exception e) { return new AuthStatus(false, "unknown", null, e.Message); }

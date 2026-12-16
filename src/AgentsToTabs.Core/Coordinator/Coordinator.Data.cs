@@ -58,6 +58,7 @@ public sealed partial class Coordinator
             if (categories.Contains("usage"))
             {
                 Db.Exec("DELETE FROM usage_obs");
+                _savedUsage.Clear();
                 done.Add("usage readings history");
             }
         }

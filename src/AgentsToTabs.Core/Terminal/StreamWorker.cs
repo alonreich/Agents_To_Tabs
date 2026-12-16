@@ -28,6 +28,7 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
     private int _disposed;
     private int _requestCounter;
 
+    internal Task<JsonElement?> Initialized { get; private set; } = Task.FromResult<JsonElement?>(null);
     public string RunId { get; }
     public int ProcessId => _proc?.ProcessId ?? 0;
     public bool TerminalLineDirty => false;
@@ -64,7 +65,7 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
         var w = new StreamWorker(runId, proc, null, maxBufferBytes);
         new Thread(w.ReadLoop) { IsBackground = true, Name = $"stream-out-{runId}" }.Start();
         new Thread(w.ErrorLoop) { IsBackground = true, Name = $"stream-err-{runId}" }.Start();
-        _ = w.RequestAsync("initialize", InitializeFields(), TimeSpan.FromSeconds(30));
+        w.Initialized = w.RequestAsync("initialize", InitializeFields(), TimeSpan.FromSeconds(30));
         return w;
     }
 

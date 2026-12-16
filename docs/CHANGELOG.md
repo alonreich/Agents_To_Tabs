@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- See saved five-hour and weekly usage after reopening the app and refresh both limits without sending a message. Sign-in warnings now include a way to reconnect.
+
 ## [v26.12.1617.0] - 2026-12-16
 - See five-hour and weekly usage for each account, choose temporary tool access, and keep edits safe while comparing drafts or restoring files.
 

@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Restore identity-bound usage for display and query Claude Code through prompt-free control requests with refresh status, expiry checks and precise percentages. Separate failed usage checks from rejected logins and add account-specific recovery.
+
 ## [v26.12.1617.0] - 2026-12-16
 - Separate account and model usage windows, deduplicate grants, guard merges and restores, consolidate removal confirmation, and cover settings failures, focus, shortcuts and theme updates in offline Edge.
 

@@ -113,6 +113,7 @@ public sealed partial class Coordinator : IDisposable
             foreach (var n in Db.All<Notice>("notice")) Notices[n.Id] = n;
             foreach (var c in Db.All<Card>("card")) Cards[c.Id] = c;
             foreach (var w in Db.All<AccountWorkspace>("workspace")) Workspaces[w.AccountId] = w;
+            LoadUsageLocked();
             UsageDecisions.AddRange(Db.All<UsageDecision>("usage-decision"));
             foreach (var b in Db.All<ProviderBlock>("provider-block")) ProviderBlocks[b.AccountId] = b;
             ActiveAccountId = Db.Get<string[]>("ui", "active-account")?.FirstOrDefault() is { Length: > 0 } saved && Accounts.ContainsKey(saved) ? saved : null;
@@ -148,6 +149,7 @@ public sealed partial class Coordinator : IDisposable
             Claude = best;
             Capabilities = ClaudeLocator.Capabilities(_opt.ClaudeExeOverride is null ? best?.Version : "999.0.0");
             _claudeDetected = true;
+            if (!ShuttingDown) ScheduleUsageLocked();
         }
         Changed();
     }
@@ -264,6 +266,7 @@ public sealed partial class Coordinator : IDisposable
                 }
             }
         }
+        _usageStop.Cancel();
         _tick?.Dispose();
         _cleanupTimer?.Dispose();
         await Task.WhenAll(runs.Select(r => StopRunAsync(r, "Explicit exit")));

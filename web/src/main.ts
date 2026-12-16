@@ -3,7 +3,7 @@ import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDism
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
-import { openSignIn, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, updatesWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, signInWarning, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, updatesWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -193,10 +193,11 @@ function renderHeader() {
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
       usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance", u.weeklyAt));
-    if (u.providerBlock) header.append(h("span", { class: "hold needs", role: "status", title: u.providerBlock.text },
+    if (u.providerBlock && (u.kind === "api" || u.providerBlock.kind !== "Authentication")) header.append(h("span", { class: "hold needs", role: "status", title: u.providerBlock.text },
       u.providerBlock.manual ? "Provider refused · paused" : `Provider asked to wait${u.providerBlock.retryAt ? ` · retry ${localTime(u.providerBlock.retryAt)}` : ""}`,
       u.providerBlock.manual && h("button", { class: "link", onclick: () => act("provider.recheck") }, " Recheck")));
-    if (!u.observedAt || u.stale) header.append(h("span", { class: `small u-updated ${u.stale ? "warn-text" : "muted"}`, title: u.observedAt ? `Last local reading from Claude Code's status line: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
+    if (u.checking || u.problem) header.append(h("span", { class: "small u-updated", role: "status", title: u.problem }, u.checking ? "Checking usage…" : "Usage unavailable"));
+    else if (!u.observedAt || u.stale) header.append(h("span", { class: `small u-updated ${u.stale ? "warn-text" : "muted"}`, title: u.observedAt ? `Last reading from Claude Code: ${new Date(u.observedAt).toLocaleString()}. The provider may update its counters later.` : "No reading yet" },
       u.observedAt ? `⚠ usage from ${relTime(u.observedAt)}` : "No reading yet"));
     const t = activeTab();
     if (t?.context != null && !simple()) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
@@ -394,6 +395,14 @@ let bannerDetailsOpen = "";
 function renderBanners() {
   clear(banner);
   const u = S.usage;
+  for (const account of S.accounts) {
+    const warning = signInWarning(account);
+    if (!warning || account.identityChanged) continue;
+    banner.append(h("div", { class: "banner warn", role: "status" },
+      h("strong", { class: "grow" }, account.alias + " · " + warning),
+      account.usageProblem && h("button", { dataset: { fk: "usage-retry-" + account.id }, disabled: account.usageChecking, onclick: () => act("usage.refresh", { accountId: account.id }) }, "Retry"),
+      h("button", { class: "primary", dataset: { fk: "reconnect-" + account.id }, onclick: () => openSignIn(account, toast) }, "Sign in again")));
+  }
   if (u?.needsDecision?.length) {
     const d = u.needsDecision[0];
     const key = d.id ?? `${d.kind}-${d.resetAt ?? ""}`;

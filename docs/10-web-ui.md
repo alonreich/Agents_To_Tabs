@@ -64,6 +64,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - The header has a *Sessions* text button instead of ⌕ and usage bars say *resets …*.
 - Below 70% on both (`usageCalm`, fresh reading, no decision) the bars are replaced by a green *Usage OK* dot with both percentages.
 - The reading time (`u-updated`) shows only when there is no reading or it is old (*⚠ usage from …*); the meters' tooltips always have it.
+- Settings › Accounts displays saved usage, refresh progress and failures. Refresh usage checks one subscription without submitting a message. A banner identifies signed-out accounts and rejected sign-ins, including background accounts. Sign in again opens the matching profile. Unavailable usage offers Retry.
 - While the usage banner is shown, the per-tab `usage*` hold chips are hidden (the banner explains them).
 - Double-click a tab, F2 or More › Rename… renames the session (`rename`).
 - The Changes panel starts hidden for new tabs (`View.ChangesOpen` default false).

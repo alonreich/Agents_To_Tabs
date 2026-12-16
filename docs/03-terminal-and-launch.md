@@ -56,7 +56,7 @@ A session name set in the app (`Rename`, also `/rename`) is passed as `--name` a
 ## Sign-in (`Coordinator.SignIn.cs`)
 
 - Only the app's own Subscription profiles are signed in by the app: `claude auth login --claudeai|--console|--sso` runs hidden (`SignInSession` over `PipeProcess`, `CLAUDE_CONFIG_DIR` = the profile) and its cleaned output lines go to the UI (`signin` messages; links clickable). A partial line with no newline (Claude Code's "Paste code here if prompted >") is sent after `PartialLineWait` (300 ms) of silence. The dialog also polls `accounts.authStatus` every 4 s while waiting, so a finished browser sign-in shows even if the process end is missed. A code pasted in the dialog is written to its stdin (`accounts.signinInput`). When it exits, `claude auth status --json` decides the result; success re-verifies the account and clears a sign-in block (`signinEnd`).
-- `accounts.authStatus` runs `auth status --json` on demand. API-key accounts need no sign-in. The ExistingLogin account is the user's own `~/.claude` login, which the app never changes: the dialog tells the user to run `claude auth login` themselves.
+- `accounts.authStatus` runs `auth status --json` on demand. API-key accounts need no sign-in. For ExistingLogin, Open Claude Code sign-in launches the installed CLI's own visible `auth login` after native confirmation. Check sign-in verifies the result and requests usage. Only Claude Code manages or renews this shared login.
 
 ## Conversation history
 

@@ -10,13 +10,34 @@ export function accountWho(a: any): string {
   return a.kind === "ExistingLogin" ? "Regular Claude Code login · not signed in" : "Not signed in yet";
 }
 
+export function signInWarning(a: any) {
+  if (a.kind === "ApiKey") return "";
+  if (a.signIn === "expired") return "Sign-in expired or was rejected";
+  if (a.signIn === "not-signed-in") return "Signed out";
+  if (a.signIn === "unverified" || a.usageProblem) return "Could not verify usage";
+  return "";
+}
+
 export function openSignIn(a: any, toast: Toast, done?: () => void) {
   if (a.kind === "ApiKey") { toast("This account uses an API key. Nothing to sign in.", "info"); return; }
   if (a.kind === "ExistingLogin") {
-    modal("Sign in", h("div", null,
-      h("p", null, "This account is your own Claude Code login. The app never changes it, so sign in once with Claude Code itself:"),
-      h("pre", { class: "cmd" }, "claude auth login"),
-      h("p", { class: "muted small" }, "Or add a separate Subscription account here: the app signs it in for you, in its own private profile.")));
+    const status = h("p", { role: "status" });
+    const check = h("button", { onclick: async () => {
+      check.disabled = true;
+      const r = await call<any>("accounts.authStatus", { accountId: a.id });
+      check.disabled = false;
+      if (r.ok && r.data?.loggedIn) { dlg.remove(); done?.(); toast("Signed in. Checking usage…", "success"); }
+      else status.textContent = r.data?.problem || r.error || "Finish signing in, then check again.";
+    } }, "Check sign-in");
+    const launch = h("button", { class: "primary", onclick: async () => {
+      launch.disabled = true;
+      const r = await call("accounts.openLogin", { accountId: a.id });
+      launch.disabled = false;
+      status.textContent = r.ok ? "Finish in Claude Code, then choose Check sign-in." : r.error || "Could not open Claude Code.";
+    } }, "Open Claude Code sign-in");
+    const dlg = modal("Sign in · " + a.alias, h("div", null,
+      h("p", null, "This login is shared with Claude Code outside the app."),
+      status, h("div", { class: "actions" }, check, launch)));
     return;
   }
   const out = h("div", { class: "signin-out", role: "log", "aria-live": "polite" });
@@ -79,6 +100,7 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     if (!quiet) setStatus(st?.problem ? "bad" : "idle", !r.ok || !st ? r.error ?? "Could not check." : st.problem ?? "Not signed in yet.");
   };
   const start = h("button", { class: "primary", onclick: async () => {
+    if (finished) { dlg.remove(); return; }
     start.disabled = true;
     finished = false;
     const r = await call("accounts.signin", { accountId: a.id, method: picked() });
@@ -184,10 +206,22 @@ export function accountMeters(a: any, detailed = false) {
   };
   meter("5h", a.fiveHourPct, a.fiveHourReset, a.fiveHourAt, a.band5);
   meter("Weekly", a.weeklyPct, a.weeklyReset, a.weeklyAt, a.bandW);
+  if (signInWarning(a) && !detailed) box.append(h("span", { class: "small warn-text" }, signInWarning(a)));
+  if (a.usageSaved) box.append(h("span", { class: "small muted" }, "Last saved reading"));
+  if (a.usageChecking) box.append(h("span", { class: "small muted", role: "status" }, "Checking usage…"));
+  else if (detailed && a.usageProblem) box.append(h("span", { class: "small warn-text", role: "status", title: a.usageProblem }, detailed ? a.usageProblem : "Refresh failed"));
   return box;
 }
 
 on("state", ({ data }) => {
+  for (const state of document.querySelectorAll<HTMLElement>("[data-login-account]")) {
+    const account = data.accounts?.find((a: any) => a.id === state.dataset.loginAccount);
+    if (!account) continue;
+    const warning = signInWarning(account);
+    const text = warning ? warning + (account.email ? " · " + account.email : "") : account.email ? "Signed in as " + account.email : "Check sign-in";
+    if (state.textContent !== text) state.textContent = text;
+    state.className = "acc-state " + (warning || !account.email ? "pending" : "ok");
+  }
   for (const box of document.querySelectorAll<HTMLElement>("[data-usage-account]")) {
     const account = data.accounts?.find((a: any) => a.id === box.dataset.usageAccount);
     if (account) box.replaceWith(accountMeters(account, box.dataset.detailed === "true"));
@@ -490,7 +524,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
           h("p", { class: "small" }, "No key yet? ", h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url: "https://console.anthropic.com/settings/keys" }); } }, "Create one in the Anthropic Console"), ", then copy it and come back."));
         checkKey();
       }
-      if (kind === "ExistingLogin") content.append(h("p", { class: "muted small" }, "The app uses this login as it is and never changes it."));
+      if (kind === "ExistingLogin") content.append(h("p", { class: "muted small" }, "This login is shared with Claude Code outside the app."));
       setTimeout(() => (kind === "ApiKey" && alias.value ? key : alias).focus(), 0);
     }
     renderNav();
@@ -874,14 +908,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         const active = a.id === S.activeAccountId;
         const pays = a.kind === "ExistingLogin" ? "Pays with: your regular Claude Code login (shared with Claude Code outside this app)"
           : a.kind === "ApiKey" ? "Pays with: an API key, billed per use" : "Pays with: a Claude subscription, in its own private sign-in";
-        const signedIn = a.kind === "ApiKey" || !!a.email;
+        const warning = signInWarning(a);
         return h("div", { class: `acc-card ${active ? "is-active" : ""}`, style: { "--acc": a.color } },
           h("div", { class: "title" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), aliasEditor(a, toast),
             active ? h("span", { class: "badge ok" }, "In use now") : h("span", { class: "grow" }),
             (a.running + a.waiting) > 0 && h("span", { class: "badge" }, `${a.running} running${a.waiting ? ` · ${a.waiting} waiting` : ""}`)),
-          h("div", { class: `acc-state ${signedIn ? "ok" : "pending"}` },
-            signedIn ? (a.kind === "ApiKey" ? "✓ API key saved" : `✓ Signed in as ${a.email}`) : `⚠ ${accountWho(a)}`,
-            !signedIn && a.kind !== "ApiKey" && h("button", { class: "primary compact", dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in…")),
+          a.kind === "ApiKey" ? h("div", { class: "acc-state ok" }, "✓ API key saved") :
+            h("div", { class: "row" },
+              h("span", { class: "acc-state " + (warning || !a.email ? "pending" : "ok"), role: "status", dataset: { loginAccount: a.id } },
+                warning ? warning + (a.email ? " · " + a.email : "") : a.email ? "Signed in as " + a.email : "Check sign-in"),
+              h("button", { class: warning || !a.email ? "primary compact" : "compact", dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, a.email ? "Sign in again…" : "Sign in…")),
           h("div", { class: "muted small" }, pays),
           a.identityChanged && h("div", { class: "banner warn" },
             h("p", null, `This profile was signed in as ${a.previousEmail ?? "another account"} and is now signed in as ${a.email ?? "a different account"}. Its sessions are paused and its old usage figures were dropped, so nothing is billed to an account you did not choose. If you resume, the new sign-in pays for this profile's sessions from now on.`),
@@ -890,10 +926,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               h("button", { onclick: () => openSignIn(a, toast) }, "Sign in again…"))),
           a.sharesWith?.length > 0 && h("p", { class: "warn-text small" }, `Same sign-in as ${a.sharesWith.join(", ")}: they share one allowance, so usage limits pause both.`),
           a.billingScope === "unverified" && a.kind !== "ApiKey" && h("p", { class: "muted small" }, "Not yet known which allowance this profile uses. Do not count it as extra capacity until it is signed in and verified."),
-          h("div", { class: "quota" }, accountMeters(a, true)),
+          h("div", { class: "quota" }, accountMeters(a, true),
+            a.kind !== "ApiKey" && h("button", { class: "link", onclick: async (event: MouseEvent) => {
+              const button = event.currentTarget as HTMLButtonElement;
+              button.disabled = true;
+              const r = await call("usage.refresh", { accountId: a.id });
+              button.disabled = false;
+              toast(r.ok ? "Usage updated." : r.error ?? "Could not refresh usage.", r.ok ? "success" : "failure");
+            } }, "Refresh usage")),
           h("div", { class: "btns" },
             !active && h("button", { class: "primary", onclick: async () => { const r = await call("accounts.switch", { accountId: a.id }); if (r.ok) dlg.remove(); else toast(r.error ?? "Could not switch accounts. Try again.", "failure"); } }, `Use ${a.alias} now`),
-            a.kind !== "ApiKey" && signedIn && h("button", { dataset: { fk: "signin-" + a.id }, onclick: () => openSignIn(a, toast, () => refresh()) }, "Sign in again…"),
             a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…"),
             h("button", {
               class: "link danger-text btn-end", onclick: async () => {
@@ -1186,7 +1228,7 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
     : a.signIn === "signed-in"
       ? h("div", { class: "muted small" }, `Signed in${a.email ? " as " + a.email : ""} · usage counts against that ${a.kind === "ExistingLogin" ? "login's" : "subscription's"} plan.`)
       : a.kind === "ExistingLogin"
-        ? h("div", { class: "warn-text small" }, "Not signed in yet. Sign in once with Claude Code itself (claude auth login); the app never changes this login.")
+        ? h("div", { class: "warn-text small" }, "Check your regular Claude Code login. ", h("button", { class: "link", onclick: () => openSignIn(a, toast) }, "Sign in…"))
         : h("div", { class: "warn-text small" }, "Not signed in yet. ", h("button", { class: "link", onclick: () => openSignIn(a, toast) }, "Sign in…"), " Nothing is sent until you write the first instruction.");
   const canStart = hasAccounts && claudeOk;
   root.append(h("div", { class: "onboarding" },

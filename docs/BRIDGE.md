@@ -34,3 +34,5 @@ Batch state at 120 ms and output at 16 ms. See [stream replay](03-terminal-and-l
 ## Main request examples
 
 Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submit`, `input`, `resize`, `activate`, `newSession`, `queryClose`, `close`, `stop`, `mode`, `priority`, `waitFor`, `complete`, `drafts`, `saveDraft`, `changes`, `openChange`, `diff`, `restorePreview`, `restoreApply`, `usage.answer`, `handover.*`, `transfer.*`, `reclaim`, `accounts.*`, `settings.*`, `components*`, `cards.*`, `notices.*`.
+
+`usage.refresh` takes an accountId and requests subscription usage. The Coordinator verifies the profile, rejects overlapping checks and publishes the result through state. `accounts.openLogin` accepts only an ExistingLogin account and opens the installed CLI after native confirmation.

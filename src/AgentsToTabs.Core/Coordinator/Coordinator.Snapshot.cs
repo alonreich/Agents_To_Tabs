@@ -14,7 +14,7 @@ public sealed partial class Coordinator
             var accounts = Accounts.Values.OrderBy(a => a.Created).Select(a =>
             {
                 var runs = Runs.Values.Where(r => r.AccountId == a.Id).ToList();
-                LatestUsage.TryGetValue(a.Id, out var au);
+                var au = DisplayUsageLocked(a.Id);
                 UsageState.TryGetValue(a.Id, out var ev);
                 return new
                 {
@@ -25,6 +25,7 @@ public sealed partial class Coordinator
                     live = runs.Count,
                     weeklyPct = au?.WeeklyReset <= Now ? null : au?.WeeklyPct, weeklyReset = au?.WeeklyReset, fiveHourPct = au?.FiveHourReset <= Now ? null : au?.FiveHourPct, fiveHourReset = au?.FiveHourReset,
                     fiveHourAt = au?.FiveHourSeenAt, weeklyAt = au?.WeeklySeenAt,
+                    usageChecking = _checkingUsage.Contains(a.Id), usageProblem = _usageProblems.GetValueOrDefault(a.Id), usageSaved = au?.Source == "saved",
                     costUsd = au?.CostUsd, usageAt = au?.ObservedAt, usageStale = ev?.Stale ?? true,
                     bandW = ev?.WeeklyBand ?? "unknown", band5 = ev?.FiveHourBand ?? "unknown", exhausted = ev?.Exhausted ?? false,
                     identityChanged = a.IdentityChangedAt is not null, identityRevision = a.IdentityRevision, previousEmail = a.IdentityChangedAt is null ? null : a.PreviousEmail,
@@ -77,13 +78,14 @@ public sealed partial class Coordinator
                 };
             }).ToList();
 
-            LatestUsage.TryGetValue(accId, out var u);
+            var u = DisplayUsageLocked(accId);
             UsageState.TryGetValue(accId, out var uev);
             var acc = Accounts[accId];
             var usage = new
             {
                 kind = acc.Kind == AccountKind.ApiKey ? "api" : "subscription",
                 fiveHourPct = u?.FiveHourReset <= Now ? null : u?.FiveHourPct, fiveHourReset = u?.FiveHourReset, weeklyPct = u?.WeeklyReset <= Now ? null : u?.WeeklyPct, weeklyReset = u?.WeeklyReset,
+                checking = _checkingUsage.Contains(accId), problem = _usageProblems.GetValueOrDefault(accId),
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
                 fiveHourAt = u?.FiveHourSeenAt, weeklyAt = u?.WeeklySeenAt,
                 providerBlock = ProviderBlocks.TryGetValue(accId, out var pb) ? new { kind = pb.Kind.ToString(), text = Refusals.Explain(pb.Kind), retryAt = pb.RetryAt, manual = !pb.ClearsByTime } : null,
@@ -149,6 +151,9 @@ public sealed partial class Coordinator
     internal string SignInState(Account a)
     {
         if (a.Kind == AccountKind.ApiKey) return a.ProtectedApiKey is null ? "missing" : "key-saved";
+        if (ProviderBlocks.GetValueOrDefault(a.Id)?.Kind == RefusalKind.Authentication) return "expired";
+        if (_signedOut.Contains(a.Id)) return "not-signed-in";
+        if (_usageProblems.ContainsKey(a.Id)) return "unverified";
         return a.VerifiedPrincipal is not null || ExternalSessions.ProfileAccountUuid(a.ConfigDir) is not null ? "signed-in" : "not-signed-in";
     }
 

@@ -506,6 +506,13 @@ public sealed partial class Coordinator
                 RecordUsage(copy, shared: false);
             }
         if (LatestUsage.TryGetValue(obs.AccountId, out var prev) && prev.ObservedAt > obs.ObservedAt) return;
+        obs.IdentityRevision = Accounts.GetValueOrDefault(obs.AccountId)?.IdentityRevision ?? 0;
+        if (obs.FiveHourPct is not null && obs.WeeklyPct is not null)
+        {
+            _signedOut.Remove(obs.AccountId);
+            _savedUsage.Remove(obs.AccountId);
+            _usageProblems.Remove(obs.AccountId);
+        }
         if (obs.FiveHourPct is not null) obs.FiveHourSeenAt ??= obs.ObservedAt;
         if (obs.WeeklyPct is not null) obs.WeeklySeenAt ??= obs.ObservedAt;
         if (prev is not null && !obs.ProviderRefused)
@@ -621,6 +628,7 @@ public sealed partial class Coordinator
                 TrimEvidence();
                 ExpireProviderBlocksLocked();
                 if (RefreshEmailsLocked()) changed = true;
+                ScheduleUsageLocked();
                 foreach (var accId in Accounts.Keys) EvaluateUsageLocked(accId);
 
                 CheckForSleepLocked();

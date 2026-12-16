@@ -32,6 +32,72 @@ public class HeadlessTests
         return (f, a, m, r.Id!, w!, written);
     }
 
+    [Fact]
+    public async Task UsageCanRefreshWithoutSendingAnyPrompt()
+    {
+        var (f, a, _, _, worker, written) = Running();
+        using var fixture = f;
+        f.SignInProfile(a, "test-profile");
+        var refresh = f.C.RefreshAccountUsageAsync(a);
+        Assert.False((await f.C.RefreshAccountUsageAsync(a)).Ok);
+        for (var i = 0; i < 100 && !written.Lines.Any(l => l.GetProperty("type").GetString() == "control_request"); i++) await Task.Delay(20);
+        var request = written.Lines.Single(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_usage");
+        worker.FeedForTests("""{"type":"control_response","response":{"subtype":"success","request_id":"ID","response":{"rate_limits":{"five_hour":{"utilization_precise":0.6,"utilization":1},"seven_day":{"utilization_precise":93.9}}}}}""".Replace("ID", request.GetProperty("request_id").GetString()));
+        Assert.True((await refresh).Ok);
+        Assert.DoesNotContain(written.Lines, l => l.GetProperty("type").GetString() == "user");
+        Assert.Equal(0.6, f.C.LatestUsage[a].FiveHourPct);
+        Assert.Equal(93.9, f.C.LatestUsage[a].WeeklyPct);
+        f.Clock = f.Clock.AddMinutes(1);
+        var second = f.C.RefreshAccountUsageAsync(a);
+        for (var i = 0; i < 100 && written.Lines.Count(l => l.GetProperty("type").GetString() == "control_request") < 2; i++) await Task.Delay(20);
+        f.SignInProfile(a, "changed-profile");
+        worker.FeedForTests("""{"type":"control_response","response":{"subtype":"success","request_id":"ID","response":{"five_hour":{"used_percentage":60},"seven_day":{"used_percentage":98}}}}""".Replace("ID", written.Lines.Last().GetProperty("request_id").GetString()));
+        Assert.False((await second).Ok);
+        Assert.False(f.C.LatestUsage.ContainsKey(a));
+    }
+
+    [Fact]
+    public async Task CachedUsageIsDisplayOnlyAndBoundToTheVerifiedAccount()
+    {
+        using var f = new CoordinatorFixture();
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        var b = f.C.AddAccount(AccountKind.Subscription, "B").Id!;
+        f.SignInProfile(a, "first");
+        f.SignInProfile(b, "second");
+        foreach (var id in new[] { a, b })
+            f.C.RecordUsage(new UsageObservation { AccountId = id, ObservedAt = f.Clock, FiveHourPct = 21.5, WeeklyPct = 76, FiveHourReset = f.Clock.AddHours(1), WeeklyReset = f.Clock.AddDays(2) });
+        f.SignInProfile(b, "third");
+        await f.C.ShutdownAsync();
+        using var app = new Coordinator(new CoordinatorOptions
+        {
+            Paths = new(f.Data.Path), StartTimers = false, HardenFolders = false, Clock = () => f.Clock,
+            ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe")
+        });
+        app.Start();
+        JsonElement Card(string id) => JsonSerializer.SerializeToElement(app.Snapshot(), AgentsToTabs.Core.Storage.Json.Options).GetProperty("accounts").EnumerateArray().Single(x => x.GetProperty("id").GetString() == id);
+        Assert.Empty(app.LatestUsage);
+        Assert.True(Card(a).GetProperty("usageSaved").GetBoolean());
+        Assert.Equal(21.5, Card(a).GetProperty("fiveHourPct").GetDouble());
+        Assert.False(Card(b).TryGetProperty("weeklyPct", out _));
+        f.Clock = f.Clock.AddHours(2);
+        Assert.False(Card(a).TryGetProperty("fiveHourPct", out _));
+        Assert.Equal(76, Card(a).GetProperty("weeklyPct").GetDouble());
+        Assert.True(app.RemoveAppData(["usage"]).Ok);
+        Assert.False(Card(a).TryGetProperty("weeklyPct", out _));
+    }
+
+    [Fact]
+    public void SignInFailureOverridesStoredProfileAndInvalidResponsesStayUnknown()
+    {
+        using var f = new CoordinatorFixture();
+        var id = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        f.SignInProfile(id, "cached-profile");
+        f.C.ProviderBlocks[id] = new ProviderBlock { AccountId = id, Kind = RefusalKind.Authentication };
+        Assert.Equal("expired", f.C.SignInState(f.C.GetAccount(id)!));
+        Assert.NotNull(Coordinator.ParseAuthStatus("{}").Problem);
+        Assert.False(Coordinator.ParseAuthStatus("""{"loggedIn":false}""").LoggedIn);
+    }
+
     private static string Text(StreamWorker w) => Encoding.UTF8.GetString(w.Snapshot().Data);
 
     private static Task SessionStart(CoordinatorFixture f, string run, string mission) =>

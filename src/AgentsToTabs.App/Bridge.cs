@@ -289,6 +289,19 @@ public sealed class Bridge : IDisposable
             case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
             case "accounts.rename": return _c.RenameAccount(S(a, "accountId"), S(a, "alias"));
             case "accounts.setKey": return _c.ReplaceApiKey(S(a, "accountId"), S(a, "apiKey"));
+            case "accounts.openLogin":
+            {
+                var id = S(a, "accountId");
+                if (_c.GetAccount(id)?.Kind != AccountKind.ExistingLogin || _c.Claude?.Path is not { } cli)
+                    return OpResult.Fail("Choose the regular Claude Code login and check that Claude Code is installed.");
+                if (!ConfirmNative("Sign in with Claude Code", "Open Claude Code to sign in? This also changes the login used outside Agents To Tabs."))
+                    return OpResult.Fail("Sign-in canceled.");
+                var login = new ProcessStartInfo(cli) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath(), ArgumentList = { "auth", "login" } };
+                foreach (var key in LaunchBuilder.SanitizedVariables) login.Environment.Remove(key);
+                login.Environment.Remove("NODE_OPTIONS");
+                using var external = Process.Start(login);
+                return external is null ? OpResult.Fail("Could not open Claude Code.") : OpResult.Success();
+            }
             case "accounts.authStatus": return await _c.AuthStatusAsync(S(a, "accountId"));
             case "accounts.signin": return _c.StartSignIn(S(a, "accountId"), SN(a, "method") ?? "claudeai");
             case "accounts.signinInput": return _c.SignInInput(S(a, "accountId"), S(a, "text"));
@@ -477,6 +490,7 @@ public sealed class Bridge : IDisposable
             case "accounts.removalPlan": return _c.PlanRemoval(S(a, "accountId"));
             case "projects.release": return _c.ReleaseProject(S(a, "projectId"), Acc);
             case "accounts.confirmBilling": return _c.ConfirmBilling(S(a, "accountId"), a.TryGetProperty("revision", out var rv) && rv.TryGetInt64(out var rev) ? rev : null);
+            case "usage.refresh": return await _c.RefreshAccountUsageAsync(S(a, "accountId"));
             case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"), SN(a, "decisionId"));
 
             case "handover.prepare": return _c.PrepareHandover(S(a, "projectId"), SL(a, "missionIds"), Choices(a));

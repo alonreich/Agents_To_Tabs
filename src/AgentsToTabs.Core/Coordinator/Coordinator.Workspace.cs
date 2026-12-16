@@ -87,6 +87,8 @@ public sealed partial class Coordinator
             {
                 foreach (var m in Missions.Values.Where(m => m.AccountId == a.Id)) Hold(m.Id, HoldKinds.Billing);
                 LatestUsage.Remove(a.Id);
+                _savedUsage.Remove(a.Id);
+                _usageChecks.Remove(a.Id);
                 a.PreviousEmail ??= a.Email;
                 a.IdentityChangedAt = Now;
                 a.IdentityRevision++;
@@ -169,6 +171,7 @@ public sealed partial class Coordinator
             if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("Unknown account.");
             SetActiveAccountLocked(accountId);
             VerifyAccountLocked(a);
+            if (_opt.StartTimers && a.Kind != AccountKind.ApiKey) _ = Task.Run(() => RefreshAccountUsageAsync(accountId));
         }
         Changed();
         return OpResult.Success(accountId, "Switched to " + Accounts[accountId].Alias);
@@ -274,6 +277,10 @@ public sealed partial class Coordinator
             Accounts.Remove(accountId);
             ProviderBlocks.Remove(accountId);
             LatestUsage.Remove(accountId);
+            _savedUsage.Remove(accountId);
+            _usageChecks.Remove(accountId);
+            _usageProblems.Remove(accountId);
+            _signedOut.Remove(accountId);
             if (removeCredentials && a.ConfigDir is not null && a.ConfigDir.StartsWith(Paths.Profiles, StringComparison.OrdinalIgnoreCase))
             {
                 try { Directory.Delete(Path.GetDirectoryName(a.ConfigDir)!, true); } catch { }

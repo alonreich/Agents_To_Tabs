@@ -8,6 +8,8 @@ Headless sessions report usage through `rate_limit_event` stream lines (`rateLim
 
 Only the account-wide seven_day event updates weekly usage. Model-specific events cannot replace it. The snapshot hides percentages after their reset until a new reading arrives. Each subscription meter uses its own sample time.
 
+At startup the Coordinator restores unexpired readings for the same verified profile and identity revision for display only. These values never prove a reset or release a hold. Removing usage history clears the saved display. Active and idle subscriptions can refresh through Claude Code’s get_usage control request without a prompt. The host reuses a live worker or starts a nonpersistent one in the app runtime folder without tools, settings sources or external MCP configuration. Checks run after discovery, on switching, and when readings age past five minutes. Results are discarded after an identity change. A reported 0% five-hour window without a reset is cached for at most five minutes. The CLI reports utilization_precise in percentage points, including values below 1%.
+
 ## Provider refusals (`Domain/Refusals.cs`)
 
 `Refusals.Classify` sorts a turn-end failure into SubscriptionLimit (counts as exhaustion), ApiSpendCap, Billing, Authentication, Throttle or Connectivity. All but SubscriptionLimit create a persisted per-account `ProviderBlock` (`provider-block` docs) and a `provider-refused` hold on every open mission of that account, including missions created later. Throttle and Connectivity clear on tick after the retry-after time (or 60 s / 30 s) with doubling backoff up to 1 h. Spend cap, billing and sign-in failures need **Recheck** (`RecheckProvider`, bridge `provider.recheck`); a later successful event does not clear them.

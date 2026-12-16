@@ -174,6 +174,7 @@ public sealed partial class Coordinator
 
     internal static UsageObservation? UsageFromReply(string accountId, JsonElement reply, DateTimeOffset now)
     {
+        if (reply.TryGetProperty("rate_limits", out var limits)) reply = limits;
         var five = FindWindow(reply, "five_hour", 0) ?? FindWindow(reply, "fiveHour", 0);
         var week = FindWindow(reply, "seven_day", 0) ?? FindWindow(reply, "sevenDay", 0);
         if (five is null && week is null) return null;
@@ -200,8 +201,8 @@ public sealed partial class Coordinator
     {
         foreach (var k in new[] { "used_percentage", "percent_precise", "percent", "usedPercentage" })
             if (Num(w, k) is { } p) return Math.Clamp(p, 0, 100);
-        foreach (var k in new[] { "utilization_precise", "utilization" })
-            if (Num(w, k) is { } u) return Math.Clamp(u <= 1.0 ? u * 100 : u, 0, 100);
+        if (Num(w, "utilization_precise") is { } precise) return Math.Clamp(precise, 0, 100);
+        if (Num(w, "utilization") is { } u) return Math.Clamp(u < 1.0 && !w.TryGetProperty("resets_at", out _) ? u * 100 : u, 0, 100);
         return null;
     }
 

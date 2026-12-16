@@ -260,6 +260,7 @@ public sealed class Card
 
 public sealed class UsageObservation
 {
+    public long IdentityRevision { get; set; }
     public string AccountId { get; set; } = "";
     public DateTimeOffset ObservedAt { get; set; }
     public string Source { get; set; } = "statusline";
