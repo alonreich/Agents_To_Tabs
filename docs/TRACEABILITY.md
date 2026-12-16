@@ -128,6 +128,7 @@ Tests establish the specific behavior they exercise. Pending integration checks 
 | 53 | V / I | `F53_RestoreTabsSettingIsHonored` (both values); idle switch and live editor settings are I |
 | 54 | V | `F54_InstructionStatusFollowsEvidence`, `F54_ExcludedAndDetectedWithoutRun` |
 | 56 | V | `F56_CheckpointRestoresWholeFileAndExpires`, `F56_CheckpointApplyRefusesStalePreview`, `F56_SelectedLineUndoKeepsOtherLines` |
+| UX3 | V / I | `renderer_checks.py` `UX3-*` (Esc closes Changes without Stop, docked panel keeps Send clickable, panel survives widening, memo beside Changes, full-width conversation, tab keyboard pattern, menu shortcuts, spelling replacement, wording, settings groups, light contrast, start screen); `AllowForThisSessionSendsOnlySessionScopedAllowRules`. Real Windows text suggestions, Narrator and live CLI session rules are I |
 
 ## R2 verification plan
 

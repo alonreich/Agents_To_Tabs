@@ -17,7 +17,7 @@ const panes = new Map<string, Pane>();
 
 const app = document.getElementById("app")!;
 const header = h("header", { class: "top" });
-const tabsBar = h("div", { class: "tabs", role: "tablist" });
+const tabsBar = h("div", { class: "tabs" });
 const banner = h("div", { class: "banners" });
 const work = h("main", { class: "work" });
 const toasts = h("div", { class: "toasts", "aria-live": "polite" });
@@ -282,9 +282,13 @@ function renameTab(tabEl: HTMLElement, t: any) {
 function renderTabs() {
   if (renamingTab) return;
   clear(tabsBar);
+  const tabList = h("div", { class: "tablist", role: "tablist", "aria-label": "Sessions" });
+  tabsBar.appendChild(tabList);
   S.tabs.forEach((t: any, i: number) => {
+    const word = tabStatus(t).word;
     const el = h("div", {
-      class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}`, role: "tab", tabindex: 0, draggable: true, dataset: { fk: "tab-" + t.viewId },
+      class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}`, role: "tab", tabindex: t.viewId === activeViewId ? 0 : -1, draggable: true, dataset: { fk: "tab-" + t.viewId },
+      "aria-label": `${t.number} ${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
       style: { "--proj": projColor(t.projectId) },
       "aria-selected": t.viewId === activeViewId, title: `${t.fullPath}\n${t.title}\n${t.state}${t.note ? `\n📝 ${t.note}` : ""}${i < 9 ? `\nCtrl+${i + 1}` : ""}`,
       onclick: () => activate(t.viewId),
@@ -292,6 +296,14 @@ function renderTabs() {
         if (e.target !== e.currentTarget) return;
         if (e.key === "F2") { e.preventDefault(); renameTab(e.currentTarget as HTMLElement, t); return; }
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(t.viewId); }
+        else if (!e.ctrlKey && !e.altKey && !e.shiftKey && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+          e.preventDefault();
+          const all = [...tabList.querySelectorAll<HTMLElement>('[role="tab"]')];
+          const at = all.indexOf(e.currentTarget as HTMLElement);
+          const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + all.length) % all.length;
+          all.forEach((x, k) => x.tabIndex = k === next ? 0 : -1);
+          all[next]?.focus();
+        }
         else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); openMenu(e.currentTarget as HTMLElement, tabMenuItems(t)); }
       },
       onauxclick: (e: MouseEvent) => { if (e.button === 1) { e.preventDefault(); smartClose(t.viewId); } },
@@ -303,7 +315,7 @@ function renderTabs() {
         if (!from || from === t.viewId) return;
         const ids = S.tabs.map((x: any) => x.viewId).filter((x: string) => x !== from);
         ids.splice(ids.indexOf(t.viewId), 0, from);
-        call("reorder", { viewIds: ids });
+        void act("reorder", { viewIds: ids });
       },
     },
       h("span", { class: "t-proj", "aria-hidden": true }),
@@ -315,11 +327,10 @@ function renderTabs() {
           : t.note ? h("span", { class: "t-label t-note" }, "📝 ", t.note)
           : t.memo ? h("span", { class: "t-label t-note" }, `🎙 memo ${clock(t.memo.seconds)}`)
           : h("span", { class: "t-label" }, ltr(t.label))),
-      t.turbo && h("span", { class: "badge turbo", title: "Turbo: no permission prompts" }, "TURBO"),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
       t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
-      h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", "aria-label": `Close tab ${t.number}`, onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
-    tabsBar.appendChild(el);
+      h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
+    tabList.appendChild(el);
   });
   tabsBar.appendChild(h("button", { class: "tab-add", title: "New session", "aria-label": "New session", onclick: () => startSession(S, toast, focusActive) }, "+"));
   tabsBar.ondblclick = (e: MouseEvent) => {
@@ -397,9 +408,9 @@ function renderBanners() {
       h("strong", null, headline),
       h("span", { class: "grow ub-text" }, ` · ${line}`),
       h("button", { class: "link compact", dataset: { fk: "usage-details" }, "aria-expanded": String(open), "aria-controls": "usage-details", onclick: () => { bannerDetailsOpen = open ? "" : key; renderBanners(); } }, open ? "Hide details" : "Details"),
-      !u.exhausted && h("button", { class: "compact", dataset: { fk: "usage-continue" }, onclick: () => answer("continue") }, "Continue"),
-      h("button", { class: "compact", dataset: { fk: "usage-wait" }, title: "Keep sessions paused and resume them by themselves after the reset", onclick: () => act("usage.answer", { answer: "handover", autoResume: true, decisionId: d.id }) }, "Wait for reset"),
-      h("button", { class: "compact primary", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover"), autoRow); else answer("handover"); } }, "Hand over…")));
+      !u.exhausted && h("button", { class: "compact", dataset: { fk: "usage-continue" }, title: "Resume paused sessions and keep using the allowance", onclick: () => answer("continue") }, "Keep working"),
+      h("button", { class: "compact primary", dataset: { fk: "usage-wait" }, title: "Keep sessions paused and resume them by themselves after the reset", onclick: () => act("usage.answer", { answer: "handover", autoResume: true, decisionId: d.id }) }, "Wait for reset"),
+      h("button", { class: "compact", dataset: { fk: "usage-handover" }, onclick: () => { const t = activeTab(); if (t) openHandover(S, t, toast, () => answer("handover"), autoRow); else answer("handover"); } }, "Hand over…")));
     if (open) banner.append(h("div", { class: "banner usage-details small", id: "usage-details" }, detail));
     announce(`${headline}. ${line}.`, alertAnnouncer);
   } else if (u?.exhausted) banner.append(h("div", { class: "banner usage-decision" },
@@ -473,7 +484,7 @@ function ensurePane(t: any): Pane {
         h("option", { value: "session" }, "This session"), h("option", { value: "project" }, "Whole project")),
       h("span", { class: "grow" }),
       h("button", { class: "compact", title: "Undo everything one prompt (or this whole session) changed, or go back to a checkpoint", onclick: () => openRestoreSet(t.missionId, toast, () => loadChanges(pane), t.viewId) }, "Undo changes…"),
-      h("button", { class: "icon", title: "Hide changes", "aria-label": "Hide changes", onclick: () => { side.classList.add("hidden"); side.classList.remove("peek"); call("layout", { viewId: t.viewId, changesOpen: false }); renderTitle(pane, S.tabs.find((x: any) => x.viewId === t.viewId)); } }, "×")),
+      h("button", { class: "icon", title: "Hide changes", "aria-label": "Hide changes", onclick: () => closeChanges(pane) }, "×")),
     peers, changes);
   work.appendChild(root);
   term.mount(termHost);
@@ -698,15 +709,16 @@ function tabMenuItems(t: any): MenuEntry[] {
     if (a) requestAnimationFrame(() => openMenu(a, entries));
   };
   return [
-    { label: "New session here  Ctrl+N", onClick: () => startSession(S, toast, focusActive, t.fullPath) },
-    { label: "Rename…  F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
+    { label: "New session here", key: "Ctrl+N", onClick: () => startSession(S, toast, focusActive, t.fullPath) },
+    { label: "Rename…", key: "F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     audioNotes()
-      ? { label: t.memo ? "My memo ›" : "Record a memo for myself  Ctrl+Shift+N", detail: t.memo ? clock(t.memo.seconds) : undefined, onClick: () => { if (!t.memo) { void startMemo(t); return; } const a = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (a) requestAnimationFrame(() => memoMenu(t, a)); } }
+      ? { label: t.memo ? "My memo ›" : "Record a memo for myself", key: t.memo ? undefined : "Ctrl+Shift+N", detail: t.memo ? clock(t.memo.seconds) : undefined, onClick: () => { if (!t.memo) { void startMemo(t); return; } const a = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (a) requestAnimationFrame(() => memoMenu(t, a)); } }
       : { label: t.note ? "Edit my note…" : "Add a note for myself…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     audioNotes() && { label: t.note ? "Edit my text note…" : "Write a text note…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     simple() && t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
-    { label: "Save checkpoint…  Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
+    { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
+    { label: "Save checkpoint…", key: "Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
       ? { label: "Mark complete", detail: "the work is checked and finished", onClick: () => completeMission(t) }
       : { label: "Reopen", onClick: () => act("reopenMission", { missionId: t.missionId, viewId: t.viewId }) }),
@@ -719,11 +731,10 @@ function tabMenuItems(t: any): MenuEntry[] {
     { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
       { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
       { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
-      t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) },
-      { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) }]) },
+      t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) }]) },
     { label: "Advanced ›", detail: "details, live changes, pin, process", onClick: () => subMenu([{ heading: "Advanced" },
       { label: "Session details", onClick: () => showDetails(t) },
-      { label: "Live changes window  F12", onClick: () => toggleLive(t) },
+      { label: "Live changes window", key: "F12", onClick: () => toggleLive(t) },
       { label: "Rescan project for changes", onClick: () => act("rescan", { projectId: t.projectId }).then(() => { const p = panes.get(t.viewId); if (p) loadChanges(p); }) },
       "sep",
       { label: "Show changes panel", onClick: () => { panes.get(t.viewId)?.side.classList.remove("hidden"); panes.get(t.viewId)?.side.classList.add("peek"); call("layout", { viewId: t.viewId, changesOpen: true }); } },
@@ -732,7 +743,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
         : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }]) },
     "sep",
-    { label: "Close tab  Ctrl+W", onClick: () => smartClose(t.viewId) },
+    { label: "Close tab", key: "Ctrl+W", onClick: () => smartClose(t.viewId) },
     { label: "Remove from list", danger: true, onClick: () => removeFromList(t) },
   ];
 }
@@ -907,6 +918,17 @@ function openNoteEditor(viewId: string) {
   inp.select();
 }
 
+function changesOpen(p: Pane) { return p.side.classList.contains("peek") && !p.side.classList.contains("hidden"); }
+
+function closeChanges(p: Pane, refocus = false) {
+  p.side.classList.add("hidden");
+  p.side.classList.remove("peek");
+  void call("layout", { viewId: p.viewId, changesOpen: false });
+  const t = S.tabs.find((x: any) => x.viewId === p.viewId);
+  if (t) renderTitle(p, t);
+  if (refocus) p.title.querySelector<HTMLElement>(`[data-fk="peek-${CSS.escape(p.viewId)}"]`)?.focus();
+}
+
 function narrowLayout() { return window.innerWidth < 1000; }
 
 function toggleChangesPeek(p: Pane, t: any) {
@@ -952,13 +974,14 @@ function renderTitleRow(p: Pane, t: any) {
   put(p.title,
     h("div", { class: "tr-left" },
       h("span", { class: `state-label ${status.cls}`, title: stateTip }, stateText),
-      noteChip(t),
       h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(t.fullPath)),
       t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
       t.priority !== "Normal" && h("span", { class: `badge ${t.priority === "Critical" ? "bad" : ""}`, title: t.priorityTip }, t.priority),
       t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
+    h("div", { class: "tr-title", title: hasTitle(t) ? t.title : "", "aria-hidden": "true" }, hasTitle(t) ? t.title : ""),
     h("div", { class: "tr-right" },
+    noteChip(t),
     h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
       onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
     !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
@@ -1124,30 +1147,30 @@ function renderCards(p: Pane) {
         h("button", { class: "link cs-text", title: c.text, onclick: () => { openCards.add(c.id); renderCards(p); p.cards.querySelector<HTMLElement>(`[data-fk="card-${CSS.escape(c.id)}"]`)?.focus(); } },
           h("strong", null, who + ": "), c.text),
         h("button", { class: "compact", dataset: { fk: "card-open-" + c.id }, onclick: () => { openCards.add(c.id); renderCards(p); } }, "Open"),
-        h("button", { class: "icon", title: "Dismiss", "aria-label": `Dismiss the note from ${who}`, onclick: () => act("cards.dismiss", { cardId: c.id }) }, "✕")));
+        h("button", { class: "icon", title: "Dismiss", "aria-label": `Dismiss the message from ${who}`, onclick: () => act("cards.dismiss", { cardId: c.id }) }, "✕")));
       continue;
     }
     const changedElsewhere = edit && edit.base !== c.text;
-    const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Note ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
+    const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Message ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
       oninput: (e: any) => cardEdits.set(c.id, { base: edit?.base ?? c.text, text: e.target.value }) }) as HTMLTextAreaElement;
     txt.value = edit ? edit.text : c.text;
     p.cards.append(h("div", { class: `card ${c.type}` },
       h("div", { class: "row" }, h("strong", null, `${c.type.charAt(0).toUpperCase() + c.type.slice(1)} ${incoming ? `from tab ${c.from}` : `for tab ${c.to}`}`), h("span", { class: "muted small grow" }, incoming ? c.fromTitle : c.toTitle)),
       txt,
-      changedElsewhere && h("div", { class: "small warn-text" }, "This note changed elsewhere while you edited it. Your text is kept; the new text is: ", c.text),
+      changedElsewhere && h("div", { class: "small warn-text" }, "This message changed elsewhere while you edited it. Your text is kept; the new text is: ", c.text),
       h("div", { class: "actions" },
         h("button", { dataset: { fk: "card-x-" + c.id }, onclick: async () => { const r = await act("cards.dismiss", { cardId: c.id }); if (r.ok) cardEdits.delete(c.id); } }, "Dismiss"),
         !edit && h("button", { class: "link", onclick: () => { openCards.delete(c.id); renderCards(p); } }, "Fold"),
-        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the note in your message box so you can review it before sending. It is also copied." : `Opens the note for review in tab ${c.to} · ${c.toTitle ?? ""}. It is also copied.`, onclick: async (e: MouseEvent) => {
+        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the message in your message box so you can review it before sending. It is also copied." : `Opens the message for review in tab ${c.to} · ${c.toTitle ?? ""}. It is also copied.`, onclick: async (e: MouseEvent) => {
           const btn = e.currentTarget as HTMLButtonElement;
           if (btn.disabled) return;
           btn.disabled = true;
           try {
             const clip = await call("clipboard.write", { text: txt.value });
             const r = await call<any>("cards.deliver", { cardId: c.id, text: txt.value });
-            if (!r.ok) { toast(`${r.error ?? "Not delivered"}${clip.ok ? " The note is on the clipboard." : ""}`, "failure"); return; }
+            if (!r.ok) { toast(`${r.error ?? "Not delivered"}${clip.ok ? " The message is on the clipboard." : ""}`, "failure"); return; }
             cardEdits.delete(c.id);
-            toast(`${r.message ?? "Ready"}${clip.ok ? " The note is also on the clipboard." : " The clipboard was not available; the note is safe in the review draft."}`, clip.ok ? "success" : "info");
+            toast(`${r.message ?? "Ready"}${clip.ok ? " The message is also on the clipboard." : " The clipboard was not available; the message is safe in the review draft."}`, clip.ok ? "success" : "info");
             const viewId = r.data?.viewId;
             for (let i = 0; viewId && i < 50 && !(S.tabs.some((x: any) => x.viewId === viewId) && panes.get(viewId)); i++) await new Promise((res) => setTimeout(res, 100));
             if (viewId && panes.get(viewId)) { await activate(viewId); await panes.get(viewId)?.editor.load(r.resultId ?? undefined); panes.get(viewId)?.editor.focus(); }
@@ -1160,21 +1183,21 @@ function renderPeers(p: Pane, t: any) {
   clear(p.peers);
   if (!t.peers?.length) return;
   p.peers.append(h("div", { class: "peers-head" }, h("strong", null, "Also in this project"),
-    h("button", { class: "link", onclick: () => proposeCard(t) }, "Send a note…")));
+    h("button", { class: "link", onclick: () => proposeCard(t) }, "Message a tab…")));
   for (const r of t.peers) p.peers.append(h("div", { class: "peer", title: r.files.join("\n") },
     h("span", { class: "badge" }, String(r.tabNumber)), h("span", { class: "grow ellipsis" }, r.title), h("span", { class: "muted small" }, r.state)));
 }
 
 function proposeCard(t: any) {
   const target = h("select", null, ...t.peers.map((r: any) => h("option", { value: r.missionId }, `${r.tabNumber} · ${r.title}`))) as HTMLSelectElement;
-  const type = h("select", null, ...["question", "warning", "constraint"].map((x) => h("option", { value: x }, x))) as HTMLSelectElement;
-  const ta = h("textarea", { class: "mono", rows: 4, placeholder: "What should the other session know?", "aria-label": "Note" }) as HTMLTextAreaElement;
-  target.setAttribute("aria-label", "To"); type.setAttribute("aria-label", "Note type");
-  const dlg = modal("Note for another session", h("div", null, h("div", { class: "row" }, "To ", target, " as ", type), ta,
-    h("p", { class: "muted small" }, "You review the note before it is delivered. Nothing is sent automatically."),
+  const type = h("select", null, ...[["question", "Question"], ["warning", "Warning"], ["constraint", "Constraint"]].map(([v, x]) => h("option", { value: v }, x))) as HTMLSelectElement;
+  const ta = h("textarea", { class: "mono", rows: 4, placeholder: "What should the other session know?", "aria-label": "Message" }) as HTMLTextAreaElement;
+  target.setAttribute("aria-label", "To"); type.setAttribute("aria-label", "Type");
+  const dlg = modal("Message to another tab", h("div", null, h("div", { class: "row" }, "To ", target, " as ", type), ta,
+    h("p", { class: "muted small" }, "You review the message before it is delivered. Nothing is sent automatically."),
     h("div", { class: "actions" },
       h("button", { onclick: () => (dlg as any).requestClose() }, "Cancel"),
-      h("button", { class: "primary", onclick: async () => { const r = await act("cards.propose", { fromMissionId: t.missionId, toMissionId: target.value, type: type.value, text: ta.value }); if (r.ok) dlg.remove(); } }, "Create note"))),
+      h("button", { class: "primary", onclick: async () => { const r = await act("cards.propose", { fromMissionId: t.missionId, toMissionId: target.value, type: type.value, text: ta.value }); if (r.ok) dlg.remove(); } }, "Send for review"))),
     { dirty: () => ta.value.trim() !== "" });
 }
 
@@ -1203,7 +1226,9 @@ function renderWork() {
       h("h2", null, "No open sessions"),
       h("p", null, "Pick up a recent session, or start a new one in a project folder."),
       recent,
-      h("button", { class: "primary", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Sessions  ·  Ctrl+T"),
+      h("div", { class: "row empty-actions" },
+        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "New session"),
+        h("button", { dataset: { fk: "empty-open" }, title: "Find and reopen a session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, toastAction) }, "Open a session")),
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
         h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
@@ -1234,7 +1259,7 @@ function renderWork() {
       clear(idle);
       if (t.externalState && t.externalState !== "closed") idle.append(h("div", { class: "hold needs", role: "status" },
         t.externalState === "active" ? "This conversation was written to in the last few minutes: it is open in another terminal. Close it there first." : "Claude Code is running in another window and it might be this conversation.",
-        h("button", { class: "link", onclick: () => call("rescan", { projectId: t.projectId }) }, " Recheck"),
+        h("button", { class: "link", onclick: () => act("rescan", { projectId: t.projectId }) }, " Recheck"),
         t.externalState === "uncertain" && h("button", { class: "link", title: "Confirm that this conversation is not open anywhere else. Continuing adds to its original history.", onclick: () => act("external.confirmClosed", { missionId: t.missionId, viewId: t.viewId }) }, " I closed it")));
       idle.append(h("div", null, t.interrupted ? t.interruptedNote ?? "Interrupted" : "Claude Code is not running in this tab."),
         h("div", { class: "small" }, t.queue.length ? `${plural(t.queue.length, "queued message")} will be sent when it starts and nothing holds it.` : "Starting it opens Claude in this project folder. Nothing is sent until you write."),
@@ -1363,7 +1388,13 @@ function renderDrawer() {
   const dismissable = (S.notices ?? []).filter((n: any) => !n.resolved && !n.actionable);
   drawer.append(h("div", { class: "drawer-head" }, h("strong", null, "Notifications"), h("span", { class: "grow" }),
     dismissable.length > 0 && h("button", { class: "link", dataset: { fk: "dismiss-all" }, title: "Dismiss every notification that does not need a decision",
-      onclick: async () => { for (const n of dismissable) await call("notices.resolve", { id: n.id }); toast(`Dismissed ${plural(dismissable.length, "notification")}. Ones that need a decision stay.`); } }, "Dismiss all"),
+      onclick: async () => {
+        const results = await Promise.all(dismissable.map((n: any) => call("notices.resolve", { id: n.id })));
+        const failed = results.filter((r) => !r.ok);
+        const done = results.length - failed.length;
+        if (failed.length) toast(`${done ? `Dismissed ${plural(done, "notification")}. ` : ""}${plural(failed.length, "notification")} could not be dismissed. ${failed[0].error ?? "Try again."}`, "failure");
+        else toast(`Dismissed ${plural(done, "notification")}. Ones that need a decision stay.`);
+      } }, "Dismiss all"),
     h("button", { class: "icon", dataset: { fk: "drawer-close" }, "aria-label": "Close notifications", onclick: closeDrawer }, "×")));
   const list = h("div", { class: "notices" });
   if (!S.notices?.length) list.append(h("div", { class: "empty" }, "Nothing needs you."));
@@ -1374,7 +1405,7 @@ function renderDrawer() {
       n.detail && h("details", null, h("summary", null, "Details"), h("pre", { class: "small" }, n.detail)),
       h("div", { class: "actions" },
         n.actionLabel && !n.resolved && h("button", { class: "primary", dataset: { fk: "n-go-" + n.id }, onclick: (e: MouseEvent) => noticeAction(n, e.currentTarget as HTMLElement) }, n.actionLabel),
-        !n.resolved && h("button", { dataset: { fk: "n-x-" + n.id }, onclick: () => call("notices.resolve", { id: n.id }) }, "Dismiss"))));
+        !n.resolved && h("button", { dataset: { fk: "n-x-" + n.id }, onclick: () => act("notices.resolve", { id: n.id }) }, "Dismiss"))));
   }
   drawer.append(list);
 }
@@ -1415,7 +1446,6 @@ window.addEventListener("resize", () => {
   if (n === wasNarrow) return;
   wasNarrow = n;
   document.body.classList.toggle("narrow", n);
-  if (!n) for (const p of panes.values()) p.side.classList.remove("peek");
   renderAll();
 });
 
@@ -1545,6 +1575,9 @@ window.addEventListener("keydown", (e) => {
     if (!drawer.classList.contains("hidden")) { closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }
     const t = activeTab();
     const p = t ? panes.get(t.viewId) : null;
+    if (p && changesOpen(p) && !document.querySelector(".ctx-menu") && (p.side.contains(document.activeElement) || document.activeElement === document.body)) {
+      closeChanges(p, true); e.preventDefault(); e.stopPropagation(); return;
+    }
     const ae = document.activeElement as HTMLElement | null;
     const ownEsc = !!document.querySelector(".cm-tooltip-autocomplete") || !!document.querySelector(".sel-bar:not([hidden])")
       || (!!ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT"));

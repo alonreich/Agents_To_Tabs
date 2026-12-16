@@ -91,7 +91,7 @@ export class PromptEditor {
     this.moreBtn = h("button", { class: "compact composer-more", title: "Draft options: save, Notepad++, history, discard", "aria-label": "Draft options", "aria-haspopup": "menu", "aria-expanded": "false",
       onclick: () => openMenu(this.moreBtn, [
         { heading: this.statusText || "Draft" },
-        { label: "Save draft  Ctrl+S", onClick: () => this.save(true) },
+        { label: "Save draft", key: "Ctrl+S", onClick: () => this.save(true) },
         { label: "Open in Notepad++", onClick: () => this.openNpp() },
         { label: "Draft history", onClick: () => this.showHistory() },
         "sep",
@@ -109,7 +109,8 @@ export class PromptEditor {
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
           autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
-          EditorView.contentAttributes.of({ "aria-label": "Prompt" }),
+          EditorView.contentAttributes.of({ "aria-label": "Message Claude", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences" }),
+          EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
             { key: "Enter", run: (view) => { if (this.ctrlEnter) return insertNewlineAndIndent(view); this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
@@ -676,6 +677,23 @@ export class PromptEditor {
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
+}
+
+export function replaceText(e: InputEvent, view: EditorView): boolean {
+  if (view.state.readOnly || e.isComposing) return false;
+  const replacing = e.inputType === "insertReplacementText";
+  if (!replacing && e.inputType !== "insertText") return false;
+  const text = e.data ?? e.dataTransfer?.getData("text/plain") ?? null;
+  const range = e.getTargetRanges?.()[0];
+  if (text === null || !range) return false;
+  let from: number, to: number;
+  try { from = view.posAtDOM(range.startContainer, range.startOffset); to = view.posAtDOM(range.endContainer, range.endOffset); } catch { return false; }
+  if (from > to) [from, to] = [to, from];
+  const sel = view.state.selection.main;
+  if (!replacing && (from === to || (from === sel.from && to === sel.to))) return false;
+  e.preventDefault();
+  view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, userEvent: "input.type", scrollIntoView: true });
+  return true;
 }
 
 function fontTheme(size: number) {

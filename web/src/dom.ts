@@ -93,7 +93,7 @@ export function uid(): string {
 
 export function put(el: Element, ...children: Child[]) { append(el, children); return el; }
 
-export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string } | { heading: string } | "sep" | null | false | undefined;
+export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string; key?: string } | { heading: string } | "sep" | null | false | undefined;
 
 let openMenuEl: HTMLElement | null = null;
 
@@ -112,11 +112,14 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: nu
     if (!e) continue;
     if (e === "sep") { menu.appendChild(h("div", { class: "sep", role: "separator" })); continue; }
     if ("heading" in e) { menu.appendChild(h("div", { class: "menu-note" }, e.heading)); continue; }
+    const text = (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label;
+    const detail = e.detail ? h("span", { class: "menu-detail" }, e.detail) : null;
     const b = h("button", {
-      class: "menu-btn" + (e.danger ? " danger-text" : ""), role: e.checked === undefined ? "menuitem" : "menuitemradio",
+      class: "menu-btn" + (e.danger ? " danger-text" : "") + (e.key ? " has-key" : ""), role: e.checked === undefined ? "menuitem" : "menuitemradio",
       "aria-checked": e.checked === undefined ? undefined : String(e.checked), tabindex: -1,
+      "aria-keyshortcuts": e.key ? e.key.replace(/Ctrl/g, "Control") : undefined,
       onclick: () => { closeMenu(); back(); e.onClick(); },
-    }, (e.checked ? "✓ " : e.checked === false ? " " : "") + e.label, e.detail ? h("span", { class: "menu-detail" }, e.detail) : null) as HTMLButtonElement;
+    }, ...(e.key ? [h("span", { class: "menu-main" }, text, detail), h("kbd", { class: "menu-key", "aria-hidden": "true" }, e.key)] : [text, detail])) as HTMLButtonElement;
     items.push(b);
     menu.appendChild(b);
   }

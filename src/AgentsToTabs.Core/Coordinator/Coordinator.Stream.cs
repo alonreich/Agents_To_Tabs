@@ -6,7 +6,7 @@ using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
 
-public sealed record PendingAsk(string RequestId, string Tool, string InputJson, string Question);
+public sealed record PendingAsk(string RequestId, string Tool, string InputJson, string Question, string? SessionRulesJson = null);
 
 public sealed partial class Coordinator
 {
@@ -47,7 +47,7 @@ public sealed partial class Coordinator
             else
             {
                 var question = AskQuestion(tool, input);
-                run.PendingAsk = new PendingAsk(requestId, tool, input.ValueKind == JsonValueKind.Undefined ? "{}" : input.GetRawText(), question);
+                run.PendingAsk = new PendingAsk(requestId, tool, input.ValueKind == JsonValueKind.Undefined ? "{}" : input.GetRawText(), question, SessionRules(req));
                 run.PendingQuestion = question;
                 SetRunState(run, RunState.AwaitingInput);
                 AddNotice(new Notice
@@ -62,7 +62,24 @@ public sealed partial class Coordinator
         Changed();
     }
 
-    public OpResult AnswerAsk(string missionId, string viewId, long leaseGen, string opId, string requestId, bool allow, JsonElement answers, string? message)
+    internal static string? SessionRules(JsonElement req)
+    {
+        if (req.ValueKind != JsonValueKind.Object || !req.TryGetProperty("permission_suggestions", out var list) || list.ValueKind != JsonValueKind.Array) return null;
+        var kept = new JsonArray();
+        foreach (var sgg in list.EnumerateArray())
+        {
+            if (sgg.ValueKind != JsonValueKind.Object || JsonNode.Parse(sgg.GetRawText()) is not JsonObject o) continue;
+            var type = Str(sgg, "type");
+            if (type == "addRules" && Str(sgg, "behavior") == "allow" && o["rules"] is JsonArray { Count: > 0 }) { }
+            else if (type == "addDirectories" && o["directories"] is JsonArray { Count: > 0 }) { }
+            else continue;
+            o["destination"] = "session";
+            kept.Add(o);
+        }
+        return kept.Count > 0 ? kept.ToJsonString() : null;
+    }
+
+    public OpResult AnswerAsk(string missionId, string viewId, long leaseGen, string opId, string requestId, bool allow, JsonElement answers, string? message, bool rememberForSession = false)
     {
         Run? run;
         JsonObject response;
@@ -75,18 +92,20 @@ public sealed partial class Coordinator
             var gen = Projects[run.ProjectId].OwnerGeneration;
             var err = run.Lease.Validate(new MutationContext(run.RunId, run.AccountId, gen, viewId, leaseGen, opId), gen);
             if (err is not null) return OpResult.Fail(err);
+            if (allow && rememberForSession && ask.SessionRulesJson is null) return OpResult.Fail("Claude Code did not offer a rule for this session. Use Allow instead.");
             if (allow)
             {
                 var updated = JsonNode.Parse(ask.InputJson) as JsonObject ?? new JsonObject();
                 if (answers.ValueKind == JsonValueKind.Object) updated["answers"] = JsonNode.Parse(answers.GetRawText());
                 response = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = updated };
+                if (rememberForSession) response["updatedPermissions"] = JsonNode.Parse(ask.SessionRulesJson!);
             }
             else response = new JsonObject { ["behavior"] = "deny", ["message"] = string.IsNullOrWhiteSpace(message) ? "The user declined this action." : Trim(message.Trim(), 2000) };
             run.PendingAsk = null;
             run.PendingQuestion = null;
             SetRunState(run, RunState.Busy);
             foreach (var n in Notices.Values.Where(n => n.GroupKey == "input-" + missionId && !n.Resolved)) { n.Resolved = true; SaveNotice(n); }
-            LogEvent("ask-answered", run.AccountId, run.MissionId, run.RunId, new { requestId, allow });
+            LogEvent("ask-answered", run.AccountId, run.MissionId, run.RunId, new { requestId, allow, session = allow && rememberForSession });
         }
         var sent = ((IStructuredSession)run.Worker!).Respond(requestId, response);
         Changed();

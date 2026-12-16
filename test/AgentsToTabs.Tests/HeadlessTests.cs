@@ -115,6 +115,38 @@ public class HeadlessTests
     }
 
     [Fact]
+    public async Task AllowForThisSessionSendsOnlySessionScopedAllowRules()
+    {
+        var (f, a, m, run, w, written) = Running();
+        using var _f = f;
+        await SessionStart(f, run, m);
+        var view = f.C.Workspace(a).Tabs.Single().ViewId;
+        var r = f.C.Runs[run];
+        w.FeedForTests("""{"type":"control_request","request_id":"s0","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}""");
+        Assert.False(f.C.AnswerAsk(m, view, r.Lease.Generation, "op0", "s0", true, default, null, true).Ok);
+        Assert.Equal("s0", r.PendingAsk?.RequestId);
+        Assert.True(f.C.AnswerAsk(m, view, r.Lease.Generation, "op0b", "s0", true, default, null).Ok);
+        Assert.False(written.Lines.Last().GetProperty("response").GetProperty("response").TryGetProperty("updatedPermissions", out _));
+
+        w.FeedForTests("""{"type":"control_request","request_id":"s1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"npm test"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test:*"}],"behavior":"allow","destination":"userSettings"},{"type":"setMode","mode":"bypassPermissions","destination":"session"},{"type":"addRules","rules":[{"toolName":"Bash"}],"behavior":"deny","destination":"session"},{"type":"addDirectories","directories":["D:/Other"],"destination":"localSettings"}]}}""");
+        Assert.True(f.C.AnswerAsk(m, view, r.Lease.Generation, "op1", "s1", true, default, null, true).Ok);
+        var resp = written.Lines.Last().GetProperty("response").GetProperty("response");
+        Assert.Equal("allow", resp.GetProperty("behavior").GetString());
+        var rules = resp.GetProperty("updatedPermissions").EnumerateArray().ToList();
+        Assert.Equal(2, rules.Count);
+        Assert.All(rules, x => Assert.Equal("session", x.GetProperty("destination").GetString()));
+        Assert.Equal("addRules", rules[0].GetProperty("type").GetString());
+        Assert.Equal("allow", rules[0].GetProperty("behavior").GetString());
+        Assert.Equal("addDirectories", rules[1].GetProperty("type").GetString());
+
+        w.FeedForTests("""{"type":"control_request","request_id":"s2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"npm test"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test:*"}],"behavior":"allow","destination":"session"}]}}""");
+        Assert.True(f.C.AnswerAsk(m, view, r.Lease.Generation, "op2", "s2", false, default, "no", true).Ok);
+        var deny = written.Lines.Last().GetProperty("response").GetProperty("response");
+        Assert.Equal("deny", deny.GetProperty("behavior").GetString());
+        Assert.False(deny.TryGetProperty("updatedPermissions", out _));
+    }
+
+    [Fact]
     public async Task QuestionsToolCarriesTheChosenAnswersAndDenyCarriesTheNote()
     {
         var (f, a, m, run, w, written) = Running();

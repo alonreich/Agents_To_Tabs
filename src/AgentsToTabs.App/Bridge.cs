@@ -283,7 +283,7 @@ public sealed class Bridge : IDisposable
             }
             case "input": return _c.TerminalInput(S(a, "viewId"), L(a, "leaseGen"), S(a, "opId"), S(a, "data"));
             case "resize": return _c.TerminalResize(S(a, "viewId"), L(a, "leaseGen"), (short)L(a, "cols"), (short)L(a, "rows"));
-            case "answer": return _c.AnswerAsk(S(a, "missionId"), S(a, "viewId"), L(a, "leaseGen"), SN(a, "opId") ?? Guid.NewGuid().ToString("N"), S(a, "requestId"), B(a, "allow"), a.TryGetProperty("answers", out var answers) ? answers : default, SN(a, "message"));
+            case "answer": return _c.AnswerAsk(S(a, "missionId"), S(a, "viewId"), L(a, "leaseGen"), SN(a, "opId") ?? Guid.NewGuid().ToString("N"), S(a, "requestId"), B(a, "allow"), a.TryGetProperty("answers", out var answers) ? answers : default, SN(a, "message"), B(a, "session"));
             case "history": return _c.ConversationHistory(S(a, "missionId"));
             case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
             case "accounts.rename": return _c.RenameAccount(S(a, "accountId"), S(a, "alias"));

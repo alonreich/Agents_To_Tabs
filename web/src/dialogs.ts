@@ -648,9 +648,10 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         select("noteKind", "My session notes", [["audio", "Voice memo (default)"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line.",
         }),
+        h("h4", { class: "settings-group" }, "Startup and restart"),
         check("closeToTray", "Keep running when closed", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
         check("restoreTabs", "Reopen tabs on startup", "Opens the tabs you had last time. Applies at the next start."),
-        check("resumeAfterWindowsRestart", "Resume after Windows restarts", "If Windows restarts, installs updates or loses power while the app is open, the app opens by itself when you sign in and continues the sessions that were working. If you exit the app yourself, it stays closed."),
+        check("resumeAfterWindowsRestart", "Resume after Windows restarts", "Reopens the app and continues working sessions after Windows restarts. If you exit the app yourself, it stays closed."),
         check("autoResumeAfterRestart", "Send waiting messages after I reopen the app", "After you exit and open the app again, waiting messages are sent by themselves. Off: they wait for you."),
         select("idleNavigateSeconds", "Switch to resumed tabs", [["0", "Never, just suggest"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
           numeric: true, extra: (v) => `After ${v} s`,
@@ -678,10 +679,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     },
     Appearance: () => [
       select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]]),
-      check("ctrlEnterToSend", "Send with Ctrl+Enter", "Enter adds a new line. Turn off to send with Enter."),
-      check("wordWrap", "Wrap long lines in the message box"),
-      num("editorFontSize", "Message box text size", { min: 10, max: 28, unit: "px" }),
       check("reducedMotion", "Reduce motion", "Turns off animations. The Windows setting for this is followed too."),
+      h("h4", { class: "settings-group" }, "Message box"),
+      check("ctrlEnterToSend", "Send with Ctrl+Enter", "Enter adds a new line. Turn off to send with Enter."),
+      check("wordWrap", "Wrap long lines"),
+      num("editorFontSize", "Text size", { min: 10, max: 28, unit: "px" }),
     ],
     Storage: async () => {
       const [st, ds] = await Promise.all([call<any>("storage"), call<any>("data.summary")]);
@@ -798,7 +800,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
         h("div", { class: "actions start" },
           h("button", { dataset: { fk: "claude-choose" }, onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); if (x.ok) await rerender(); } } }, "Choose another…"),
-          h("button", { dataset: { fk: "recheck" }, onclick: async () => { await call("components.recheck"); await rerender(); } }, "Recheck"),
+          h("button", { dataset: { fk: "recheck" }, onclick: async () => { const r = await call("components.recheck"); if (!r.ok) toast(r.error ?? "Could not check again.", "failure"); await rerender(); } }, "Recheck"),
           !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.ok ? x.message ?? "Installing Claude Code" : x.error ?? "Not installed", x.ok ? "info" : "failure"); } }, "Install Claude Code (npm)")),
         h("h3", null, "Capabilities"),
         ...(c.capabilities ?? []).map((k: any) => h("div", { class: "row" }, h("span", { class: k.available ? "dot ok" : "dot bad", "aria-hidden": "true" }), h("span", { class: "grow" }, k.name, h("span", { class: "sr-only" }, k.available ? " (available)" : " (not available)")), h("span", { class: "muted small" }, k.evidence))),
@@ -1115,8 +1117,9 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
   const claudeOk = ready.state === "ready";
   const retry = h("button", { onclick: async () => {
     retry.disabled = true; retry.textContent = "Checking…";
-    await call("components.recheck");
+    const r = await call("components.recheck");
     retry.disabled = false; retry.textContent = "Retry";
+    if (!r.ok) toast(r.error ?? "Could not check again.", "failure");
   } }, "Retry") as HTMLButtonElement;
   const stateLabel: Record<string, string> = { ready: "ready", missing: "not found", incompatible: "too old", unverified: "not verified", checking: "checking…" };
   const signInSteps = (a: any) => a.kind === "ApiKey"
@@ -1143,7 +1146,7 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
       "Claude may edit inside the project folder and run ordinary commands. Actions the app recognizes as elevation, system changes or writes outside the project are denied. ",
       "This is policy-enforced through Claude Code hooks, not an operating-system sandbox: a command the app cannot classify may still change files elsewhere, so keep backups of important folders."),
     h("p", { class: "muted small" }, "Notepad++ is optional. Drafts are saved on this PC and can be written offline; only sending needs Claude Code and a connection."),
-    hasAccounts && h("button", { class: "primary", disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { await call("onboarding.complete"); } }, "Start working"),
+    hasAccounts && h("button", { class: "primary", disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { const r = await call("onboarding.complete"); if (!r.ok) toast(r.error ?? "Could not finish setup. Try again.", "failure"); } }, "Start working"),
     hasAccounts && !claudeOk && h("p", { class: "muted small" }, "Start working unlocks when Claude Code is ready.")));
 }
 

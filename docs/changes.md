@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- UI audit UX3: Esc closes `.side.peek` before the stop branch (`closeChanges`); Changes panel docked from 1000 px and kept open on resize; full-width conversation with an 880 px column only while Changes or the drawer is open; centered `.tr-title` grid title row with the note box first in `.tr-right`; tablist with roving tabindex, arrow keys, `aria-label` and mouse-only ×; no tab Turbo badge; `MenuEntry.key` with `aria-keyshortcuts`; composer `aria-label` Message Claude, spellcheck/autocorrect on and `replaceText` for `insertReplacementText`/ranged `insertText`; checked results for Dismiss all, reorder, rescan, notice dismiss, recheck and onboarding; cards renamed to messages; Folder & website access in the first menu; start-screen New session; usage banner Keep working with Wait for reset primary; Startup and restart and Message box settings groups; disabled help stays opaque; light `--info`, account email, tab label and nav contrast. `answer.session` → `AnswerAsk(rememberForSession)` sends `updatedPermissions` from `PendingAsk.SessionRulesJson` (allow `addRules`/`addDirectories`, forced `destination: session`).
+
 - Added [task routing](INDEX.md), [bridge scope](BRIDGE.md) and [release steps](RELEASE.md). Reconciled runtime, recovery, storage, ownership and verification guidance with the implementation.
 
 - Isolate CodeMirror history and attachments by draft, guard pending image submission and external editing, and test composer themes, reflow, shortcuts and recovery.

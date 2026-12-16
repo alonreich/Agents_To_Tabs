@@ -638,6 +638,8 @@ export class ChatView {
     const summary = toolSummary(tool, input);
     const note = h("input", { class: "ask-note", type: "text", placeholder: "Optional: tell Claude what to do instead", "aria-label": "Note for Claude" });
     const reason = str(req.decision_reason) || str(req.title) || str(req.description);
+    const sessionRule = Array.isArray(req.permission_suggestions) && req.permission_suggestions.some((x: Json) =>
+      (x?.type === "addRules" && x.behavior === "allow" && Array.isArray(x.rules) && x.rules.length > 0) || (x?.type === "addDirectories" && Array.isArray(x.directories) && x.directories.length > 0));
     return h("div", { class: "ask-inner" },
       h("div", { class: "ask-title" }, "Claude wants to ", h("b", null, askVerb(tool))),
       summary && h("div", { class: "ask-summary" }, short(summary, 300)),
@@ -645,6 +647,7 @@ export class ChatView {
       h("details", { class: "ask-detail" }, h("summary", null, "Details"), this.toolDetail(tool, input)),
       h("div", { class: "ask-actions" },
         h("button", { class: "primary", type: "button", dataset: { fk: "ask-allow" }, onclick: () => this.answer(requestId, true) }, "Allow"),
+        sessionRule && h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session"),
         h("button", { type: "button", dataset: { fk: "ask-deny" }, onclick: () => this.answer(requestId, false, undefined, note.value) }, "Deny"),
         note),
       h("div", { class: "ask-outcome" }));
@@ -680,10 +683,10 @@ export class ChatView {
     return form;
   }
 
-  private async answer(requestId: string, allow: boolean, answers?: Record<string, string>, message?: string) {
+  private async answer(requestId: string, allow: boolean, answers?: Record<string, string>, message?: string, session = false) {
     const card = this.asks.get(requestId);
     card?.querySelectorAll<HTMLButtonElement>("button, input").forEach((b) => (b.disabled = true));
-    const r = await call("answer", { missionId: this.missionId, viewId: this.viewId, leaseGen: this.leaseGen, opId: uid(), requestId, allow, answers, message: message?.trim() || undefined });
+    const r = await call("answer", { missionId: this.missionId, viewId: this.viewId, leaseGen: this.leaseGen, opId: uid(), requestId, allow, answers, message: message?.trim() || undefined, session: session || undefined });
     if (!r.ok) {
       chatToast(r.error || "The answer was not delivered.", "failure");
       if (card) this.updateAskCard(requestId, card);

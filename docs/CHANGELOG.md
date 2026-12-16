@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- The conversation now uses the whole window until you open a side panel. The session name sits in the middle of its title row and the memo sits next to Changes. Esc closes the Changes panel instead of stopping Claude. Windows spelling corrections work in the message box, and you can allow a request for the whole session.
+
 - Updated help for recovering interrupted work, retrying unsaved messages and switching accounts.
 
 - See the caret and selected text in every theme, expand the message box, preview images and choose Ctrl+Enter to send.
