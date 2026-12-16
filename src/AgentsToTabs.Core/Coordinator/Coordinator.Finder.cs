@@ -2,6 +2,7 @@ using System.Text.Json;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Storage;
 
 namespace AgentsToTabs.Core.Coordinator;
 
@@ -130,15 +131,25 @@ public sealed partial class Coordinator
         return joined.Length <= 300 ? joined : joined[..300] + "…";
     }
 
-    public OpResult RemoveFromList(string kind, string id)
+    public TimeSpan SessionUndoWindow { get; set; } = TimeSpan.FromSeconds(10);
+
+    public OpResult DeleteSession(string kind, string id)
     {
-        string conversationId;
+        PendingSessionDelete pending;
         lock (_gate)
         {
             if (kind == "mission")
             {
-                if (!Missions.TryGetValue(id, out var m)) return OpResult.Fail("Unknown session.");
+                if (!Missions.TryGetValue(id, out var m)) return OpResult.Fail("This session no longer exists.");
                 if (RunFor(id) is { Live: true }) return OpResult.Fail("Stop the session first.");
+                if (Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == id)) return OpResult.Fail("This session is already being deleted.");
+                var acc = Accounts.GetValueOrDefault(m.AccountId);
+                var transcript = acc is null ? null : TranscriptFor(m, acc);
+                pending = new PendingSessionDelete
+                {
+                    Kind = "mission", MissionId = id, SessionId = m.ConversationId, AccountId = m.AccountId, PreviousStatus = m.Status,
+                    ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(transcript) ?? acc?.ConfigDir ?? ExternalSessions.DefaultConfigDir(),
+                };
                 m.Status = MissionStatus.Archived;
                 SaveMission(m);
                 var ws = Workspace(m.AccountId);
@@ -146,12 +157,118 @@ public sealed partial class Coordinator
                 ws.ClosedStack.RemoveAll(t => t.MissionId == id);
                 if (ws.ActiveViewId is not null && ws.Tabs.All(t => t.ViewId != ws.ActiveViewId)) ws.ActiveViewId = ws.Tabs.FirstOrDefault()?.ViewId;
                 SaveWorkspace(ws);
-                conversationId = m.ConversationId;
             }
-            else conversationId = id;
+            else
+            {
+                var s = _externalCache.Values.SelectMany(c => c.Sessions).FirstOrDefault(x => string.Equals(x.SessionId, id, StringComparison.OrdinalIgnoreCase));
+                if (s is null) return OpResult.Fail("This session was not found. Open Sessions again.");
+                if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow)) return OpResult.Fail("This session may be open in another terminal. Close it there first.");
+                pending = new PendingSessionDelete { Kind = "external", SessionId = s.SessionId, ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(s.TranscriptPath) };
+            }
+            var sid = pending.SessionId;
+            SetSettingsLocked(s => { if (!s.HiddenSessionIds.Contains(sid)) s.HiddenSessionIds.Add(sid); });
+            pending.Due = Now + SessionUndoWindow;
+            Db.Put("session-delete", pending.Id, pending.AccountId, pending);
             _externalCache.Clear();
         }
-        UpdateSettings(s => { if (!s.HiddenSessionIds.Contains(conversationId)) s.HiddenSessionIds.Add(conversationId); });
-        return OpResult.Success(message: "Removed from the list. Claude Code still keeps its own copy of the conversation.");
+        var token = pending.Id;
+        _ = Task.Delay(SessionUndoWindow).ContinueWith(_ => { try { CommitSessionDelete(token); } catch { } }, TaskScheduler.Default);
+        Changed();
+        return OpResult.Success(token, "Session deleted.");
     }
+
+    public OpResult UndoSessionDelete(string token)
+    {
+        lock (_gate)
+        {
+            var p = Db.Get<PendingSessionDelete>("session-delete", token);
+            if (p is null) return OpResult.Fail("Too late to undo. The session is already deleted.");
+            Db.Delete("session-delete", token);
+            SetSettingsLocked(s => s.HiddenSessionIds.RemoveAll(x => string.Equals(x, p.SessionId, StringComparison.OrdinalIgnoreCase)));
+            if (p.MissionId is { } mid && Missions.TryGetValue(mid, out var m))
+            {
+                m.Status = p.PreviousStatus == MissionStatus.Archived ? MissionStatus.Open : p.PreviousStatus;
+                SaveMission(m);
+            }
+            _externalCache.Clear();
+        }
+        Changed();
+        return OpResult.Success(message: "Session restored.");
+    }
+
+    private void SetSettingsLocked(Action<AppSettings> change)
+    {
+        var copy = Json.Clone(Settings);
+        change(copy);
+        Settings = copy;
+        Db.Put("settings", "app", null, copy);
+    }
+
+    public bool IsDeletePending(string missionId)
+    {
+        lock (_gate) return Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == missionId);
+    }
+
+    public int CommitPendingSessionDeletes(bool all)
+    {
+        List<string> due;
+        lock (_gate) due = Db.All<PendingSessionDelete>("session-delete").Where(p => all || p.Due <= Now).Select(p => p.Id).ToList();
+        foreach (var id in due) CommitSessionDelete(id);
+        return due.Count;
+    }
+
+    internal void CommitSessionDelete(string token)
+    {
+        PendingSessionDelete? p;
+        var drafts = new List<string>();
+        lock (_gate)
+        {
+            p = Db.Get<PendingSessionDelete>("session-delete", token);
+            if (p is null) return;
+            Db.Delete("session-delete", token);
+            if (p.MissionId is { } mid && Missions.TryGetValue(mid, out var m))
+            {
+                foreach (var q in Queue.Values.Where(q => q.MissionId == mid).ToList()) { Queue.Remove(q.Id); Db.Delete("queue", q.Id); }
+                foreach (var d in Drafts.Values.Where(d => d.MissionId == mid).ToList()) { Drafts.Remove(d.Id); Db.Delete("draft", d.Id); drafts.Add(d.Id); }
+                foreach (var c in Cards.Values.Where(c => c.FromMissionId == mid || c.ToMissionId == mid).ToList()) { Cards.Remove(c.Id); Db.Delete("card", c.Id); }
+                foreach (var cp in Db.All<Checkpoint>("checkpoint", m.AccountId).Where(c => c.MissionId == mid)) Db.Delete("checkpoint", cp.Id);
+                foreach (var other in Missions.Values.Where(x => x.DependsOn.Any(d => d.OnMissionId == mid)).ToList())
+                {
+                    other.DependsOn.RemoveAll(d => d.OnMissionId == mid);
+                    SaveMission(other);
+                }
+                var ws = Workspace(m.AccountId);
+                if (ws.Tabs.RemoveAll(t => t.MissionId == mid) + ws.ClosedStack.RemoveAll(t => t.MissionId == mid) > 0) SaveWorkspace(ws);
+                Missions.Remove(mid);
+                Db.Delete("mission", mid);
+                LogEvent("session-delete", m.AccountId, mid, null, new { kind = p.Kind });
+            }
+            _externalCache.Clear();
+        }
+        if (p.MissionId is { } gone) try { File.Delete(MemoPath(gone)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (p.ConfigDir is { } dir && ClaudeSessionFiles.ValidId(p.SessionId))
+        {
+            var r = ClaudeSessionFiles.Delete(dir, p.SessionId);
+            if (r.Failed.Count > 0 && p.AccountId is { } acc)
+                lock (_gate) AddNotice(new Notice
+                {
+                    AccountId = acc, Kind = "failure", GroupKey = "session-delete-" + p.SessionId,
+                    Headline = "Some session files were not deleted", Sentence = "Claude Code may still be using them. Close it and delete the session again.",
+                    Detail = string.Join("\n", r.Failed),
+                });
+        }
+        Changed();
+    }
+}
+
+public sealed class PendingSessionDelete
+{
+    public string Id { get; set; } = Ids.New("del");
+    public string Kind { get; set; } = "mission";
+    public string? MissionId { get; set; }
+    public string SessionId { get; set; } = "";
+    public string? AccountId { get; set; }
+    public string? ConfigDir { get; set; }
+    public MissionStatus PreviousStatus { get; set; } = MissionStatus.Open;
+    public DateTimeOffset Due { get; set; }
 }

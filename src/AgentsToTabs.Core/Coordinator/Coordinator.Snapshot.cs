@@ -110,7 +110,7 @@ public sealed partial class Coordinator
             return new
             {
                 accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
-                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(),
+                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(), updates = _updates.ToList(),
                 onboarding = !Settings.OnboardingComplete, recovery = RecoveryFor(accId),
                 storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
                 version = StateVersion,

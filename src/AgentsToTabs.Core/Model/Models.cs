@@ -331,6 +331,9 @@ public sealed class AppSettings
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }
     public bool OnboardingComplete { get; set; }
+    public bool TurboRiskAccepted { get; set; }
+    public bool CheckUpdates { get; set; } = true;
+    public Dictionary<string, string> SkippedVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public long MaxCaptureFileBytes { get; set; } = 2 * 1024 * 1024;
     public int MaxBaselineFiles { get; set; } = 20000;
     public List<string> ExcludePatterns { get; set; } =

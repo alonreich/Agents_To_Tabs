@@ -258,13 +258,15 @@ export class ChatView {
   onFileLink?: (text: string) => void;
   onAccounts?: () => void;
   onSuggestion?: (text: string | null) => void;
+  onReply?: (text: string) => void;
+  private lastReply = "";
 
   constructor(viewId: string, missionId: string) {
     this.viewId = viewId;
     this.missionId = missionId;
-    this.list = h("div", { class: "chat-list", role: "log", "aria-label": "Conversation", "aria-live": "polite", "aria-relevant": "additions" });
+    this.list = h("div", { class: "chat-list", role: "log", "aria-label": "Conversation", "aria-live": "off" });
     this.empty = h("div", { class: "chat-empty" }, h("div", { class: "chat-empty-title" }, "Start the conversation"), h("div", null, "Type a message below. Claude works in this project and asks here before anything that needs your approval."));
-    this.status = h("div", { class: "chat-status", hidden: true, "aria-live": "polite" });
+    this.status = h("div", { class: "chat-status", hidden: true });
     const scroller = h("div", { class: "chat-scroll", tabindex: "0" }, h("div", { class: "chat-inner" }, this.empty, this.list, this.status));
     this.toolsToggle = h("button", { type: "button", class: "chat-tools-toggle", onclick: () => this.setToolsOpen(!this.toolsOpen) }) as HTMLButtonElement;
     const jump = () => { this.stick = true; this.el.classList.remove("away"); scroller.scrollTo({ top: scroller.scrollHeight }); };
@@ -294,6 +296,14 @@ export class ChatView {
   }
 
   focus() { this.scroller.focus(); }
+
+  focusAsk(): boolean {
+    const btn = [...this.list.querySelectorAll<HTMLButtonElement>('.ask[data-state="open"] [data-fk="ask-allow"]')].filter((b) => !b.disabled).pop();
+    if (!btn) return false;
+    btn.scrollIntoView({ block: "center" });
+    btn.focus();
+    return true;
+  }
 
   private async loadHistory() {
     const r = await call<string[]>("history", { missionId: this.missionId });
@@ -481,7 +491,7 @@ export class ChatView {
         this.user(m, history);
         return;
       case "result":
-        this.result(m);
+        this.result(m, history);
         return;
       case "system":
         this.system(m, history);
@@ -555,7 +565,7 @@ export class ChatView {
       const key = id + ":" + (b?.id ?? b?.type + ":" + short(str(b?.text) || str(b?.thinking), 200));
       if (this.seenBlocks.has(key)) continue;
       this.seenBlocks.add(key);
-      if (b?.type === "text" && str(b.text).trim()) { const raw = str(b.text); const el = h("div", { class: "bubble" }, renderMarkdown(raw, this.onFileLink), copyButton(() => raw, chatToast, "Copy message")); (el as any).rawText = raw; g.append(el); }
+      if (b?.type === "text" && str(b.text).trim()) { const raw = str(b.text); if (!history && !parent) this.lastReply = raw; const el = h("div", { class: "bubble" }, renderMarkdown(raw, this.onFileLink), copyButton(() => raw, chatToast, "Copy message")); (el as any).rawText = raw; g.append(el); }
       else if (b?.type === "thinking" && str(b.thinking).trim())
         g.append(h("details", { class: "thinking" }, h("summary", null, "Thought process"), h("div", { class: "thinking-body" }, renderMarkdown(b.thinking))));
       else if (b?.type === "tool_use") g.append(this.toolCard(b));
@@ -672,8 +682,12 @@ export class ChatView {
     modal(label, h("div", { class: "shot-view" }, h("img", { src, alt: label })), { wide: true });
   }
 
-  private result(m: Json) {
+  private result(m: Json, history = false) {
     this.setWorking(false);
+    const reply = this.lastReply.replace(/[`*_#>]/g, "").replace(/\s+/g, " ").trim();
+    this.lastReply = "";
+    const first = /^.{1,200}?[.!?](?=\s|$)/.exec(reply)?.[0] ?? reply.slice(0, 200);
+    if (!history) this.onReply?.(m.is_error ? "" : first);
     for (const [, l] of this.live) l.el.remove();
     this.live.clear();
     for (const card of this.tools.values()) if (card.dataset.state === "running") card.dataset.state = "stopped";

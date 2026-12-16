@@ -48,6 +48,7 @@ public class R2UsabilityTests
         using var f = new CoordinatorFixture((_, _) => throw new InvalidOperationException("start failed"));
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var m = f.NewMission(a, f.ProjectA.Path);
+        Assert.True(f.C.AcceptRisk("turbo").Ok);
         var set = await f.C.SetMode(m, PermissionMode.Turbo);
         Assert.True(set.Ok, set.Message);
         Assert.True(f.C.Missions[m].TurboLaunchApproved);
@@ -68,6 +69,7 @@ public class R2UsabilityTests
         var old = f.NewMission(a, f.ProjectA.Path);
         Assert.Equal(PermissionMode.Project, new AppSettings().DefaultMode);
         f.C.Settings.DefaultMode = PermissionMode.Turbo;
+        f.C.Settings.TurboRiskAccepted = true;
         var created = f.C.NewSession(a, f.ProjectA.Path, Priority.Normal, null, "Fresh", start: false).Id!;
         Assert.Equal(PermissionMode.Turbo, f.C.Missions[created].Mode);
         Assert.True(f.C.Missions[created].TurboLaunchApproved);

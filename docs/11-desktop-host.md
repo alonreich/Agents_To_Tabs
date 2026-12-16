@@ -32,3 +32,7 @@ Voice memos (`MemoRecorder.cs`, winmm MCI `waveaudio`, no extra packages): `memo
 ## Tray.cs / DiffWindow.cs
 
 Tray menu: Open, Sessions, live counts, Pause all, Resume all (`ResumeAll`: clears manual and restart holds), Settings, Exit; tooltip shows counts only, never project content. `DiffWindow` is a separate non-modal window bound to account + mission + change; it remembers its size. With `live: true` it is the Live changes window: one per session (`LiveFor`), opened beside the main window the first time, its own remembered placement (`live-placement`), toggled by `liveChanges`, closed from inside by `closeWindow`.
+
+## UpdateProbe.cs
+
+At startup, when `CheckUpdates` is on, `UpdateProbe.RunAsync` reads the installed Node.js, npm and Claude Code versions and asks nodejs.org (`dist/index.json`, newest LTS on the installed major line) and registry.npmjs.org (`npm`, `@anthropic-ai/claude-code`) for the latest. `UpdateCheck.FindAsync` (Core) compares versions and drops versions in `SkippedVersions` until a newer one appears. `updates.install` runs the offered command (`npm install -g …@latest`, `claude update` for native installs, `winget upgrade OpenJS.NodeJS.LTS`) in a visible window. Offline or failing lookups find nothing. Claude Code's native installer does not need Node.js; Node.js and npm only matter for the npm install.

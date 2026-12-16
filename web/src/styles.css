@@ -939,3 +939,8 @@ details.tool[hidden] { display: none; }
 .cm-ghost { color: var(--fg); opacity: .45; font-style: italic; pointer-events: none; white-space: pre-wrap; }
 .cm-ghost-key { font-style: normal; font-size: 10.5px; margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }
 .cm-editor:has(.cm-ghost) .cm-placeholder { display: none; }
+.chat-list > .msg, .chat-list > .chat-history > .msg { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+.banner.update { border-left: 4px solid var(--info); }
+.waiver-risks { margin: 6px 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.waiver .row.check { align-items: flex-start; }
+.chat-tools-toggle { opacity: 1; }

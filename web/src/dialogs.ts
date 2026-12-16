@@ -187,8 +187,6 @@ export async function startSession(S: any, toast: Toast, opened: () => void, fol
       if (!f.ok || !f.data) { if (f.error) toast(f.error, "failure"); return; }
       folder = f.data;
     }
-    const mode = String(S.settings?.defaultMode ?? "Project");
-    if (mode.toLowerCase() === "turbo" && !(await confirmTurbo())) return;
     const r = await call("newSession", { folder, priority: "Normal" });
     if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
     if (r.message) toast(r.message, "info");
@@ -196,21 +194,16 @@ export async function startSession(S: any, toast: Toast, opened: () => void, fol
   } finally { creating = false; }
 }
 
-export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (text: string, label: string, fn: () => void) => void) {
+export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (text: string, token: string | undefined, after?: () => void) => void) {
   const PAGE = 10;
-  let filter = "all";
+  const filter = "all";
   const results = h("div", { class: "finder-results gallery", role: "listbox", tabindex: -1, id: "finder-results", "aria-label": "Recent sessions" });
   const input = h("input", {
     type: "search", placeholder: "Search sessions", "aria-label": "Search sessions",
     role: "combobox", "aria-controls": "finder-results", "aria-expanded": "true", "aria-autocomplete": "list",
   }) as HTMLInputElement;
   const more = h("button", { class: "finder-more", hidden: true, onclick: () => showMore() }, "Show more");
-  const removedLink = h("button", { class: "link small finder-removed", onclick: () => { filter = filter === "archived" ? "all" : "archived"; heading(); search(); search.flush(); input.focus(); } }, "Removed sessions");
-  const title = h("div", { class: "finder-heading muted small" });
-  const heading = () => {
-    title.textContent = filter === "archived" ? "Removed sessions · open one to restore it" : "Recent sessions";
-    removedLink.textContent = filter === "archived" ? "Back to recent sessions" : "Removed sessions";
-  };
+  const title = h("div", { class: "finder-heading muted small" }, "Recent sessions");
   let sel = 0;
   let all: any[] = [];
   let shown = PAGE;
@@ -227,15 +220,6 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   const open = async (it: any, copy = false) => {
     if (!it.canResume && !(copy && it.kind === "external")) { toast(it.note ?? "This session cannot be resumed here.", "failure"); return; }
     if (it.accountId !== S.activeAccountId && !(await confirmOtherAccount(it))) return;
-    if (filter === "archived" && it.kind === "mission") {
-      if (it.accountId !== S.activeAccountId) {
-        const sw = await call("accounts.switch", { accountId: it.accountId });
-        if (!sw.ok) { toast(sw.error ?? "Could not switch accounts", "failure"); return; }
-        S.activeAccountId = it.accountId;
-      }
-      const x = await call("reopenMission", { missionId: it.id });
-      if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
-    }
     const r = await call("finder.open", { kind: it.kind, id: it.id, accountId: it.accountId, viewId: it.openViewId, copy });
     if (!r.ok) { toast(r.error ?? "Could not open", "failure"); return; }
     if (r.message) toast(r.message, "info");
@@ -244,23 +228,19 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const remove = async (it: any) => {
     const r = await call("finder.remove", { kind: it.kind, id: it.id });
-    if (!r.ok) { toast(r.error ?? "Not removed", "failure"); return; }
+    if (!r.ok) { toast(r.error ?? "Not deleted", "failure"); return; }
     all = all.filter((x) => x !== it); render();
-    if (it.kind === "mission" && undo && it.accountId === S.activeAccountId)
-      undo(`Removed "${it.title}" from the list.`, "Undo", async () => {
-        const x = await call("reopenMission", { missionId: it.id });
-        if (!x.ok) { toast(x.error ?? "Could not restore", "failure"); return; }
-        if (dlg.isConnected) search();
-      });
-    else toast(it.kind === "mission" ? "Removed from the list. Find it again under Removed sessions." : r.message ?? "Removed", "success");
+    const text = `Deleted "${it.title}" and its Claude Code files.`;
+    if (undo) undo(text, r.resultId ?? undefined, () => { if (dlg.isConnected) { search(); search.flush(); } });
+    else toast(text, "success");
   };
   const showMenu = (it: any, x: number, y: number) => {
     openMenu(input, [
       it.accountId !== S.activeAccountId && { heading: `Switches to ${it.accountAlias}` },
-      { label: filter === "archived" ? "Restore and open" : it.openViewId ? "Go to tab" : it.kind === "external" ? "Resume in a new tab" : "Open / resume", onClick: () => open(it) },
+      { label: it.openViewId ? "Go to tab" : "Resume session", onClick: () => open(it) },
       it.kind === "external" && { label: "Open as a separate copy", detail: "the original is not changed", onClick: () => open(it, true) },
-      filter !== "archived" && "sep",
-      filter !== "archived" && { label: "Remove from list", danger: true, onClick: () => remove(it) },
+      "sep",
+      { label: "Delete session", detail: "Ctrl+Z undoes it for a moment", danger: true, onClick: () => remove(it) },
     ], { x, y });
   };
   const card = (it: any, i: number) => {
@@ -269,13 +249,13 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     return h("div", {
       class: "finder-row finder-card" + (i === sel ? " sel" : "") + (it.canResume ? "" : " disabled"), role: "option", "aria-selected": i === sel, id: `finder-row-${i}`,
       "aria-label": `${it.title}, ${it.accountAlias}, ${relTime(it.lastActive)}, ${it.folder}${it.openViewId ? ", open in a tab" : ""}`,
-      style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}${it.note ? `\n${it.note}` : ""}`,
+      style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}${it.note ? `\n${it.note}` : ""}\nRight-click to delete`,
       onclick: () => open(it), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); sel = i; markSel(); showMenu(it, e.clientX, e.clientY); },
       onmouseenter: () => { sel = i; markSel(); },
     },
       h("div", { class: "fc-head" },
         h("span", { class: "fr-title" }, it.title),
-        h("span", { class: "fc-acc", title: it.accountEmail ?? it.accountAlias }, h("span", { class: "acc-dot", "aria-hidden": "true" }), it.accountEmail || it.accountAlias)),
+        h("span", { class: "fc-acc", title: it.accountEmail ? `${it.accountAlias} — ${it.accountEmail}` : it.accountAlias }, h("span", { class: "acc-dot", "aria-hidden": "true" }), it.accountAlias)),
       summary,
       h("div", { class: "fc-foot" },
         h("span", { class: "fr-folder" }, "‎" + it.folder + "‎"),
@@ -289,7 +269,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const render = () => {
     clear(results);
-    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : filter === "archived" ? "Nothing was removed from the list." : "No sessions yet. Press + New session to start one."));
+    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Press + New session to start one."));
     all.slice(0, shown).forEach((it, i) => results.appendChild(card(it, i)));
     more.hidden = shown >= all.length;
     markSel();
@@ -374,23 +354,58 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   const dlg = modal("Sessions", h("div", { class: "finder" },
     h("div", { class: "finder-bar" }, startBtn, input),
     recent,
-    title, results, more,
-    h("div", { class: "finder-foot" }, removedLink)), { wide: true, onClose: closeMenu });
-  heading();
+    title, results, more), { wide: true, onClose: closeMenu });
   search();
   search.flush();
   input.focus();
 }
 
-export function confirmTurbo(): Promise<boolean> {
+function riskWaiver(title: string, intro: string, risks: string[], agree: string, accept: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const dlg = modal("Turn on Turbo?", h("div", null,
-      h("p", null, "Turbo lets Claude act without asking: commands, edits and network access run immediately, limited only by your Windows account."),
-      h("p", null, "Agents To Tabs still records changes, but it cannot undo external effects such as deleted files outside history, sent messages or installed software."),
+    let done = false;
+    const finish = (v: boolean) => { if (done) return; done = true; dlg.remove(); resolve(v); };
+    const ok = h("button", { class: "danger", disabled: true, dataset: { fk: "waiver-accept" }, onclick: () => finish(true) }, accept) as HTMLButtonElement;
+    const box = h("input", { type: "checkbox", dataset: { fk: "waiver-agree" }, onchange: () => { ok.disabled = !box.checked; } }) as HTMLInputElement;
+    const dlg = modal(title, h("div", { class: "waiver" },
+      h("p", null, intro),
+      h("ul", { class: "waiver-risks" }, ...risks.map((r) => h("li", null, r))),
+      h("label", { class: "row check" }, box, h("span", null, agree)),
       h("div", { class: "actions" },
-        h("button", { onclick: () => { dlg.remove(); resolve(false); } }, "Cancel"),
-        h("button", { class: "danger", onclick: () => { dlg.remove(); resolve(true); } }, "Turn on Turbo"))), { onClose: () => resolve(false) });
+        h("button", { class: "primary", onclick: () => finish(false) }, "Cancel"),
+        ok)), { onClose: () => { if (!done) { done = true; resolve(false); } } });
   });
+}
+
+export const TURBO_RISKS = [
+  "Claude runs commands, edits and deletes files, installs software and uses the network without asking you first.",
+  "Turbo ignores the project folder limit and your folder and website lists. Anything your Windows account can reach can change.",
+  "Files deleted or changed outside the project, sent messages, pushed code, payments and installed software cannot be undone by this app.",
+  "A wrong or misunderstood instruction, or a harmful file or web page that Claude reads, can lead to data loss, leaked secrets or a broken system.",
+  "You are responsible for everything Claude does in Turbo. Keep backups of anything important.",
+];
+
+export async function turboWaiver(S: any, t?: any): Promise<boolean> {
+  if (S?.settings?.turboRiskAccepted) return true;
+  const ok = await riskWaiver("Turn on Turbo?",
+    `${t ? `“${t.title || "This session"}” would` : "Sessions would"} run in Turbo: Claude acts on its own, with no permission prompts. This is shown only once.`,
+    TURBO_RISKS, "I understand these risks and accept them for every session I run in Turbo.", "Accept risks and turn on Turbo");
+  if (!ok) return false;
+  const r = await call("risk.accept", { kind: "turbo" });
+  if (!r.ok) return false;
+  if (S?.settings) S.settings.turboRiskAccepted = true;
+  return true;
+}
+
+export const UPDATE_RISKS = [
+  "You will not hear about new versions of Claude Code, Node.js or npm.",
+  "Old versions can have security holes that are already fixed in newer ones.",
+  "Claude Code may stop working, or sign-in and usage readings may fail, when the service changes and your version is too old.",
+  "Bug fixes and new models in newer versions will not reach you until you update by hand.",
+];
+
+export function updatesWaiver(): Promise<boolean> {
+  return riskWaiver("Turn off update checks?", "The app checks for updates each time it starts. If you turn this off:",
+    UPDATE_RISKS, "I understand these risks and will check for updates myself.", "Accept risks and turn off");
 }
 
 export function openAddAccount(S: any, toast: Toast, done?: () => void) {
@@ -642,9 +657,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       return [
         select("defaultMode", "Default permission mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
           help: "Project: Claude works inside the project folder and risky actions are blocked (a policy, not an OS sandbox). Restricted: Claude asks every time. Turbo: Claude never asks.",
-          onPick: (v) => v !== "Turbo" || confirmTurbo(),
+          onPick: (v) => v !== "Turbo" || turboWaiver(S),
         }),
-        check("simpleMode", "Simplify session controls", "Shows only what you need: tabs, the conversation, your message box and Stop. Off: also shows Live changes, the permission button and more details.", { onChange: () => rerender('[data-setting="simpleMode"]') }),
+        check("simpleMode", "Simplify session controls", "Off: also shows Live changes and context use.", { onChange: () => rerender('[data-setting="simpleMode"]') }),
         select("noteKind", "My session notes", [["audio", "Voice memo (default)"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line.",
         }),
@@ -783,7 +798,32 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const picked = "Claude Code selected. Sessions you start from now on use it.";
       const line = (label: string, value: any, ok: boolean, action?: Node) => h("div", { class: "row" },
         h("span", { class: ok ? "dot ok" : "dot bad", "aria-hidden": "true" }), h("span", { class: "grow" }, h("strong", null, label), " ", h("span", { class: "muted" }, value || "Not found"), h("span", { class: "sr-only" }, ok ? " (found)" : " (missing)")), action);
+      const auto = h("input", { type: "checkbox", id: "set-check-updates", checked: s.checkUpdates !== false, dataset: { setting: "checkUpdates" } }) as HTMLInputElement;
+      auto.addEventListener("change", async () => {
+        const on = auto.checked;
+        if (!on && !(await updatesWaiver())) { auto.checked = true; return; }
+        auto.disabled = true;
+        const r = await call("updates.setAuto", { on, acceptRisk: !on });
+        auto.disabled = false;
+        if (!r.ok) { auto.checked = !on; toast(r.error ?? "Not saved", "failure"); return; }
+        s.checkUpdates = on;
+        toast(r.message ?? "Saved", "success");
+      });
+      const pending = (S.updates ?? []) as any[];
       return [
+        h("h3", null, "Updates"),
+        h("div", { class: "row check" }, auto, h("div", null, h("label", { for: "set-check-updates" }, "Check for updates at startup"),
+          h("div", { class: "muted small" }, "Looks for new versions of Claude Code, Node.js and npm each time the app starts."))),
+        h("div", { class: "row" },
+          h("span", { class: "grow muted small" }, pending.length ? pending.map((u) => `${u.name} ${u.latest} is out (you have ${u.installed})`).join(" · ") : "No updates waiting."),
+          h("button", { dataset: { fk: "updates-check" }, onclick: async (e: MouseEvent) => {
+            const b = e.currentTarget as HTMLButtonElement; b.disabled = true; b.textContent = "Checking…";
+            const r = await call("updates.check");
+            b.disabled = false; b.textContent = "Check now";
+            toast(r.ok ? r.message ?? "Updates are shown at the top of the window." : r.error ?? "Could not check for updates.", r.ok ? "success" : "failure");
+            if (r.ok) await refresh('[data-fk="updates-check"]');
+          } }, "Check now")),
+        h("h3", null, "Installed"),
         line("Windows", `${c.os} · ${c.arch}`, !!c.supported),
         line("WebView2", c.webview2, !!c.webview2),
         line("Node.js", c.node, !!c.node, !c.node ? h("span", { class: "row" },
@@ -934,8 +974,9 @@ export function shortcutSheet(ctrlEnter = false): Node {
     [ctrlEnter ? "Ctrl+Enter" : "Enter / Ctrl+Enter", "Send or queue the message"], [ctrlEnter ? "Enter / Shift+Enter" : "Shift+Enter", "New line in the message box"], ["Ctrl+Shift+E", "Expand or collapse the message box"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
-    ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
-    ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close the topmost dialog, or stop Claude while it works"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
+    ["Up / Down (empty message box)", "Recall sent messages"], ["Tab / →", "Use the suggested message"], ["Ctrl+End", "Jump to the latest output"],
+    ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Ctrl+Z (right after deleting)", "Undo deleting a session"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
+    ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close dialog or Changes panel, or stop Claude"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));
 }
@@ -1197,7 +1238,7 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
       h("div", { class: "row" }, folderIn,
         h("button", { onclick: async () => { const f = await call<string | null>("pickFolder"); if (f.ok && f.data) folderIn.value = f.data; } }, "Browse…")),
       h("div", { class: "row" }, h("label", { class: "row" }, folderWrite, "Allow writing"), h("span", { class: "grow" }), folderScope,
-        h("button", { class: "primary", onclick: () => folderIn.value.trim() && add({ kind: "folder", target: folderIn.value.trim(), write: folderWrite.checked, scope: folderScope.value }) }, "Add folder")),
+        h("button", { class: "primary", onclick: () => { if (!folderIn.value.trim()) { toast("Choose a folder first.", "failure"); folderIn.focus(); return; } add({ kind: "folder", target: folderIn.value.trim(), write: folderWrite.checked, scope: folderScope.value }); } }, "Add folder")),
       h("h3", null, "Allow a website or Git repository"),
       h("div", { class: "row" }, hostIn, hostDir, hostScope,
         h("button", { class: "primary", onclick: () => {
@@ -1210,7 +1251,7 @@ export function openGrants(getS: () => any, projectId: string, toast: Toast) {
       h("p", { class: "muted small" }, "Subdomains are included. Package registries are already allowed for downloads. Git may fetch from the project's own remotes; pushing needs \"May send / upload\" for that host or repository. Changing a Git remote always needs you."),
       h("h3", null, "Allow a tool server (MCP)"),
       h("div", { class: "row" }, mcpIn,
-        h("button", { class: "primary", onclick: () => mcpIn.value.trim() && add({ kind: "command", target: "mcp:" + mcpIn.value.trim(), scope: "persistent" }) }, "Allow")));
+        h("button", { class: "primary", onclick: () => { if (!mcpIn.value.trim()) { toast("Enter a tool server name, such as github.", "failure"); mcpIn.focus(); return; } add({ kind: "command", target: "mcp:" + mcpIn.value.trim(), scope: "persistent" }); } }, "Allow")));
   };
   const dlg = modal("Folder, website and tool access", body, { wide: true });
   render();

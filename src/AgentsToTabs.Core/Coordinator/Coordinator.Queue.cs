@@ -473,6 +473,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == missionId)) return OpResult.Fail("This session is being deleted. Use Undo to keep it.");
             if (m.Status is MissionStatus.Completed or MissionStatus.Archived) { m.Status = MissionStatus.Open; SaveMission(m); }
             conversationId = m.ConversationId;
             foreach (var dep in Missions.Values.Where(x => x.Status == MissionStatus.Open && x.DependsOn.Any(d => d.OnMissionId == missionId)))

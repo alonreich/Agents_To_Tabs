@@ -22,7 +22,8 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/QueuePersistenceTests.cs` | Injected SQLite failures during queue edits, cancel, undo and both writes of a resend, followed by retry checks. |
 | `tests/SubmissionReceiptTests.cs` | Duplicate submissions with unchanged, removed or added attachments. |
 | `tests/TransferIdentityTests.cs` | Receiver logout, malformed profiles, changed identities and fresh approval after recovery. |
-| `tests/editor.test.mjs` | Draft switching, closing and flushing during edits, permissions and restoring removed sessions. |
+| `tests/SessionDeleteAndUpdatesTests.cs` | Session delete with undo window and Claude Code file wipe, Turbo and update-check waivers, consent settings, update lookups and skipped versions. |
+| `tests/editor.test.mjs` | Draft switching, closing and flushing during edits, permissions, Sessions without a removed list and session delete with Ctrl+Z undo. |
 | `test/AgentsToTabs.Tests/*.cs` | All offline xUnit cases including domain, lifecycle, transfer, storage, terminal, permissions, request validation, usability and previous audits. |
 | `test/ui/editor_checks.mjs` | Existing Node editor regressions with CodeMirror and a simulated host. |
 | `test/ui/renderer_checks.py` | The local web bundle in headless Edge with a simulated desktop host, offline browser context and local file routing. |

@@ -12,7 +12,7 @@ const { EditorState } = require("@codemirror/state");
 const bundle = buildSync({
   stdin: {
     contents: readFileSync(entry, "utf8") + `
-      export { PromptEditor, panes, smartClose, localCommand, renderTitleRow, openFinder };
+      export { PromptEditor, panes, smartClose, localCommand, renderTitleRow, openFinder, deleteSession };
       export function seed(state: any) { S = state; }
     `,
     loader: "ts",
@@ -72,6 +72,7 @@ function workspace(saveOk = true, respond = () => {}) {
     queueMicrotask(() => emit(response));
   };
   const window = Object.assign(new EventTarget(), { chrome: { webview }, innerWidth: 1000, setTimeout: cb => setImmediate(cb) });
+  globalThis.__lastWindow = window;
   const document = Object.assign(new EventTarget(), {
     body: new Element(), createElement: () => new Element(), createTextNode: String,
     getElementById: () => new Element(), querySelector: () => null,
@@ -79,7 +80,7 @@ function workspace(saveOk = true, respond = () => {}) {
   const module = { exports: {} };
   runInNewContext(bundle, {
     require, module, window, document, console, Node: Element, TextDecoder, innerWidth: 1000,
-    setInterval: () => 0, clearTimeout: clearImmediate, requestAnimationFrame: cb => cb(), matchMedia: () => new EventTarget(),
+    setInterval: () => 0, setTimeout: () => 0, clearTimeout: clearImmediate, requestAnimationFrame: cb => cb(), matchMedia: () => new EventTarget(),
   });
   const { PromptEditor, panes, smartClose } = module.exports;
   const view = {
@@ -164,37 +165,44 @@ test("advanced mode dispatches the permissions command to the visible control", 
   assert.deepEqual(permissions(false), { handled: true, opened: true });
 });
 
-async function restoreFromFinder(owner) {
-  const other = { id: "b", alias: "Receiver" };
-  const state = { activeAccountId: "a", tabs: [], accounts: [{ id: "a", alias: "Source" }, other] };
-  const item = { id: "removed", title: "Archived", accountId: owner, accountAlias: state.accounts.find(a => a.id === owner).alias,
-    kind: "mission", canResume: true, folder: "project", fullPath: "project", state: "Archived" };
-  let opened = false;
-  let restored = false;
+async function finderCards() {
+  const state = { activeAccountId: "a", tabs: [], accounts: [{ id: "a", alias: "Source" }] };
+  const item = { id: "m1", title: "Old work", accountId: "a", accountAlias: "Work nick", accountEmail: "someone.with.a.long.address@example.org",
+    kind: "mission", canResume: true, folder: "project", fullPath: "project", state: "Idle", lastActive: new Date().toISOString() };
   const { app, document, requests } = workspace(true, (name, args, response) => {
-    if (name === "finder.search") response.data = { results: args.filter === "archived" ? [item] : [], unverified: 0 };
-    if (name === "finder.open" || name === "accounts.switch") state.activeAccountId = args.accountId;
-    if (name === "reopenMission") {
-      if (state.activeAccountId !== owner) Object.assign(response, { ok: false, error: "Wrong account" });
-      else restored = true;
-    }
+    if (name === "finder.search") response.data = { results: args.filter === "archived" ? [] : [item], unverified: 0 };
   });
   app.seed(state);
-  app.openFinder(state, () => {}, () => { opened = true; });
-  await settle();
-  const body = document.body;
-  body.find(el => el.children.includes("Removed sessions")).click();
+  app.openFinder(state, () => {}, () => {});
   await settle();
   await settle();
-  body.find(el => el.id === "finder-row-0").click();
-  if (owner === other.id) body.find(el => el.children.includes("Switch to Receiver and open")).click();
-  await settle();
-  assert.ok(restored && opened, requests.map(x => x.name).join(", "));
+  return { body: document.body, requests };
 }
 
-test("Issue 34: restore from Removed switches account before reopening", () => restoreFromFinder("b"));
+test("Sessions has no Removed sessions list and cards show the account nickname", async () => {
+  const { body, requests } = await finderCards();
+  assert.equal(body.find(el => el.children?.includes?.("Removed sessions")), undefined);
+  assert.ok(!requests.some(x => x.name === "finder.search" && x.args.filter === "archived"));
+  const acc = body.find(el => el.className === "fc-acc");
+  assert.ok(acc && acc.children.includes("Work nick"), "card shows the nickname");
+  assert.ok(!acc.children.includes("someone.with.a.long.address@example.org"), "card does not show the email");
+});
 
-test("restore from Removed opens a session on the active account", () => restoreFromFinder("a"));
+test("deleting a session can be undone with Ctrl+Z and nothing else restores it", async () => {
+  const { app, requests } = workspace(true, (name, args, response) => {
+    if (name === "archive") response.resultId = "del-1";
+  });
+  app.seed({ activeAccountId: "a", tabs: [], accounts: [{ id: "a", alias: "Source" }], settings: {} });
+  await app.deleteSession({ missionId: "m1", viewId: "v1", title: "Old work" });
+  assert.ok(requests.some(x => x.name === "archive" && x.args.missionId === "m1"));
+  assert.ok(!requests.some(x => x.name === "reopenMission"));
+  const key = Object.assign(new Event("keydown"), { key: "z", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, isComposing: false, repeat: false });
+  globalThis.__lastWindow.dispatchEvent(key);
+  await settle();
+  await settle();
+  assert.ok(requests.some(x => x.name === "session.undoDelete" && x.args.token === "del-1"), requests.map(x => x.name).join(", "));
+  assert.ok(requests.some(x => x.name === "openMission" && x.args.missionId === "m1"));
+});
 
 test("flush stores the latest text and echoes the host token", async () => {
   const { emit, requests, drafts } = workspace();

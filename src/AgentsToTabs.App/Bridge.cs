@@ -238,18 +238,19 @@ public sealed class Bridge : IDisposable
     private static readonly HashSet<string> HostOnlySettings = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds),
+        nameof(AppSettings.TurboRiskAccepted), nameof(AppSettings.CheckUpdates), nameof(AppSettings.SkippedVersions),
     };
 
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "session.undoDelete", "risk.accept", "updates.check", "updates.skip", "updates.dismiss", "updates.install", "updates.setAuto", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
 
     private string? Guard(string name, JsonElement a)
     {
         if (Unscoped.Contains(name) || a.ValueKind != JsonValueKind.Object) return null;
         var acc = _isMain ? _c.ActiveAccountId : BoundAccountId ?? _c.ActiveAccountId;
-        if (acc is null) return name.StartsWith("accounts.") || name.StartsWith("onboarding") || name.StartsWith("components") || name.StartsWith("settings") || name is "pickFolder" or "openExternal" or "hide" or "exit" ? null : "Add an account first.";
+        if (acc is null) return name.StartsWith("accounts.") || name.StartsWith("onboarding") || name.StartsWith("components") || name.StartsWith("settings") || name.StartsWith("updates") || name is "risk.accept" or "pickFolder" or "openExternal" or "hide" or "exit" ? null : "Add an account first.";
         foreach (var (arg, kind) in Owned)
             if (SN(a, arg) is { Length: > 0 } id && !(name == "removeWait" && arg == "onMissionId" && id.StartsWith(Dependencies.LeftBehind + "-", StringComparison.Ordinal))
                 && !_c.BelongsTo(acc, kind, id)) return "This item belongs to another account or no longer exists.";
@@ -301,7 +302,16 @@ public sealed class Bridge : IDisposable
             case "finder.search":
                 var results = _c.Search(_c.ActiveAccountId, S(a, "query"), SN(a, "filter") ?? "all", out var unverified);
                 return new { results, unverified };
-            case "finder.remove": return _c.RemoveFromList(S(a, "kind"), S(a, "id"));
+            case "finder.remove": return _c.DeleteSession(S(a, "kind"), S(a, "id"));
+            case "session.undoDelete": return _c.UndoSessionDelete(S(a, "token"));
+            case "risk.accept": return _c.AcceptRisk(S(a, "kind"));
+            case "updates.check":
+                await UpdateProbe.RunAsync(_c);
+                return OpResult.Success(message: _c.Updates.Count == 0 ? "Everything is up to date." : null);
+            case "updates.skip": return _c.SkipUpdate(S(a, "component"), S(a, "version"));
+            case "updates.dismiss": _c.DismissUpdate(S(a, "component")); return OpResult.Success();
+            case "updates.install": return UpdateProbe.Install(_c, S(a, "component"));
+            case "updates.setAuto": return _c.SetAutoUpdateCheck(B(a, "on"), B(a, "acceptRisk"));
             case "finder.summary": return _isMain ? await Task.Run(() => _c.SessionSummary(S(a, "kind"), S(a, "id"))) : null;
             case "finder.open":
             {
@@ -359,7 +369,7 @@ public sealed class Bridge : IDisposable
             case "reopenMission": return _c.Reopen(S(a, "missionId"));
             case "waitFor": return _c.WaitFor(S(a, "missionId"), S(a, "onMissionId"));
             case "removeWait": return _c.RemoveWait(S(a, "missionId"), S(a, "onMissionId"));
-            case "archive": return _c.RemoveFromList("mission", S(a, "missionId"));
+            case "archive": return _c.DeleteSession("mission", S(a, "missionId"));
             case "stopProcess": return await _c.StopMissionProcess(S(a, "missionId"));
             case "startProcess":
                 var mm = _c.GetMission(S(a, "missionId"));
@@ -526,8 +536,11 @@ public sealed class Bridge : IDisposable
 
             case "settings.update":
                 var patch = a.TryGetProperty("patch", out var pv) ? pv : default;
-                try { ApplyPatch(Json.Clone(_c.Settings), patch); }
+                var trial = Json.Clone(_c.Settings);
+                try { ApplyPatch(trial, patch); }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
+                if (trial.DefaultMode == PermissionMode.Turbo && _c.Settings.DefaultMode != PermissionMode.Turbo && !_c.Settings.TurboRiskAccepted)
+                    return new OpResult(false, "Accept the Turbo risks first.", null, new { needsWaiver = true });
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
             case "settings.reset":

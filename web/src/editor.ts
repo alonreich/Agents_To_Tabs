@@ -34,16 +34,6 @@ export function acceptGhost(view: EditorView): boolean {
   return true;
 }
 
-const SENT_KEY = "att.sentCount";
-
-export function sentCount(): number {
-  try { return Number(localStorage.getItem(SENT_KEY) ?? 0) || 0; } catch { return 0; }
-}
-
-function countSent() {
-  try { const n = sentCount(); if (n < 3) localStorage.setItem(SENT_KEY, String(n + 1)); } catch { }
-}
-
 export interface DraftView {
   id: string; missionId: string; text: string; revision: number; savedRevision: number; savedText: string;
   caret: number; selectionEnd: number; scroll: number; externalState: string; backedUpUnsaved: boolean; conflictMine?: string; conflictTheirs?: string;
@@ -263,7 +253,7 @@ export class PromptEditor {
   }
 
   private placeholder() {
-    return placeholder(sentCount() >= 3 ? "Message Claude" : this.ctrlEnter ? "Message Claude · Ctrl+Enter to send · Enter for a new line" : "Message Claude · Enter to send · Shift+Enter for a new line");
+    return placeholder("Message Claude");
   }
 
   private updateExpand() {
@@ -576,7 +566,6 @@ export class PromptEditor {
         this.pictures.delete(draft.id);
         this.states.delete(draft.id);
         if (this.draft?.id === draft.id) { this.images = []; this.renderImages(); }
-        countSent();
         this.sentTexts.push(text);
         this.recall = null;
       }

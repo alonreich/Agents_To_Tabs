@@ -12,6 +12,7 @@ public static class RequestSchema
         ["accounts.switch"] = ["accountId"], ["accounts.remove"] = ["accountId"], ["accounts.removalPlan"] = ["accountId"],
         ["projects.release"] = ["projectId"], ["reclaim"] = ["projectId"], ["grants.add"] = ["projectId"], ["grants.revoke"] = ["projectId"],
         ["restore.recover"] = ["journalId"], ["handover.open"] = ["projectId"],
+        ["session.undoDelete"] = ["token"], ["risk.accept"] = ["kind"], ["updates.skip"] = ["component", "version"], ["updates.dismiss"] = ["component"], ["updates.install"] = ["component"],
         ["notices.resolve"] = ["id"], ["drafts.flushed"] = ["token"], ["snapshot"] = ["runId"],
     };
 

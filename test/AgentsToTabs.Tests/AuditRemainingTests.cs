@@ -323,6 +323,7 @@ public class AuditRemainingTests
         f.C.DetectClaude();
         var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
         var m = f.NewMission(a, f.ProjectA.Path);
+        Assert.True(f.C.AcceptRisk("turbo").Ok);
         var r = await f.C.SetMode(m, PermissionMode.Turbo);
         Assert.True(r.Ok, r.Message);
         Assert.Contains("next", r.Message ?? "", StringComparison.OrdinalIgnoreCase);

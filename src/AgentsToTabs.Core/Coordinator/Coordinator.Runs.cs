@@ -271,13 +271,14 @@ public sealed partial class Coordinator
             if (run is not null && (run.Busy || run.State == RunState.AwaitingInput))
                 return OpResult.Fail("Finish or stop the current turn before changing mode.");
             if (ProtectionProblem(mode) is { } unsupported) return OpResult.Fail(unsupported);
+            if (mode == PermissionMode.Turbo && !Settings.TurboRiskAccepted) return new(false, "Accept the Turbo risks first.", null, new { needsWaiver = true });
             m.Mode = mode;
             m.TurboRunId = null;
             m.TurboLaunchApproved = mode == PermissionMode.Turbo;
             SaveMission(m);
             restart = run;
         }
-        if (mode != PermissionMode.Turbo) UpdateSettings(s => s.DefaultMode = mode);
+        UpdateSettings(s => s.DefaultMode = mode);
         if (restart is null)
         {
             Changed();

@@ -288,25 +288,27 @@ public class FinderTests
         var list = f.C.Search(a, "", "all", out _).Where(r => r.Kind == "mission").ToList();
         Assert.Equal([m2, m1], list.Select(r => r.Id).ToList());
         Assert.Equal("Work", list[0].AccountAlias);
-        Assert.True(f.C.RemoveFromList("mission", m1).Ok);
+        var conversation = f.C.Missions[m1].ConversationId;
+        Assert.True(f.C.DeleteSession("mission", m1).Ok);
         Assert.DoesNotContain(f.C.Search(a, "", "all", out _), r => r.Id == m1);
-        Assert.Contains(f.C.Missions[m1].ConversationId, f.C.Settings.HiddenSessionIds);
+        Assert.Contains(conversation, f.C.Settings.HiddenSessionIds);
     }
 
     [Fact]
-    public void RemovedSessionsAreListedAndReopenRestoresThem()
+    public void DeletedSessionsCanOnlyComeBackThroughUndo()
     {
         using var f = new CoordinatorFixture();
         var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
         f.C.SwitchAccount(a);
         var m = f.NewMission(a, f.ProjectA.Path);
-        Assert.True(f.C.RemoveFromList("mission", m).Ok);
-        Assert.Contains(f.C.Search(a, "", "archived", out _), r => r.Id == m);
-        Assert.True(f.C.Reopen(m).Ok);
+        var del = f.C.DeleteSession("mission", m);
+        Assert.True(del.Ok);
+        Assert.False(f.C.Reopen(m).Ok);
+        Assert.False(f.C.OpenMission(m).Ok);
+        Assert.True(f.C.UndoSessionDelete(del.Id!).Ok);
         Assert.Equal(MissionStatus.Open, f.C.Missions[m].Status);
         Assert.DoesNotContain(f.C.Missions[m].ConversationId, f.C.Settings.HiddenSessionIds);
         Assert.Contains(f.C.Search(a, "", "all", out _), r => r.Id == m);
-        Assert.DoesNotContain(f.C.Search(a, "", "archived", out _), r => r.Id == m);
     }
 
     [Fact]

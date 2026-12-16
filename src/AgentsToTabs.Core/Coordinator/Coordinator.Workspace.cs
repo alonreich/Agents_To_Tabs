@@ -375,10 +375,12 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             var acc = Accounts[accountId];
+            var chosen = mode ?? Settings.DefaultMode;
+            if (chosen == PermissionMode.Turbo && !Settings.TurboRiskAccepted) chosen = PermissionMode.Project;
             var m = new Mission
             {
                 AccountId = accountId, ProjectId = claim.ProjectId!, Priority = priority,
-                Mode = mode ?? Settings.DefaultMode, TurboLaunchApproved = (mode ?? Settings.DefaultMode) == PermissionMode.Turbo, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
+                Mode = chosen, TurboLaunchApproved = chosen == PermissionMode.Turbo, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
                 TitleManual = !string.IsNullOrWhiteSpace(title),
             };
             var ws = Workspace(accountId);
@@ -402,6 +404,7 @@ public sealed partial class Coordinator
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             if (m.AccountId != ActiveAccountId) return OpResult.Fail("Switch to this session's account first.");
+            if (Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == missionId)) return OpResult.Fail("This session is being deleted. Use Undo to keep it.");
             var p = Projects[m.ProjectId];
             if (p.OwnerAccountId != m.AccountId && m.Status == MissionStatus.Open)
                 return new(false, "This project is owned by another account. Review the transfer first.", p.Id, new { needsTransfer = true });

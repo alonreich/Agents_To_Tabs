@@ -5,6 +5,12 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Deleting a session (right-click in Sessions, or More › Advanced › Delete session) now really deletes it, including Claude Code's own files for it. Press Ctrl+Z within 10 seconds to undo. Sessions no longer has a Removed sessions list.
+- Session cards show the account nickname instead of the email, so it is never cut off. The start screen button is now *Resume session*.
+- New sessions use the mode you picked last, with no Turbo popup. The first time you switch a session to Turbo, a one-time risk waiver asks you to accept the risks.
+- The app checks for new versions of Claude Code, Node.js and npm at startup and offers Update or Skip this version. You can turn the check off in Settings › Components after accepting a short risk notice.
+- Fixes: Esc no longer throws away a voice memo while you close a list; deleting a memo asks first; screen readers hear each reply once; *Show* jumps straight to Allow; the shortcut list is complete; clearer help and tips; the theme button can return to Match Windows; empty Add buttons explain what is missing.
+
 - Press Up in an empty message box to bring back a message you already sent in this session, and Down to go forward again.
 
 - The message box suggests your likely next message in grey; press Tab or Right arrow to use it. The 5-hour usage now updates after every reply. Commands are shown open as they run with a Collapse all button, screenshots appear as a gallery you can enlarge, and arrows take you back to the latest output after you scroll up. The conversation and message box use amber text on dark grey, a working session shows a green spinning wheel, tabs no longer show numbers or the permission mode, and the window title bar stands apart from the app.

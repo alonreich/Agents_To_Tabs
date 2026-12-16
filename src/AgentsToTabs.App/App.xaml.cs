@@ -129,6 +129,7 @@ public partial class App : Application
         }
         Coordinator.Start();
         StartActivationListener();
+        if (Coordinator.Settings.CheckUpdates) _ = Task.Run(async () => { try { await UpdateProbe.RunAsync(Coordinator); } catch { } });
 
         Tray = Tray.TryCreate(Coordinator);
         MainWin = new MainWindow(Coordinator);

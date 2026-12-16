@@ -45,7 +45,7 @@ public class SessionGalleryTests
     }
 
     [Fact]
-    public async Task PickingAModeMakesItTheDefaultExceptTurbo()
+    public async Task PickingAModeMakesItTheDefaultIncludingAcceptedTurbo()
     {
         using var f = new CoordinatorFixture((_, _) => throw new InvalidOperationException("no terminal in this test"));
         var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
@@ -55,8 +55,12 @@ public class SessionGalleryTests
         var set = await f.C.SetMode(m, PermissionMode.Restricted);
         Assert.True(set.Ok, set.Message);
         Assert.Equal(PermissionMode.Restricted, f.C.Settings.DefaultMode);
-        await f.C.SetMode(m, PermissionMode.Turbo);
+        var refused = await f.C.SetMode(m, PermissionMode.Turbo);
+        Assert.False(refused.Ok);
         Assert.Equal(PermissionMode.Restricted, f.C.Settings.DefaultMode);
+        Assert.True(f.C.AcceptRisk("turbo").Ok);
+        await f.C.SetMode(m, PermissionMode.Turbo);
+        Assert.Equal(PermissionMode.Turbo, f.C.Settings.DefaultMode);
     }
 
     [Fact]

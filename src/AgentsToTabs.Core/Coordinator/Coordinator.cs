@@ -125,6 +125,7 @@ public sealed partial class Coordinator : IDisposable
             Scheduler.MaxConcurrentStarts = Settings.MaxConcurrentStarts;
         }
         Hooks.Start();
+        _ = Task.Run(() => { try { CommitPendingSessionDeletes(all: true); } catch { } });
         _ = Task.Run(DetectClaude);
         _ = Task.Run(() => { try { ReattachExchanges(); } catch { } });
         if (_opt.StartTimers)
@@ -266,6 +267,7 @@ public sealed partial class Coordinator : IDisposable
         _tick?.Dispose();
         _cleanupTimer?.Dispose();
         await Task.WhenAll(runs.Select(r => StopRunAsync(r, "Explicit exit")));
+        try { CommitPendingSessionDeletes(all: true); } catch { }
         for (var i = 0; i < 40 && !Runs.IsEmpty; i++) await Task.Delay(75);
         foreach (var r in Runs.Values.ToList())
         {
@@ -404,6 +406,55 @@ public sealed partial class Coordinator : IDisposable
     public static readonly string[] MachineSettings =
         [nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds)];
 
+    public static readonly string[] ConsentSettings =
+        [nameof(AppSettings.TurboRiskAccepted), nameof(AppSettings.CheckUpdates), nameof(AppSettings.SkippedVersions)];
+
+    public OpResult AcceptRisk(string kind)
+    {
+        switch (kind)
+        {
+            case "turbo": UpdateSettings(s => s.TurboRiskAccepted = true); return OpResult.Success();
+            default: return OpResult.Fail("Unknown risk.");
+        }
+    }
+
+    private List<AgentsToTabs.Core.Claude.UpdateItem> _updates = [];
+    public DateTimeOffset? UpdatesCheckedAt { get; private set; }
+
+    public List<AgentsToTabs.Core.Claude.UpdateItem> Updates { get { lock (_gate) return _updates.ToList(); } }
+
+    public async Task<List<AgentsToTabs.Core.Claude.UpdateItem>> CheckUpdatesAsync(AgentsToTabs.Core.Claude.InstalledVersions installed, Func<string, Task<string?>> fetch)
+    {
+        Dictionary<string, string> skipped;
+        lock (_gate) skipped = new(Settings.SkippedVersions, StringComparer.OrdinalIgnoreCase);
+        var found = await AgentsToTabs.Core.Claude.UpdateCheck.FindAsync(installed, fetch, skipped);
+        lock (_gate) { _updates = found; UpdatesCheckedAt = Now; }
+        Changed();
+        return found;
+    }
+
+    public OpResult SkipUpdate(string component, string version)
+    {
+        if (AgentsToTabs.Core.Claude.UpdateCheck.Parse(version) is null) return OpResult.Fail("Unknown version.");
+        UpdateSettings(s => s.SkippedVersions[component] = version);
+        lock (_gate) _updates.RemoveAll(u => string.Equals(u.Component, component, StringComparison.OrdinalIgnoreCase));
+        Changed();
+        return OpResult.Success(message: $"Version {version} is skipped. You hear again when a newer one is out.");
+    }
+
+    public void DismissUpdate(string component)
+    {
+        lock (_gate) _updates.RemoveAll(u => string.Equals(u.Component, component, StringComparison.OrdinalIgnoreCase));
+        Changed();
+    }
+
+    public OpResult SetAutoUpdateCheck(bool on, bool acceptRisk)
+    {
+        if (!on && !acceptRisk) return new(false, "Accept the risks of turning off update checks first.", null, new { needsWaiver = true });
+        UpdateSettings(s => s.CheckUpdates = on);
+        return OpResult.Success(message: on ? "Update checks are on." : "Update checks are off. Check by hand in Settings › Components.");
+    }
+
     public void ResetAllSettings()
     {
         var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -418,7 +469,7 @@ public sealed partial class Coordinator : IDisposable
     public string ExportSettingsJson()
     {
         var doc = JsonSerializer.SerializeToNode(Json.Clone(Settings), Json.Options)!.AsObject();
-        foreach (var name in MachineSettings) doc.Remove(JsonNamingPolicy.CamelCase.ConvertName(name));
+        foreach (var name in MachineSettings.Concat(ConsentSettings)) doc.Remove(JsonNamingPolicy.CamelCase.ConvertName(name));
         doc["format"] = "agentstotabs-settings-1";
         return doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
@@ -430,7 +481,7 @@ public sealed partial class Coordinator : IDisposable
         catch (JsonException) { return OpResult.Fail("This file is not a settings file."); }
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var f) || f.GetString() != "agentstotabs-settings-1")
             return OpResult.Fail("This file is not an Agents To Tabs settings file.");
-        var machine = MachineSettings.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var machine = MachineSettings.Concat(ConsentSettings).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var props = typeof(AppSettings).GetProperties().Where(p => p.CanWrite && !machine.Contains(p.Name)).ToList();
         var applied = 0;
         var skipped = 0;
