@@ -95,7 +95,7 @@ async function load() {
         : h("button", { class: "link", onclick: () => go(x.id) }, `${new Date(x.at).toLocaleString()} +${x.added} −${x.removed}${i === v.length - 1 ? " · latest" : ""}`)))));
   });
   const position = d.total > 0 && d.index >= 0 ? (d.index === d.total - 1 ? "latest version" : `version ${d.index + 1} of ${d.total}`) : "";
-  document.title = `${c.path} · ${d.mission ? `Tab ${d.mission.tabNumber}` : ""} · ${d.account}`;
+  document.title = `${c.path} · ${d.mission ? d.mission.title : ""} · ${d.account}`;
   const sessionList = h("select", {
     dataset: { fk: "versions" }, "aria-label": "All changes in this session",
     onchange: (e: any) => { if (e.target.value) go(Number(e.target.value)); },
@@ -108,7 +108,7 @@ async function load() {
     h("div", { class: "grow" },
       h("div", null, h("strong", null, c.path), c.oldPath && h("span", { class: "muted" }, ` (was ${c.oldPath})`)),
       h("div", { class: "muted small" },
-        `${d.mission ? `Tab ${d.mission.tabNumber} · ${d.mission.title}` : "Unattributed"} · ${d.account} · ${new Date(c.at).toLocaleString()} · `,
+        `${d.mission ? d.mission.title : "Unattributed"} · ${d.account} · ${new Date(c.at).toLocaleString()} · `,
         c.attribution === "confirmed" ? "confirmed edit" : c.attribution === "possible" ? "possibly this session" : c.attribution === "external" ? "changed outside the app" : "found by scan",
         position && ` · ${position}`, fromLink && " · opened from a terminal link without an exact version")),
     h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${d.added}`), " ", h("span", { class: "del" }, `−${d.removed}`)),

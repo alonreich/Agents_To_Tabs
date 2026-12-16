@@ -974,7 +974,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
     const [de, deT] = field("Decisions and reasons (one per line)", (n.decisions ?? []).join("\n"));
     const [ns, nsT] = field("Next steps, in order (one per line)", (n.nextSteps ?? []).join("\n"));
     const lines = (t: HTMLTextAreaElement) => t.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-    const f = modal(`What the next agent needs · ${m.number} ${m.title}`, h("div", null,
+    const f = modal(`What the next agent needs · ${m.title}`, h("div", null,
       h("p", { class: "muted" }, "Fill the gaps the app cannot know. Anything left empty is marked as unknown in the handover."),
       eo, cc, de, ns,
       h("div", { class: "actions" }, h("button", { onclick: () => f.remove() }, "Cancel"),
@@ -1011,7 +1011,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
     h("p", null, "Writes TASK-IN-PROGRESS.md in the project root. You keep ownership; only the selected sessions' sections are replaced. No AI request is made."),
     h("div", { class: "list" }, ...own.map((m) => h("label", { class: "row check" },
       h("input", { type: "checkbox", checked: chosen.has(m.id), onchange: (e: any) => { e.target.checked ? chosen.add(m.id) : chosen.delete(m.id); prepare(); } }),
-      h("span", { class: "grow" }, `${m.number} · ${m.title}`), h("span", { class: "muted" }, m.state),
+      h("span", { class: "grow" }, m.title), h("span", { class: "muted" }, m.state),
       h("button", { class: "link", onclick: (e: Event) => { e.preventDefault(); notesFor(m); } }, "Fill in what's missing…")))),
     warn, preview,
     h("h3", null, "Continuation text for another session or AI"), prompt,
@@ -1098,7 +1098,7 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
     } }, "Select all / none")),
     h("div", { class: "list" }, ...missions.map((m) => h("label", { class: "row check" },
       h("input", { type: "checkbox", class: "transfer-pick", checked: chosen.has(m.id), onchange: (e: any) => { e.target.checked ? chosen.add(m.id) : chosen.delete(m.id); prepare(); } }),
-      h("span", null, `${m.number} · ${m.title}`), h("span", { class: "muted" }, m.state)))),
+      h("span", null, m.title), h("span", { class: "muted" }, m.state)))),
     h("label", { class: "row check" }, h("input", { type: "checkbox", onchange: (e: any) => { reviewed = e.target.checked; prepare(); } }),
       h("span", null, "I reviewed any text I added to TASK-IN-PROGRESS.md (it is included in the transfer edition)")),
     info, preview,

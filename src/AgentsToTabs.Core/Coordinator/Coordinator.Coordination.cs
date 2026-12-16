@@ -57,7 +57,7 @@ public sealed partial class Coordinator
         {
             var files = p.Files.Count == 0 ? "" : " · files: " + string.Join(", ", p.Files.Select(f => Bound(Path.GetFileName(f), 40)));
             var doing = string.IsNullOrWhiteSpace(p.Activity) ? "" : " · " + Bound(p.Activity, 60);
-            sb.Append($"- Tab {p.TabNumber} · {Bound(p.Title, 50)} · {p.State}{doing}{files}\n");
+            sb.Append($"- {Bound(p.Title, 50)} · {p.State}{doing}{files}\n");
         }
         sb.Append("Preserve other changes. If coordination is needed, propose a short question or constraint for the owner to review.");
         return sb.ToString();
@@ -119,22 +119,22 @@ public sealed partial class Coordinator
             if (c.State == "copied" && c.DeliveredDraftId is { } already && Drafts.ContainsKey(already))
             {
                 Changed();
-                return OpResult.Success(already, $"Already in Tab {to.TabNumber} · {to.Title} for review", target);
+                return OpResult.Success(already, $"Already in {to.DisplayName()} for review", target);
             }
             var from = Missions.GetValueOrDefault(c.FromMissionId);
             var body = editedText ?? c.Text;
             var d = new Draft
             {
                 MissionId = to.Id, AccountId = to.AccountId, Kind = "incoming-card",
-                Label = $"From Tab {from?.TabNumber} · {from?.Title}",
-                ProtectedText = P(to.AccountId, $"[From Tab {from?.TabNumber} · {from?.Title}]\n{body}"), Revision = 1,
+                Label = $"From {from?.DisplayName()}",
+                ProtectedText = P(to.AccountId, $"[From {from?.DisplayName()}]\n{body}"), Revision = 1,
             };
             SaveDraft(d);
             c.State = "copied";
             c.DeliveredDraftId = d.Id;
             SaveCard(c);
             Changed();
-            return OpResult.Success(d.Id, $"Ready for review in Tab {to.TabNumber} · {to.Title}{(reopened ? " (reopened, not started)" : "")}. Nothing is sent until you choose Send or Queue there.", target);
+            return OpResult.Success(d.Id, $"Ready for review in {to.DisplayName()}{(reopened ? " (reopened, not started)" : "")}. Nothing is sent until you choose Send or Queue there.", target);
         }
     }
 

@@ -22,7 +22,7 @@ agentstotabs.exe (WPF host, see 11 for instance scope)
 | Claude uses a tool | Claude → PreToolUse hook → hook exe → pipe → `HandleHookAsync` (nonce check) → `OnPreToolUse` → `HookPolicy.Decide` → allow/deny JSON back to Claude. |
 | Conversation | stdout JSON → sequenced 8 MB buffer → initial `snapshot`, `since` for catch-up and live `out` → `ChatView` in `chat.ts`. |
 | File changed | `ChangeCapture` (FileSystemWatcher + reconcile) → `ChangeRecord` + blobs → attribution against recent hook write evidence → `change` event → Changes panel. |
-| Usage | `rate_limit_event` (five_hour/seven_day utilization × 100 and resetsAt), `result.total_cost_usd` and subsequent `get_context_usage` percentage → [usage and holds](07-usage-scheduling.md). The configured status line does not run in print mode. |
+| Usage | `rate_limit_event` (five_hour/seven_day utilization × 100 and resetsAt), `get_usage` after each turn (both windows), `result.total_cost_usd` and subsequent `get_context_usage` percentage → [usage and holds](07-usage-scheduling.md). The configured status line does not run in print mode. |
 
 ## Threading
 

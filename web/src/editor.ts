@@ -1,5 +1,5 @@
-import { EditorState, Compartment, Prec, Transaction } from "@codemirror/state";
-import { EditorView, keymap, drawSelection, placeholder } from "@codemirror/view";
+import { EditorState, Compartment, Prec, Transaction, StateEffect, StateField } from "@codemirror/state";
+import { EditorView, keymap, drawSelection, placeholder, Decoration, WidgetType } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
@@ -7,6 +7,32 @@ import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language"
 import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
+
+const setGhost = StateEffect.define<string | null>();
+
+class GhostWidget extends WidgetType {
+  constructor(readonly text: string) { super(); }
+  eq(other: GhostWidget) { return other.text === this.text; }
+  toDOM() { return h("span", { class: "cm-ghost", "aria-hidden": "true" }, this.text, h("kbd", { class: "cm-ghost-key" }, "Tab")); }
+  ignoreEvent() { return false; }
+}
+
+const ghostField = StateField.define<string | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setGhost)) value = e.value;
+    if (tr.docChanged && tr.state.doc.length > 0) value = null;
+    return value;
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v ? Decoration.set([Decoration.widget({ widget: new GhostWidget(v), side: 1 }).range(0)]) : Decoration.none),
+});
+
+export function acceptGhost(view: EditorView): boolean {
+  const text = view.state.field(ghostField, false);
+  if (!text || view.state.doc.length > 0) return false;
+  view.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: text.length }, effects: setGhost.of(null), userEvent: "input.complete" });
+  return true;
+}
 
 const SENT_KEY = "att.sentCount";
 
@@ -106,12 +132,15 @@ export class PromptEditor {
           history(), drawSelection(), highlightSelectionMatches(),
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           this.help.of(this.placeholder()),
+          ghostField,
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
           autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
           EditorView.contentAttributes.of({ "aria-label": "Message Claude", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences" }),
           EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
+            { key: "Tab", run: acceptGhost },
+            { key: "ArrowRight", run: acceptGhost },
             { key: "Enter", run: (view) => { if (this.ctrlEnter) return insertNewlineAndIndent(view); this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Shift-Enter", run: insertNewlineAndIndent },
@@ -122,6 +151,7 @@ export class PromptEditor {
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) this.updateSendState();
+            if (u.docChanged && !u.state.field(ghostField)) u.view.contentDOM.removeAttribute("aria-description");
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
           }),
           this.font.of(fontTheme(opts.fontSize)),
@@ -173,6 +203,14 @@ export class PromptEditor {
   };
 
   private flush = () => this.saveLater.flush();
+
+  setSuggestion(text: string | null) {
+    const clean = (text ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+    const show = clean && this.view.state.doc.length === 0 && !this.mirror ? clean : null;
+    this.view.dispatch({ effects: setGhost.of(show) });
+    if (show) this.view.contentDOM.setAttribute("aria-description", `Suggested message: ${show}. Press Tab or Right arrow to use it.`);
+    else this.view.contentDOM.removeAttribute("aria-description");
+  }
 
   private placeholder() {
     return placeholder(sentCount() >= 3 ? "Message Claude" : this.ctrlEnter ? "Message Claude · Ctrl+Enter to send · Enter for a new line" : "Message Claude · Enter to send · Shift+Enter for a new line");

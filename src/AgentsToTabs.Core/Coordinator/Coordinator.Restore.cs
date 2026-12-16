@@ -28,7 +28,7 @@ public sealed partial class Coordinator
                 if (RestoreLockedFor(f) is not null) return $"{Path.GetFileName(f)} is already being restored. Try again in a moment.";
                 if (Reservations.TryGetValue(f, out var res) && res.Expires > Now && (res.Uncertain || Runs.TryGetValue(res.RunId, out var h) && h.Live))
                 {
-                    var tab = Missions.TryGetValue(res.MissionId, out var om) ? $"Tab {om.TabNumber}" : "Another session";
+                    var tab = Missions.TryGetValue(res.MissionId, out var om) ? $"{om.DisplayName()}" : "Another session";
                     return res.Uncertain
                         ? $"{tab} stopped while editing {Path.GetFileName(f)}. Review its change first. Nothing was restored."
                         : $"{tab} is editing {Path.GetFileName(f)}. Wait until it finishes or stop it, then try again. Nothing was restored.";

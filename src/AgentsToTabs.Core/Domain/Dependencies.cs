@@ -87,12 +87,12 @@ public static class Dependencies
                     if (on.Status is MissionStatus.Transferred or MissionStatus.Archived or MissionStatus.HandedOver)
                     {
                         d.Satisfied = false;
-                        d.Reason = $"Tab {on.TabNumber} was {on.Status.ToString().ToLowerInvariant()} · remap or confirm";
+                        d.Reason = $"{on.DisplayName()} was {on.Status.ToString().ToLowerInvariant()} · remap or confirm";
                     }
                     else
                     {
                         d.Satisfied = done;
-                        d.Reason = done ? $"Tab {on.TabNumber} completed" : $"Waiting for Tab {on.TabNumber}";
+                        d.Reason = done ? $"{on.DisplayName()} completed" : $"Waiting for {on.DisplayName()}";
                     }
                     break;
             }

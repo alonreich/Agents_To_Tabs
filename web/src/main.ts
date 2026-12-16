@@ -198,7 +198,7 @@ function renderHeader() {
     if (t?.context != null && !simple()) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
   }
   const needing = S.tabs.filter((x: any) => stateClass(x) === "needs");
-  if (needing.length) header.append(h("button", { class: "need-chip", dataset: { fk: "need-chip" }, title: needing.map((x: any) => `Tab ${x.number} · ${x.title}`).join("\n"),
+  if (needing.length) header.append(h("button", { class: "need-chip", dataset: { fk: "need-chip" }, title: needing.map((x: any) => sessionName(x)).join("\n"),
     onclick: () => { const i = needing.findIndex((x: any) => x.viewId === activeViewId); activate(needing[(i + 1) % needing.length].viewId); } },
     `${needing.length} need${needing.length === 1 ? "s" : ""} you`));
   signalAttention(needing.length);
@@ -250,13 +250,15 @@ function projColor(id: string) {
 }
 
 const hasTitle = (t: any) => !!t.title && t.title !== "New session";
+const sessionName = (t: any) => hasTitle(t) ? t.title : "New session";
+const nameOfTab = (n: any) => { const t = S.tabs.find((x: any) => x.number === n); return t ? `“${sessionName(t)}”` : "another session"; };
 let renamingTab = false;
 
 function renameTab(tabEl: HTMLElement, t: any) {
   const text = tabEl.querySelector(".t-text");
   if (!text || renamingTab) return;
   renamingTab = true;
-  const inp = h("input", { class: "t-edit", value: hasTitle(t) ? t.title : "", placeholder: "Session name", maxlength: 80, "aria-label": `Rename tab ${t.number}` }) as HTMLInputElement;
+  const inp = h("input", { class: "t-edit", value: hasTitle(t) ? t.title : "", placeholder: "Session name", maxlength: 80, "aria-label": `Rename ${sessionName(t)}` }) as HTMLInputElement;
   let finished = false;
   const done = async (save: boolean) => {
     if (finished) return;
@@ -288,7 +290,7 @@ function renderTabs() {
     const word = tabStatus(t).word;
     const el = h("div", {
       class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}`, role: "tab", tabindex: t.viewId === activeViewId ? 0 : -1, draggable: true, dataset: { fk: "tab-" + t.viewId },
-      "aria-label": `${t.number} ${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
+      "aria-label": `${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
       style: { "--proj": projColor(t.projectId) },
       "aria-selected": t.viewId === activeViewId, title: `${t.fullPath}\n${t.title}\n${t.state}${t.note ? `\n📝 ${t.note}` : ""}${i < 9 ? `\nCtrl+${i + 1}` : ""}`,
       onclick: () => activate(t.viewId),
@@ -320,7 +322,6 @@ function renderTabs() {
     },
       h("span", { class: "t-proj", "aria-hidden": true }),
       h("span", { class: "t-state", "aria-hidden": true }),
-      h("span", { class: "t-num" }, String(t.number)),
       h("span", { class: "t-text" },
         hasTitle(t) && h("span", { class: "t-title" }, t.title),
         tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word)
@@ -398,7 +399,7 @@ function renderBanners() {
     const detail = [
       d.resetAt ? `${weekly ? "Weekly allowance" : "5-hour window"} resets in ${until(d.resetAt)} (${new Date(d.resetAt).toLocaleString()}).` : "Reset time not known yet.",
       more > 0 ? `${plural(more, "more usage warning")} after this one.` : "",
-      ...(u.affectedProjects ?? []).map((p: any) => `${p.name}: ${p.tabs.map((x: any) => `tab ${x.tab}${x.background ? " (background)" : ""}`).join(", ")}`),
+      ...(u.affectedProjects ?? []).map((p: any) => `${p.name}: ${p.tabs.map((x: any) => `${nameOfTab(x.tab)}${x.background ? " (background)" : ""}`).join(", ")}`),
     ].filter(Boolean).join("\n");
     const autoRow = h("label", { class: "row check small usage-auto" }, auto, " Resume automatically after this reset");
     const headline = d.kind === "exhausted" || u.exhausted ? "Usage limit reached" : `${weekly ? "Weekly" : "5-hour"} limit ${Math.round(d.triggerPct)}%`;
@@ -459,6 +460,7 @@ function ensurePane(t: any): Pane {
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
+  term.onSuggestion = (text) => editor.setSuggestion(text);
   term.onAccounts = () => { const a = S.accounts.find((x: any) => x.id === S.activeAccountId); if (a) openSignIn(a, toast); else openSettings(S, toast, "Accounts"); };
   const title = h("div", { class: "titlerow" });
   const holds = h("div", { class: "holds" });
@@ -553,7 +555,7 @@ function changeRow(p: Pane, t: any, c: any, sum: { added: number; removed: numbe
     c.attribution === "unknown" && h("span", { class: "badge", title: "Found by a scan; author unknown" }, "found"),
     c.attribution === "external" && h("span", { class: "badge", title: "Changed while no session of this app was running here" }, "outside"),
     c.kind === "gap" && h("span", { class: "badge warn", title: c.evidence ?? "Changes in this period could not be recorded" }, "not recorded"),
-    p.changeScope === "project" && c.tab && h("span", { class: "badge" }, `tab ${c.tab}`),
+    p.changeScope === "project" && c.tab && h("span", { class: "badge ellipsis", title: nameOfTab(c.tab) }, nameOfTab(c.tab)),
     h("span", { class: "c-stat" }, h("span", { class: "add" }, `+${sum ? sum.added : c.added}`), " ", h("span", { class: "del" }, `−${sum ? sum.removed : c.removed}`)));
 }
 const changeCache = new Map<string, { key: string; items: any[]; more: boolean }>();
@@ -716,7 +718,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       : { label: t.note ? "Edit my note…" : "Add a note for myself…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     audioNotes() && { label: t.note ? "Edit my text note…" : "Write a text note…", detail: t.note || undefined, onClick: () => openNoteEditor(t.viewId) },
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
-    simple() && t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
+    t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
     { label: `Folder & website access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
     { label: "Save checkpoint…", key: "Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
@@ -726,13 +728,13 @@ function tabMenuItems(t: any): MenuEntry[] {
     { label: "Order and waiting ›", detail: `${t.priority}${t.autoResumeOnReset ? "" : " · no auto-resume"}`, onClick: () => subMenu([{ heading: "Order and waiting" },
       ...["Critical", "Normal", "Low"].map((x) => ({ label: `Priority: ${x}`, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
       "sep",
-      ...waitTargets.map((x: any) => ({ label: `Wait for tab ${x.number} · ${x.title}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
+      ...waitTargets.map((x: any) => ({ label: `Wait for ${sessionName(x)}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
       { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
     { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
       { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
       { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
       t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) }]) },
-    { label: "Advanced ›", detail: "details, live changes, pin, process", onClick: () => subMenu([{ heading: "Advanced" },
+    { label: "Advanced ›", detail: "details, live changes, pin, remove", onClick: () => subMenu([{ heading: "Advanced" },
       { label: "Session details", onClick: () => showDetails(t) },
       { label: "Live changes window", key: "F12", onClick: () => toggleLive(t) },
       { label: "Rescan project for changes", onClick: () => act("rescan", { projectId: t.projectId }).then(() => { const p = panes.get(t.viewId); if (p) loadChanges(p); }) },
@@ -741,10 +743,11 @@ function tabMenuItems(t: any): MenuEntry[] {
       { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
       { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
       t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
-        : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }]) },
+        : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
+      "sep",
+      { label: "Remove from list", danger: true, onClick: () => removeFromList(t) }]) },
     "sep",
     { label: "Close tab", key: "Ctrl+W", onClick: () => smartClose(t.viewId) },
-    { label: "Remove from list", danger: true, onClick: () => removeFromList(t) },
   ];
 }
 
@@ -954,16 +957,9 @@ function renderTitleRow(p: Pane, t: any) {
   const starting = isStarting(t);
   const status = tabStatus(t);
   const stateText = status.word ?? t.state;
-  if (t.viewId === activeViewId) announce(`Tab ${t.number}: ${stateText}`);
+  if (t.viewId === activeViewId) announce(`${sessionName(t)}: ${stateText}`);
   const stateTip = starting ? (t.hooks ? "Waiting for Claude Code to confirm the conversation. Nothing is sent until it does." : "Waiting for Claude Code to report in.") : t.state;
-  const modeTips = MODE_TIPS;
   const mirror = t.role === "Mirror";
-  const mode = h("button", {
-    class: `compact mode ${t.mode.toLowerCase()}`, "aria-haspopup": "menu", "aria-expanded": "false", dataset: { fk: "mode-" + t.viewId },
-    "aria-label": `Permission mode: ${t.mode}.${t.protection ? " " + t.protection + "." : ""} Change mode`, disabled: mirror,
-    title: mirror ? "Take control to change the mode" : [t.protection, ...Object.entries(modeTips).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(" · "),
-    onclick: (e: MouseEvent) => openMenu(e.currentTarget as HTMLElement, modeChoices(t)),
-  }, "🛡 ", h("span", { class: "btn-word" }, `${t.mode} mode`), h("span", { class: "btn-short" }, t.mode), " ▾");
   const others = S.tabs.filter((x: any) => x.missionId !== t.missionId && x.projectId === t.projectId);
   const busy = t.runState === "Busy";
   const multiView = S.tabs.some((x: any) => x.missionId === t.missionId && x.viewId !== t.viewId);
@@ -985,8 +981,7 @@ function renderTitleRow(p: Pane, t: any) {
     h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
       onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
     !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
-    (!simple() || t.mode === "Turbo") && mode,
-    simple() && t.mode !== "Turbo" && !mirror && h("button", {
+    !mirror && h("button", {
       class: "mode-cmd", dataset: { fk: "mode-" + t.viewId }, style: { display: "none" }, tabindex: -1, "aria-hidden": "true",
       onclick: () => { const anchor = p.title.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (anchor) openMenu(anchor, [{ heading: "Permission mode" }, ...modeChoices(t)]); },
     }),
@@ -1028,7 +1023,7 @@ function renderHolds(p: Pane, t: any) {
       hd.kind === "ownership" && t.transferState !== "None" && h("button", { class: "link", onclick: () => act("reclaim", { projectId: t.projectId }) }, " Reclaim")));
   }
   for (const w of t.waitFor) p.holds.append(h("span", { class: `hold dependency ${w.satisfied ? "ok" : ""}` },
-    w.tab ? `Waits for tab ${w.tab}${w.satisfied ? " · done" : ""}` : (w.reason ?? "Waits for unavailable work"), h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
+    w.tab ? `Waits for ${nameOfTab(w.tab)}${w.satisfied ? " · done" : ""}` : (w.reason ?? "Waits for unavailable work"), h("button", { class: "link", onclick: () => act("removeWait", { missionId: t.missionId, onMissionId: w.onMissionId, viewId: t.viewId }) }, " Remove")));
   if (t.pendingQuestion) p.holds.append(h("span", { class: "hold needs" }, "Claude needs your input: ", t.pendingQuestion, h("button", { class: "link", onclick: () => { p.term.focus(); p.term.el.querySelector(".ask:last-of-type")?.scrollIntoView({ block: "center" }); } }, " Show")));
   if (t.stillStopping) p.holds.append(h("span", { class: "hold needs", role: "status" }, "Still stopping. Claude has not confirmed the stop; nothing more is sent until it does.",
     h("button", { class: "link", title: "Use this only if the conversation shows Claude is no longer working", onclick: () => act("confirmStopped", { missionId: t.missionId, viewId: t.viewId }) }, " Claude has stopped"),
@@ -1036,7 +1031,7 @@ function renderHolds(p: Pane, t: any) {
   if (t.identityProblem) p.holds.append(h("span", { class: "hold billing" }, t.identityProblem));
   if (t.interrupted) p.holds.append(h("span", { class: "hold restart" }, t.interruptedNote ?? "Interrupted by restart"));
   if (t.suggestions?.length && !t.waitFor.length) for (const s of t.suggestions)
-    p.holds.append(h("span", { class: "hold suggestion" }, `Related to tab ${s.tab}: ${s.reason}`, h("button", { class: "link", onclick: () => act("waitFor", { missionId: t.missionId, onMissionId: s.missionId, viewId: t.viewId }) }, " Wait for it")));
+    p.holds.append(h("span", { class: "hold suggestion" }, `Related to ${nameOfTab(s.tab)}: ${s.reason}`, h("button", { class: "link", onclick: () => act("waitFor", { missionId: t.missionId, onMissionId: s.missionId, viewId: t.viewId }) }, " Wait for it")));
 }
 
 async function removeFromList(t: any) {
@@ -1141,7 +1136,9 @@ function renderCards(p: Pane) {
     const incoming = c.toMissionId === p.missionId;
     const edit = cardEdits.get(c.id);
     if (!openCards.has(c.id) && !edit) {
-      const who = incoming ? `Tab ${c.from}` : `To tab ${c.to}`;
+      const fromName = c.fromTitle || nameOfTab(c.from);
+      const toName = c.toTitle || nameOfTab(c.to);
+      const who = incoming ? fromName : `To ${toName}`;
       p.cards.append(h("div", { class: `card-strip ${c.type}`, dataset: { fk: "card-strip-" + c.id } },
         h("span", { class: "cs-icon", "aria-hidden": "true" }, c.type === "warning" ? "⚠" : "✉"),
         h("button", { class: "link cs-text", title: c.text, onclick: () => { openCards.add(c.id); renderCards(p); p.cards.querySelector<HTMLElement>(`[data-fk="card-${CSS.escape(c.id)}"]`)?.focus(); } },
@@ -1151,17 +1148,17 @@ function renderCards(p: Pane) {
       continue;
     }
     const changedElsewhere = edit && edit.base !== c.text;
-    const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Message ${incoming ? `from tab ${c.from}` : `to tab ${c.to}`}`, dataset: { fk: "card-" + c.id },
+    const txt = h("textarea", { class: "note-text", rows: 2, "aria-label": `Message ${incoming ? `from ${c.fromTitle || nameOfTab(c.from)}` : `to ${c.toTitle || nameOfTab(c.to)}`}`, dataset: { fk: "card-" + c.id },
       oninput: (e: any) => cardEdits.set(c.id, { base: edit?.base ?? c.text, text: e.target.value }) }) as HTMLTextAreaElement;
     txt.value = edit ? edit.text : c.text;
     p.cards.append(h("div", { class: `card ${c.type}` },
-      h("div", { class: "row" }, h("strong", null, `${c.type.charAt(0).toUpperCase() + c.type.slice(1)} ${incoming ? `from tab ${c.from}` : `for tab ${c.to}`}`), h("span", { class: "muted small grow" }, incoming ? c.fromTitle : c.toTitle)),
+      h("div", { class: "row" }, h("strong", null, `${c.type.charAt(0).toUpperCase() + c.type.slice(1)} ${incoming ? `from ${c.fromTitle || nameOfTab(c.from)}` : `for ${c.toTitle || nameOfTab(c.to)}`}`), h("span", { class: "grow" })),
       txt,
       changedElsewhere && h("div", { class: "small warn-text" }, "This message changed elsewhere while you edited it. Your text is kept; the new text is: ", c.text),
       h("div", { class: "actions" },
         h("button", { dataset: { fk: "card-x-" + c.id }, onclick: async () => { const r = await act("cards.dismiss", { cardId: c.id }); if (r.ok) cardEdits.delete(c.id); } }, "Dismiss"),
         !edit && h("button", { class: "link", onclick: () => { openCards.delete(c.id); renderCards(p); } }, "Fold"),
-        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the message in your message box so you can review it before sending. It is also copied." : `Opens the message for review in tab ${c.to} · ${c.toTitle ?? ""}. It is also copied.`, onclick: async (e: MouseEvent) => {
+        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the message in your message box so you can review it before sending. It is also copied." : `Opens the message for review in ${c.toTitle || nameOfTab(c.to)}. It is also copied.`, onclick: async (e: MouseEvent) => {
           const btn = e.currentTarget as HTMLButtonElement;
           if (btn.disabled) return;
           btn.disabled = true;
@@ -1175,7 +1172,7 @@ function renderCards(p: Pane) {
             for (let i = 0; viewId && i < 50 && !(S.tabs.some((x: any) => x.viewId === viewId) && panes.get(viewId)); i++) await new Promise((res) => setTimeout(res, 100));
             if (viewId && panes.get(viewId)) { await activate(viewId); await panes.get(viewId)?.editor.load(r.resultId ?? undefined); panes.get(viewId)?.editor.focus(); }
           } finally { btn.disabled = false; }
-        } }, incoming ? "Put in my message box" : `Send to tab ${c.to}`))));
+        } }, incoming ? "Put in my message box" : `Send to ${c.toTitle || nameOfTab(c.to)}`))));
   }
 }
 
@@ -1185,11 +1182,11 @@ function renderPeers(p: Pane, t: any) {
   p.peers.append(h("div", { class: "peers-head" }, h("strong", null, "Also in this project"),
     h("button", { class: "link", onclick: () => proposeCard(t) }, "Message a tab…")));
   for (const r of t.peers) p.peers.append(h("div", { class: "peer", title: r.files.join("\n") },
-    h("span", { class: "badge" }, String(r.tabNumber)), h("span", { class: "grow ellipsis" }, r.title), h("span", { class: "muted small" }, r.state)));
+    h("span", { class: "grow ellipsis" }, r.title), h("span", { class: "muted small" }, r.state)));
 }
 
 function proposeCard(t: any) {
-  const target = h("select", null, ...t.peers.map((r: any) => h("option", { value: r.missionId }, `${r.tabNumber} · ${r.title}`))) as HTMLSelectElement;
+  const target = h("select", null, ...t.peers.map((r: any) => h("option", { value: r.missionId }, r.title))) as HTMLSelectElement;
   const type = h("select", null, ...[["question", "Question"], ["warning", "Warning"], ["constraint", "Constraint"]].map(([v, x]) => h("option", { value: v }, x))) as HTMLSelectElement;
   const ta = h("textarea", { class: "mono", rows: 4, placeholder: "What should the other session know?", "aria-label": "Message" }) as HTMLTextAreaElement;
   target.setAttribute("aria-label", "To"); type.setAttribute("aria-label", "Type");
@@ -1350,10 +1347,11 @@ function noticeAction(n: any, anchor?: HTMLElement) {
     case "file": if (rest) openFileLink(arg, rest, anchor); break;
     case "coordinate": {
       const other = S.tabs.find((x: any) => x.missionId === rest);
+      const otherName = other ? `“${sessionName(other)}”` : "the other session";
       openMenu(anchor ?? document.body, [
-        { label: `Go to Tab ${other?.tabNumber ?? "?"} (the first writer)`, onClick: () => goToMission(rest) },
-        { label: `Review Tab ${other?.tabNumber ?? "?"}'s changes`, onClick: () => goToMission(rest).then((t) => { if (t) call("layout", { viewId: t.viewId, changesOpen: true }); }) },
-        { label: `Make this tab wait for Tab ${other?.tabNumber ?? "?"}`, onClick: () => act("waitFor", { missionId: arg, onMissionId: rest }) },
+        { label: `Go to ${otherName} (the first writer)`, onClick: () => goToMission(rest) },
+        { label: `Review the changes in ${otherName}`, onClick: () => goToMission(rest).then((t) => { if (t) call("layout", { viewId: t.viewId, changesOpen: true }); }) },
+        { label: `Make this session wait for ${otherName}`, onClick: () => act("waitFor", { missionId: arg, onMissionId: rest }) },
         { label: "Go to the waiting tab", onClick: () => goToMission(arg) },
       ]);
       return;
@@ -1533,7 +1531,7 @@ on("navigate", (m) => {
   const status = h("span", { class: "muted small" });
   const finish = () => { if (pendingNav) { clearInterval(pendingNav.timer); pendingNav.el.remove(); pendingNav = null; } };
   const el = h("div", { class: "toast info", role: "status" }, m.message, " ", status, " ",
-    h("button", { class: "link", onclick: () => { finish(); activate(t.viewId); } }, idle > 0 ? "Go now" : `Go to tab ${t.number}`),
+    h("button", { class: "link", onclick: () => { finish(); activate(t.viewId); } }, idle > 0 ? "Go now" : `Go to ${sessionName(t)}`),
     h("button", { class: "link", onclick: finish }, "Dismiss"));
   toasts.append(el);
   const started = Date.now();
@@ -1544,7 +1542,7 @@ on("navigate", (m) => {
     const why = busyReason();
     if (why) { status.textContent = `· waiting because ${why}`; return; }
     const left = Math.ceil(idle - quietFor);
-    if (left > 0) { status.textContent = `· switching to tab ${t.number} in ${left}s`; return; }
+    if (left > 0) { status.textContent = `· switching to ${sessionName(t)} in ${left}s`; return; }
     finish();
     activate(t.viewId);
   }, 500);

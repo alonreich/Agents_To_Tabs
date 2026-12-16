@@ -126,7 +126,7 @@ public sealed partial class Coordinator
                     AddNotice(new Notice
                     {
                         AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "exit-" + m.Id,
-                        Headline = $"Tab {m.TabNumber} stopped", Sentence = m.InterruptedNote, ActionLabel = "Review", Action = "open:" + m.Id,
+                        Headline = $"{m.DisplayName()} stopped", Sentence = m.InterruptedNote, ActionLabel = "Review", Action = "open:" + m.Id,
                     });
                 }
                 m.LastRunState = "Stopped";
@@ -417,7 +417,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "info", Actionable = true, GroupKey = "switch-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} changed conversation", Sentence = "Queued work is held under the original session until you review it.",
+                    Headline = $"{m.DisplayName()} changed conversation", Sentence = "Queued work is held under the original session until you review it.",
                     ActionLabel = "Review queue", Action = "open:" + m.Id,
                 });
             }
@@ -519,7 +519,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "denied", GroupKey = $"deny-{m.Id}-{result.Reason}",
-                    Headline = $"Tab {m.TabNumber} · {Trim(result.Reason ?? "Blocked", 60)}",
+                    Headline = $"{m.DisplayName()} · {Trim(result.Reason ?? "Blocked", 60)}",
                     Sentence = result.Alternative is null ? "Denied quietly in Project Mode. Claude was told why." : $"Try: {result.Alternative}.",
                     ActionLabel = result.MissingAccess?.Contains("folder") == true ? "Review folder access" : "Details",
                     Action = "grants:" + run.ProjectId, Detail = $"{tool}: {Trim(Redact(input.ValueKind == JsonValueKind.Undefined ? "" : input.ToString()), 400)}",
@@ -541,15 +541,15 @@ public sealed partial class Coordinator
                     AddNotice(new Notice
                     {
                         AccountId = m.AccountId, MissionId = m.Id, Kind = "coordination", Actionable = true, GroupKey = $"conflict-{m.Id}-{w}",
-                        Headline = $"Tab {m.TabNumber} waiting · {Path.GetFileName(w)}",
+                        Headline = $"{m.DisplayName()} waiting · {Path.GetFileName(w)}",
                         Sentence = res.Uncertain
-                            ? $"Tab {om.TabNumber} ({om.Title}) stopped while editing this file. Review its change before another tab writes it."
-                            : $"Tab {om.TabNumber} ({om.Title}) is editing this file. Its work is protected.",
+                            ? $"{om.DisplayName()} ({om.Title}) stopped while editing this file. Review its change before another tab writes it."
+                            : $"{om.DisplayName()} ({om.Title}) is editing this file. Its work is protected.",
                         ActionLabel = "Coordinate", Action = $"coordinate:{m.Id}:{om.Id}",
                     });
                     if (run.Mode == PermissionMode.Restricted)
-                        return new HookResponse(PreToolJson("ask", $"Tab {om.TabNumber} is editing {Path.GetFileName(w)}. Allow a conflicting write?"), "", 0);
-                    return Deny($"Tab {om.TabNumber} is currently editing {Path.GetFileName(w)} (first writer protected). Do other independent work and retry after it finishes, or ask the user to coordinate.");
+                        return new HookResponse(PreToolJson("ask", $"{om.DisplayName()} is editing {Path.GetFileName(w)}. Allow a conflicting write?"), "", 0);
+                    return Deny($"{om.DisplayName()} is currently editing {Path.GetFileName(w)} (first writer protected). Do other independent work and retry after it finishes, or ask the user to coordinate.");
                 }
             }
             foreach (var w in writes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
@@ -629,7 +629,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = failed ? "failure" : "success", GroupKey = $"turbo-{run.RunId}-{toolUseId ?? run.ActionCounter.ToString()}",
-                    Headline = $"Turbo · Tab {m.TabNumber} · {tool} {(failed ? "failed" : "completed")}",
+                    Headline = $"Turbo · {m.DisplayName()} · {tool} {(failed ? "failed" : "completed")}",
                     Sentence = $"{Now.ToLocalTime():HH:mm:ss} · {tool}{(path is null ? "" : " " + Path.GetFileName(path))}{(cmd is null ? "" : ": " + Trim(Redact(cmd), 80))}",
                     Detail = changedRel is null ? (path is null ? "No file diff: this action did not name a file." : "No file diff: the change was not captured.") : Redact(changedRel),
                     Action = changedRel is null ? null : $"file:{m.Id}:{changedRel}", ActionLabel = changedRel is null ? null : "View before / after",
@@ -772,7 +772,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "info", Actionable = true, GroupKey = "input-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} needs your input", Sentence = Trim(run.PendingQuestion, 140), ActionLabel = "Go to tab", Action = "open:" + m.Id,
+                    Headline = $"{m.DisplayName()} needs your input", Sentence = Trim(run.PendingQuestion, 140), ActionLabel = "Go to tab", Action = "open:" + m.Id,
                 }, toast: m.AccountId == ActiveAccountId);
                 break;
             case "idle_prompt":
@@ -852,7 +852,7 @@ public sealed partial class Coordinator
             if (exact.Select(w => w.MissionId).Distinct().Count() == 1)
             {
                 var w = exact[0];
-                return new("confirmed", w.MissionId, w.RunId, w.PromptId, $"{w.Tool} by Tab {Missions.GetValueOrDefault(w.MissionId)?.TabNumber} · content matches");
+                return new("confirmed", w.MissionId, w.RunId, w.PromptId, $"{w.Tool} by {Missions.GetValueOrDefault(w.MissionId)?.DisplayName()} · content matches");
             }
             if (exact.Count > 0) return new("possible", null, null, null, "Several sessions wrote the same content");
             var near = completed.Where(w => (at - w.At).Duration() <= window).Select(w => w.MissionId).Distinct().ToList();

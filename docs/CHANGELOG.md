@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- The message box suggests your likely next message in grey; press Tab or Right arrow to use it. The 5-hour usage now updates after every reply. Commands are shown open as they run with a Collapse all button, screenshots appear as a gallery you can enlarge, and arrows take you back to the latest output after you scroll up. The conversation and message box use amber text on dark grey, a working session shows a green spinning wheel, tabs no longer show numbers or the permission mode, and the window title bar stands apart from the app.
+
 - The conversation now uses the whole window until you open a side panel. The session name sits in the middle of its title row and the memo sits next to Changes. Esc closes the Changes panel instead of stopping Claude. Windows spelling corrections work in the message box, and you can allow a request for the whole session.
 
 - Updated help for recovering interrupted work, retrying unsaved messages and switching accounts.

@@ -148,6 +148,7 @@ public sealed class Mission
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastActive { get; set; } = DateTimeOffset.UtcNow;
     public int TabNumber { get; set; }
+    public string DisplayName() { var t = (Title ?? "").Trim(); if (t.Length == 0) t = "New session"; return t.Length > 48 ? t[..47] + "…" : t; }
     public bool Pinned { get; set; }
     public bool External { get; set; }
     public string? ExternalTranscript { get; set; }

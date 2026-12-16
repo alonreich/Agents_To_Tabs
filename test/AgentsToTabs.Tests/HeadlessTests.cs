@@ -232,6 +232,48 @@ public class HeadlessTests
     }
 
     [Fact]
+    public async Task AfterATurnTheFiveHourAndWeeklyLimitsAreReadWithGetUsage()
+    {
+        var (f, a, m, run, w, written) = Running();
+        using var _f = f;
+        await SessionStart(f, run, m);
+        w.FeedForTests("""{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","utilization":0.87,"resetsAt":1797660000}}""");
+        Assert.Null(f.C.LatestUsage[a].FiveHourPct);
+        w.FeedForTests("""{"type":"result","subtype":"success","is_error":false,"duration_ms":10}""");
+        JsonElement req = default;
+        for (var i = 0; i < 100 && req.ValueKind == JsonValueKind.Undefined; i++)
+        {
+            req = written.Lines.LastOrDefault(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_usage");
+            if (req.ValueKind == JsonValueKind.Undefined) await Task.Delay(20);
+        }
+        Assert.NotEqual(JsonValueKind.Undefined, req.ValueKind);
+        var id = req.GetProperty("request_id").GetString();
+        w.FeedForTests("""{"type":"control_response","response":{"subtype":"success","request_id":"ID","response":{"rate_limits":{"five_hour":{"utilization":41.5,"resets_at":"2026-12-16T12:00:00Z"},"seven_day":{"used_percentage":87,"resets_at":1797660000}}}}}""".Replace("ID", id));
+        for (var i = 0; i < 100 && f.C.LatestUsage[a].FiveHourPct is null; i++) await Task.Delay(20);
+        var obs = f.C.LatestUsage[a];
+        Assert.Equal(41.5, obs.FiveHourPct!.Value, 3);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-16T12:00:00Z"), obs.FiveHourReset);
+        Assert.Equal(87, obs.WeeklyPct!.Value, 3);
+        var before = written.Lines.Count(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_usage");
+        w.FeedForTests("""{"type":"result","subtype":"success","is_error":false,"duration_ms":10}""");
+        await Task.Delay(100);
+        Assert.Equal(before, written.Lines.Count(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_usage"));
+    }
+
+    [Fact]
+    public void UsageRepliesAcceptFractionsPercentagesAndNestedWindows()
+    {
+        var now = DateTimeOffset.Parse("2026-12-16T08:00:00Z");
+        var nested = JsonDocument.Parse("""{"usage":{"windows":[{"five_hour":{"utilization":0.25,"resetsAt":1797500000}}]}}""").RootElement;
+        var o = Coordinator.UsageFromReply("a", nested, now)!;
+        Assert.Equal(25, o.FiveHourPct!.Value, 3);
+        Assert.Null(o.WeeklyPct);
+        Assert.Equal("get_usage", o.Source);
+        Assert.Null(Coordinator.UsageFromReply("a", JsonDocument.Parse("""{"session":{"cost":1}}""").RootElement, now));
+        Assert.True(StreamWorker.InitializeFields()["promptSuggestions"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public void HistoryReadsOnlyConversationMessagesFromTheTranscript()
     {
         using var t = new TempDir();
@@ -299,7 +341,7 @@ public class HeadlessTests
         using var _f = f;
         await SessionStart(f, run, m);
         w.FeedForTests("""{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"num_turns":1,"session_id":"s"}""");
-        var req = written.Lines.Last(l => l.GetProperty("type").GetString() == "control_request");
+        var req = written.Lines.Last(l => l.GetProperty("type").GetString() == "control_request" && l.GetProperty("request").GetProperty("subtype").GetString() == "get_context_usage");
         Assert.Equal("get_context_usage", req.GetProperty("request").GetProperty("subtype").GetString());
         w.FeedForTests("""{"type":"control_response","response":{"subtype":"success","request_id":"ID","response":{"percentage":37.5,"totalTokens":1,"maxTokens":2}}}""".Replace("ID", req.GetProperty("request_id").GetString()));
         for (var i = 0; i < 50 && !f.C.RunContext.ContainsKey(m); i++) await Task.Delay(20);

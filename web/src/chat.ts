@@ -1,6 +1,7 @@
 import { call } from "./bridge";
 import { clear, h, uid } from "./dom";
 import { copyButton } from "./copy";
+import { modal } from "./editor";
 
 let chatToast: (text: string, kind?: string) => void = () => {};
 export function setChatToast(fn: (text: string, kind?: string) => void) { chatToast = fn; }
@@ -199,6 +200,21 @@ function cleanUserText(t: string): string | null {
 }
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const TOOLS_OPEN_KEY = "att.toolsOpen";
+
+export function shotCaption(tool: string, input: Json): string {
+  const file = str(input?.file_path) || str(input?.path) || str(input?.filename) || str(input?.name);
+  if (tool === "Read") return `Read · ${baseName(file) || "image"}`;
+  const short = tool.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, "");
+  if (/screen|snap|capture|computer/i.test(tool)) return `Snapshot · ${file ? baseName(file) : short.replace(/_/g, " ")}`;
+  return `${toolVerb(tool)} · ${file ? baseName(file) : "image"}`;
+}
+
+function shotImages(content: Json): { src: string }[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter((b: Json) => b?.type === "image" && b.source?.type === "base64" && IMAGE_TYPES.includes(str(b.source.media_type)) && typeof b.source.data === "string" && /^[A-Za-z0-9+/=]+$/.test(b.source.data.slice(0, 200)))
+    .map((b: Json) => ({ src: `data:${b.source.media_type};base64,${b.source.data}` }));
+}
 function imageChip(b: Json): HTMLElement {
   const src = b?.source;
   const type = IMAGE_TYPES.includes(str(src?.media_type)) ? str(src.media_type) : "";
@@ -222,6 +238,8 @@ export class ChatView {
   private evictedShown = false;
   private historyLoaded = false;
   private stick = true;
+  private toolsOpen = localStorage.getItem(TOOLS_OPEN_KEY) !== "0";
+  private toolsToggle: HTMLButtonElement;
   private seenUuids = new Set<string>();
   private seenBlocks = new Set<string>();
   private groups = new Map<string, HTMLElement>();
@@ -239,6 +257,7 @@ export class ChatView {
   models: { value: string; displayName?: string; description?: string }[] = [];
   onFileLink?: (text: string) => void;
   onAccounts?: () => void;
+  onSuggestion?: (text: string | null) => void;
 
   constructor(viewId: string, missionId: string) {
     this.viewId = viewId;
@@ -247,8 +266,19 @@ export class ChatView {
     this.empty = h("div", { class: "chat-empty" }, h("div", { class: "chat-empty-title" }, "Start the conversation"), h("div", null, "Type a message below. Claude works in this project and asks here before anything that needs your approval."));
     this.status = h("div", { class: "chat-status", hidden: true, "aria-live": "polite" });
     const scroller = h("div", { class: "chat-scroll", tabindex: "0" }, h("div", { class: "chat-inner" }, this.empty, this.list, this.status));
-    scroller.addEventListener("scroll", () => { this.stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60; });
-    this.el = h("div", { class: "chat" }, scroller);
+    this.toolsToggle = h("button", { type: "button", class: "chat-tools-toggle", onclick: () => this.setToolsOpen(!this.toolsOpen) }) as HTMLButtonElement;
+    const jump = () => { this.stick = true; this.el.classList.remove("away"); scroller.scrollTo({ top: scroller.scrollHeight }); };
+    const arrows = h("div", { class: "chat-jump" },
+      h("button", { type: "button", class: "jump-btn", tabindex: -1, "aria-hidden": "true", onclick: jump }, "↓"),
+      h("button", { type: "button", class: "jump-btn", title: "Jump to the latest (Ctrl+End)", "aria-label": "Jump to the latest", onclick: jump }, "↓"),
+      h("button", { type: "button", class: "jump-btn", tabindex: -1, "aria-hidden": "true", onclick: jump }, "↓"));
+    scroller.addEventListener("scroll", () => {
+      this.stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+      this.el.classList.toggle("away", !this.stick);
+    });
+    scroller.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "End") { e.preventDefault(); jump(); } });
+    this.el = h("div", { class: "chat" }, scroller, this.toolsToggle, arrows);
+    this.syncToolsToggle();
   }
 
   private get scroller() { return this.el.firstElementChild as HTMLElement; }
@@ -376,10 +406,26 @@ export class ChatView {
 
   private refresh() {
     this.empty.hidden = this.list.childElementCount > 0 || this.working;
+    this.toolsToggle.hidden = !this.list.querySelector("details.tool");
+  }
+
+  private syncToolsToggle() {
+    this.toolsToggle.textContent = this.toolsOpen ? "▾ Collapse all" : "▸ Expand all";
+    this.toolsToggle.setAttribute("aria-label", this.toolsOpen ? "Collapse all tool details" : "Expand all tool details");
+  }
+
+  setToolsOpen(open: boolean) {
+    this.toolsOpen = open;
+    try { localStorage.setItem(TOOLS_OPEN_KEY, open ? "1" : "0"); } catch { }
+    for (const d of this.list.querySelectorAll<HTMLDetailsElement>("details.tool")) d.open = open;
+    this.syncToolsToggle();
+    this.scrollEnd();
   }
 
   private scrollEnd(force = false) {
     if (!force && !this.stick) return;
+    this.stick = true;
+    this.el.classList.remove("away");
     requestAnimationFrame(() => { const s = this.scroller; s.scrollTop = s.scrollHeight; });
   }
 
@@ -441,6 +487,11 @@ export class ChatView {
         if (out || m.error) this.add(h("div", { class: "chat-system" + (m.error ? " bad" : "") }, renderMarkdown(m.error ? str(m.error) : out)));
         return;
       }
+      case "prompt_suggestion": {
+        const text = str(m.suggestion ?? m.prompt ?? m.text).trim();
+        this.onSuggestion?.(text || null);
+        return;
+      }
       case "rate_limit_event":
         if (m.rate_limit_info?.status === "rejected") this.add(h("div", { class: "chat-system bad" }, "Usage limit reached. Work resumes when the limit resets."));
         return;
@@ -462,6 +513,7 @@ export class ChatView {
     if (!ev) return;
     if (ev.type === "message_start" && ev.message?.id) {
       this.setWorking(true);
+      this.onSuggestion?.(null);
       const g = this.group(ev.message.id, m.parent_tool_use_id ?? null);
       if (!this.live.has(ev.message.id)) {
         const el = h("div", { class: "live" });
@@ -525,7 +577,7 @@ export class ChatView {
         : h("span", { class: "tool-summary", title: summary }, short(summary.replace(/\s+/g, " "), 140)),
       editStat(tool, input));
     const body = h("div", { class: "tool-body" }, this.toolDetail(tool, input));
-    const card = h("details", { class: "tool", dataset: { state: "running", tool } }, head, body);
+    const card = h("details", { class: "tool", open: this.toolsOpen, dataset: { state: "running", tool, caption: shotCaption(tool, input) } }, head, body);
     if (b.id) this.tools.set(b.id, card);
     return card;
   }
@@ -557,6 +609,7 @@ export class ChatView {
     const text = raw === null ? null : cleanUserText(raw);
     const imgs = Array.isArray(content) ? content.filter((b: Json) => b?.type === "image") : [];
     if ((text === null || !text.trim()) && !imgs.length) return;
+    this.onSuggestion?.(null);
     const bubble = h("div", { class: "bubble" });
     if (imgs.length) bubble.append(h("div", { class: "msg-images" }, imgs.map((b: Json) => imageChip(b))));
     if (text && text.trim()) { bubble.append(renderMarkdown(text, this.onFileLink), copyButton(() => text, chatToast, "Copy message")); (bubble as any).rawText = text; }
@@ -569,11 +622,50 @@ export class ChatView {
     const card = this.tools.get(str(b.tool_use_id));
     if (!card) return;
     card.dataset.state = b.is_error ? "error" : "done";
-    const text = resultText(b.content);
+    const shots = shotImages(b.content);
+    if (shots.length) this.addShots(card, shots);
+    const text = resultText(b.content).replace(/\[image\]/g, "").trim();
+    if (shots.length && !text && !b.is_error) card.hidden = true;
     if (!text.trim()) return;
     const body = card.querySelector(".tool-body");
     body?.querySelector(".tool-result")?.remove();
     body?.append(h("pre", { class: "tool-result" + (b.is_error ? " bad" : "") }, short(text, MAX_RESULT)));
+  }
+
+  private addShots(card: HTMLElement, shots: { src: string }[]) {
+    const caption = card.dataset.caption || "Image";
+    let gallery = this.galleryBefore(card);
+    if (!gallery) { gallery = h("div", { class: "shots", role: "list", "aria-label": "Images" }); card.before(gallery); }
+    shots.forEach((s, i) => {
+      const label = shots.length > 1 ? `${caption} (${i + 1})` : caption;
+      gallery!.append(h("figure", { class: "shot", role: "listitem" },
+        h("figcaption", { title: label }, label),
+        h("button", { type: "button", class: "shot-open", "aria-label": `Enlarge ${label}`, onclick: () => this.openShot(s.src, label) }, h("img", { src: s.src, alt: label, loading: "lazy" }))));
+    });
+    card.classList.add("shot-card");
+    this.scrollEnd();
+  }
+
+  private galleryBefore(card: HTMLElement): HTMLElement | null {
+    const skip = (el: Element) => (el as HTMLElement).hidden || el.classList.contains("live") || (el.classList.contains("msg") && el.querySelectorAll(":scope > :not([hidden]):not(.live)").length === 0);
+    let el: Element | null = card.previousElementSibling;
+    let parent: Element | null = card.parentElement;
+    for (let hops = 0; hops < 40; hops++) {
+      while (el && skip(el) && !el.classList.contains("shots")) el = el.previousElementSibling;
+      if (el?.classList.contains("shots")) return el as HTMLElement;
+      if (el) {
+        if (el.classList.contains("msg") && el.classList.contains("assistant")) { parent = el; el = el.lastElementChild; continue; }
+        return null;
+      }
+      if (!parent?.classList.contains("msg")) return null;
+      el = parent.previousElementSibling;
+      parent = parent.parentElement;
+    }
+    return null;
+  }
+
+  private openShot(src: string, label: string) {
+    modal(label, h("div", { class: "shot-view" }, h("img", { src, alt: label })), { wide: true });
   }
 
   private result(m: Json) {

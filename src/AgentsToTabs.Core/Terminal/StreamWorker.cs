@@ -64,9 +64,11 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
         var w = new StreamWorker(runId, proc, null, maxBufferBytes);
         new Thread(w.ReadLoop) { IsBackground = true, Name = $"stream-out-{runId}" }.Start();
         new Thread(w.ErrorLoop) { IsBackground = true, Name = $"stream-err-{runId}" }.Start();
-        _ = w.RequestAsync("initialize", null, TimeSpan.FromSeconds(30));
+        _ = w.RequestAsync("initialize", InitializeFields(), TimeSpan.FromSeconds(30));
         return w;
     }
+
+    public static JsonObject InitializeFields() => new() { ["promptSuggestions"] = true };
 
     public static StreamWorker ForTests(string runId, Action<byte[]> sink) => new(runId, null, sink, 1024 * 1024);
 

@@ -53,7 +53,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "info", Actionable = true, GroupKey = "input-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} needs your input", Sentence = Trim(question, 140), ActionLabel = "Go to tab", Action = "open:" + m.Id,
+                    Headline = $"{m.DisplayName()} needs your input", Sentence = Trim(question, 140), ActionLabel = "Go to tab", Action = "open:" + m.Id,
                 }, toast: m.AccountId == ActiveAccountId);
                 LogEvent("ask", run.AccountId, run.MissionId, run.RunId, new { tool, requestId });
             }
@@ -143,7 +143,7 @@ public sealed partial class Coordinator
                     break;
             }
         }
-        if (type == "result" && run.Worker is IStructuredSession s) { _ = RefreshContextAsync(run, s); _ = Task.Run(() => SyncTitleFromClaude(run.MissionId)); }
+        if (type == "result" && run.Worker is IStructuredSession s) { _ = RefreshContextAsync(run, s); _ = RefreshUsageAsync(run, s); _ = Task.Run(() => SyncTitleFromClaude(run.MissionId)); }
         if (changed) Changed();
     }
 
@@ -153,6 +153,67 @@ public sealed partial class Coordinator
         if (usage is not { ValueKind: JsonValueKind.Object } u || Num(u, "percentage") is not { } pct) return;
         lock (_gate) RunContext[run.MissionId] = (Math.Clamp(pct, 0, 100), RunContext.GetValueOrDefault(run.MissionId).Cost);
         Changed();
+    }
+
+    private readonly Dictionary<string, DateTimeOffset> _usageAsked = new();
+
+    internal async Task RefreshUsageAsync(Run run, IStructuredSession s)
+    {
+        lock (_gate)
+        {
+            if (_usageAsked.TryGetValue(run.AccountId, out var at) && Now - at < TimeSpan.FromSeconds(45)) return;
+            _usageAsked[run.AccountId] = Now;
+        }
+        var r = await s.RequestAsync("get_usage", null, TimeSpan.FromSeconds(20));
+        if (r is not { ValueKind: JsonValueKind.Object } u) return;
+        var obs = UsageFromReply(run.AccountId, u, Now);
+        if (obs is null) return;
+        lock (_gate) RecordUsage(obs);
+        Changed();
+    }
+
+    internal static UsageObservation? UsageFromReply(string accountId, JsonElement reply, DateTimeOffset now)
+    {
+        var five = FindWindow(reply, "five_hour", 0);
+        var week = FindWindow(reply, "seven_day", 0);
+        if (five is null && week is null) return null;
+        var obs = new UsageObservation { AccountId = accountId, ObservedAt = now, Source = "get_usage" };
+        if (five is { } f) { obs.FiveHourPct = WindowPct(f); obs.FiveHourReset = WindowReset(f); }
+        if (week is { } w) { obs.WeeklyPct = WindowPct(w); obs.WeeklyReset = WindowReset(w); }
+        return obs.FiveHourPct is null && obs.WeeklyPct is null ? null : obs;
+    }
+
+    private static JsonElement? FindWindow(JsonElement e, string name, int depth)
+    {
+        if (depth > 5) return null;
+        if (e.ValueKind == JsonValueKind.Object)
+        {
+            if (e.TryGetProperty(name, out var hit) && hit.ValueKind == JsonValueKind.Object) return hit;
+            foreach (var p in e.EnumerateObject()) if (FindWindow(p.Value, name, depth + 1) is { } x) return x;
+        }
+        else if (e.ValueKind == JsonValueKind.Array)
+            foreach (var i in e.EnumerateArray()) if (FindWindow(i, name, depth + 1) is { } x) return x;
+        return null;
+    }
+
+    private static double? WindowPct(JsonElement w)
+    {
+        foreach (var k in new[] { "used_percentage", "percent_precise", "percent", "usedPercentage" })
+            if (Num(w, k) is { } p) return Math.Clamp(p, 0, 100);
+        foreach (var k in new[] { "utilization_precise", "utilization" })
+            if (Num(w, k) is { } u) return Math.Clamp(u <= 1.0 ? u * 100 : u, 0, 100);
+        return null;
+    }
+
+    private static DateTimeOffset? WindowReset(JsonElement w)
+    {
+        foreach (var k in new[] { "resets_at", "resetsAt" })
+        {
+            if (!w.TryGetProperty(k, out var v)) continue;
+            if (v.ValueKind == JsonValueKind.Number) { var n = v.GetDouble(); return n > 1e12 ? DateTimeOffset.FromUnixTimeMilliseconds((long)n) : DateTimeOffset.FromUnixTimeSeconds((long)n); }
+            if (v.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(v.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var d)) return d;
+        }
+        return null;
     }
 
     internal void SyncTitleFromClaude(string missionId)

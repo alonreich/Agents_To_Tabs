@@ -434,10 +434,10 @@ public sealed partial class Coordinator
             if (warn && !overrideActive)
             {
                 var affected = Missions.Values.Where(x => x.Status == MissionStatus.Open && x.DependsOn.Any(d => d.OnMissionId == missionId))
-                    .OrderBy(x => x.TabNumber).Select(x => new { missionId = x.Id, tab = x.TabNumber, title = x.Title }).ToList();
+                    .OrderBy(x => x.TabNumber).Select(x => new { missionId = x.Id, tab = x.TabNumber, title = x.DisplayName() }).ToList();
                 var what = busy ? "is still working" : $"still has {Plural(pending, "queued prompt", "queued prompts")}";
-                var effect = affected.Count == 0 ? "No other tab waits for it." : "Completing it now lets these tabs start: " + string.Join(", ", affected.Select(x => $"Tab {x.tab}")) + ".";
-                return new OpResult(false, $"Tab {m.TabNumber} {what}. {effect}", null, new { needsOverride = true, affected, busy, pending });
+                var effect = affected.Count == 0 ? "No other tab waits for it." : "Completing it now lets these tabs start: " + string.Join(", ", affected.Select(x => x.title)) + ".";
+                return new OpResult(false, $"{m.DisplayName()} {what}. {effect}", null, new { needsOverride = true, affected, busy, pending });
             }
             Dependencies.Complete(m, note ?? (warn ? "Completed by you while activity or queued work remained" : "Completed by you"));
             if (warn) LogEvent("complete-override", m.AccountId, m.Id, run?.RunId, new { busy, pending });
@@ -455,14 +455,14 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = r.AccountId, MissionId = r.Id, Kind = "success", GroupKey = "released-" + r.Id,
-                    Headline = r.Holds.Count == 0 ? $"Tab {r.TabNumber} resumed · Tab {m.TabNumber} completed" : $"Tab {r.TabNumber} stopped waiting for Tab {m.TabNumber}",
+                    Headline = r.Holds.Count == 0 ? $"{r.DisplayName()} resumed · {m.DisplayName()} completed" : $"{r.DisplayName()} stopped waiting for {m.DisplayName()}",
                     Sentence = r.Holds.Count == 0 ? "Its queued work can now run." : "Still held: " + HoldKinds.Describe(HoldKinds.DisplayOrder.First(r.Holds.Contains)),
                     ActionLabel = "Go Now", Action = "open:" + r.Id,
                 }, toast: false);
             }
         }
         var first = released.Where(r => r.Holds.Count == 0 && r.Status == MissionStatus.Open).OrderBy(r => r.Priority).ThenBy(r => r.TabNumber).FirstOrDefault();
-        if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"Tab {first.TabNumber} resumed"); } catch { }
+        if (first is not null) try { NavigateSuggestion?.Invoke(first.Id, $"{first.DisplayName()} resumed"); } catch { }
         Changed();
         return OpResult.Success(message: released.Count > 0 ? $"{Plural(released.Count, "waiting tab", "waiting tabs")} released" : null);
     }
@@ -635,7 +635,7 @@ public sealed partial class Coordinator
                     AddNotice(new Notice
                     {
                         AccountId = m.AccountId, MissionId = m.Id, Kind = "unknown", Actionable = true, GroupKey = "delivery-" + q.Id,
-                        Headline = $"Check delivery · Tab {m.TabNumber}", Sentence = "Delivery could not be confirmed. Mark sent, resend or discard.",
+                        Headline = $"Check delivery · {m.DisplayName()}", Sentence = "Delivery could not be confirmed. Mark sent, resend or discard.",
                         ActionLabel = "Check delivery", Action = "delivery:" + q.Id,
                     });
                     changed = true;
@@ -823,7 +823,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} could not start yet",
+                    Headline = $"{m.DisplayName()} could not start yet",
                     Sentence = $"{r.Message ?? "Unknown error"} Trying again at {TimeZoneInfo.ConvertTime(next, Zone):HH:mm} (attempt {failures + 1} of {AutoStartMaxFailures}).",
                     ActionLabel = "Retry now", Action = "retry-start:" + m.Id,
                 }, toast: false);
@@ -835,7 +835,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "autostart-" + m.Id,
-                    Headline = $"Tab {m.TabNumber} has queued work but could not start",
+                    Headline = $"{m.DisplayName()} has queued work but could not start",
                     Sentence = (r.Message ?? "Unknown error") + $" Tried {AutoStartMaxFailures} times. The queue is paused. Fix the cause, then choose Retry.",
                     ActionLabel = "Retry", Action = "retry-start:" + m.Id,
                 });

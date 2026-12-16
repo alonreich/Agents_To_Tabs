@@ -24,7 +24,7 @@ public sealed class DiffWindow : Window
         Live = live;
         if (live) LiveWindows[missionId] = this;
         var m = c.GetMission(missionId);
-        Title = $"{(live ? "Live changes · " : "")}{(m is null ? "Change" : $"Tab {m.TabNumber} · {m.Title}")} · {c.GetAccount(accountId)?.Alias} — Agents To Tabs";
+        Title = $"{(live ? "Live changes · " : "")}{(m is null ? "Change" : m.DisplayName())} · {c.GetAccount(accountId)?.Alias} — Agents To Tabs";
         Width = 1100;
         Height = 760;
         MinWidth = 420;

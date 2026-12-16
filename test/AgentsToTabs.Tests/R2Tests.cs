@@ -827,7 +827,8 @@ public class R2Tests
         await Prompt(f, run, m, "busy");
         var refused = f.C.MarkComplete(m, null);
         Assert.False(refused.Ok);
-        Assert.Contains($"Tab {f.C.GetMission(w1)!.TabNumber}", refused.Message);
+        Assert.Contains(f.C.GetMission(w1)!.DisplayName(), refused.Message);
+        Assert.DoesNotContain("Tab ", refused.Message);
         Assert.Equal(MissionStatus.Open, f.C.GetMission(m)!.Status);
         Assert.Contains(HoldKinds.Dependency, f.C.GetMission(w1)!.Holds);
         Assert.Contains(HoldKinds.Dependency, f.C.GetMission(w2)!.Holds);
@@ -850,7 +851,7 @@ public class R2Tests
         Assert.True(f.C.MarkComplete(b1, null).Ok);
         var held = f.C.GetMission(w)!;
         Assert.Contains(HoldKinds.Dependency, held.Holds);
-        Assert.Contains(held.DependsOn, d => !d.Satisfied && d.Reason!.Contains($"Tab {f.C.GetMission(b2)!.TabNumber}"));
+        Assert.Contains(held.DependsOn, d => !d.Satisfied && d.Reason!.Contains(f.C.GetMission(b2)!.DisplayName()) && !d.Reason.Contains("Tab "));
         Assert.True(f.C.MarkComplete(b2, null).Ok);
         Assert.DoesNotContain(HoldKinds.Dependency, f.C.GetMission(w)!.Holds);
         Assert.True(f.C.Reopen(b2).Ok);
