@@ -457,6 +457,7 @@ function ensurePane(t: any): Pane {
     viewId: () => t.viewId,
     commands: () => [...APP_COMMANDS, ...term.commands.filter((c: any) => !APP_COMMANDS.some((x) => x.name === c.name))],
     local: (text) => localCommand(t.viewId, text),
+    history: () => term.userPrompts(),
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);

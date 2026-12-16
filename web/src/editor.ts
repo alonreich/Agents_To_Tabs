@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
-import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
 
@@ -60,6 +60,7 @@ export interface EditorHost {
   isMirror(): boolean;
   commands?(): { name: string; description?: string; argumentHint?: string }[];
   local?(text: string): boolean;
+  history?(): string[];
 }
 
 interface ImageItem {
@@ -104,6 +105,9 @@ export class PromptEditor {
   private applied = { wrap: true, fontSize: 14 };
   private applying = false;
   private lastSendKey = 0;
+  private sentTexts: string[] = [];
+  private recall: { list: string[]; index: number; text: string } | null = null;
+  private recalling = false;
   private offDraft: () => void;
   private images: ImageItem[] = [];
   private imageRow = h("div", { class: "ed-images", hidden: true, "aria-label": "Attached images" });
@@ -140,6 +144,8 @@ export class PromptEditor {
           EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
             { key: "Tab", run: acceptGhost },
+            { key: "ArrowUp", run: (view) => this.recallStep(view, -1) },
+            { key: "ArrowDown", run: (view) => this.recallStep(view, 1) },
             { key: "ArrowRight", run: acceptGhost },
             { key: "Enter", run: (view) => { if (this.ctrlEnter) return insertNewlineAndIndent(view); this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
@@ -151,6 +157,7 @@ export class PromptEditor {
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) this.updateSendState();
+            if (u.docChanged && !this.recalling) this.recall = null;
             if (u.docChanged && !u.state.field(ghostField)) u.view.contentDOM.removeAttribute("aria-description");
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
           }),
@@ -203,6 +210,49 @@ export class PromptEditor {
   };
 
   private flush = () => this.saveLater.flush();
+
+  private promptHistory(): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const fromHost = (this.host.history?.() ?? []).filter((x) => typeof x === "string" && x.trim());
+    for (const t of [...fromHost, ...this.sentTexts.filter((x) => !fromHost.includes(x))]) {
+      const key = t.trim();
+      if (seen.has(key)) out.splice(out.findIndex((x) => x.trim() === key), 1);
+      seen.add(key);
+      out.push(t);
+    }
+    return out;
+  }
+
+  private recallStep(view: EditorView, dir: -1 | 1): boolean {
+    if (this.mirror || view.composing || completionStatus(view.state) === "active" || !view.state.selection.main.empty) return false;
+    const doc = view.state.doc.toString();
+    const browsing = this.recall && doc === this.recall.text;
+    if (!browsing) {
+      if (dir > 0 || doc.length > 0) return false;
+      const list = this.promptHistory();
+      if (!list.length) return false;
+      this.recall = { list, index: list.length, text: "" };
+    }
+    const r = this.recall!;
+    const next = r.index + dir;
+    if (next < 0) return true;
+    if (next >= r.list.length) {
+      this.setRecalled(view, "");
+      this.recall = null;
+      return true;
+    }
+    r.index = next;
+    r.text = r.list[next];
+    this.setRecalled(view, r.text);
+    return true;
+  }
+
+  private setRecalled(view: EditorView, text: string) {
+    this.recalling = true;
+    try { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length }, effects: setGhost.of(null), scrollIntoView: true, userEvent: "input.recall" }); }
+    finally { this.recalling = false; }
+  }
 
   setSuggestion(text: string | null) {
     const clean = (text ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
@@ -527,6 +577,8 @@ export class PromptEditor {
         this.states.delete(draft.id);
         if (this.draft?.id === draft.id) { this.images = []; this.renderImages(); }
         countSent();
+        this.sentTexts.push(text);
+        this.recall = null;
       }
       if (ok && this.draft?.id === draft.id) {
         const after = this.view.state.doc.toString();

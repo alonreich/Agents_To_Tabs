@@ -281,6 +281,10 @@ export class ChatView {
     this.syncToolsToggle();
   }
 
+  userPrompts(): string[] {
+    return [...this.list.querySelectorAll<HTMLElement>(".msg.user .bubble")].map((b) => (b as any).rawText).filter((x): x is string => typeof x === "string" && !!x.trim());
+  }
+
   private get scroller() { return this.el.firstElementChild as HTMLElement; }
 
   mount(parent: HTMLElement) {

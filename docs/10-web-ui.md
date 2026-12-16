@@ -126,6 +126,7 @@ See [BRIDGE](BRIDGE.md) for host messages, account scope and window permissions.
 
 ## Shortcuts
 
+- Up/Down in an empty message box recall prompts sent in this session
 - Enter send/queue by default (Ctrl+Enter always sends, Shift+Enter adds a line, Settings › Appearance can make Enter add a line), Ctrl+Shift+E expand/collapse message box, Ctrl+S save, F6 composer↔conversation
 - Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here, Ctrl+Plus/Minus/0 zooms or resets
 - Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it
