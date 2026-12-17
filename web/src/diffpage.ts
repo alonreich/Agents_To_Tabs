@@ -34,6 +34,25 @@ function addLive(c: LiveItem, fresh: boolean) {
   liveList.prepend(liveRow(c, fresh));
   liveCount.textContent = `${liveItems.length} change${liveItems.length === 1 ? "" : "s"}`;
 }
+function historyError(message: string, retry: () => void) {
+  return h("div", { class: "banner error", role: "alert" }, message, h("button", { onclick: retry }, "Retry"));
+}
+const liveError = h("div");
+const liveStatus = h("div");
+async function readLive() {
+  clear(liveError);
+  const r = await call<LiveItem[]>("sessionChanges", { missionId });
+  if (!r.ok || !r.data) {
+    liveError.append(historyError("Could not load session changes.", async () => { await readLive(); await load(); }));
+    return;
+  }
+  const snapshot = new Map([...liveItems, ...r.data].map(c => [c.id, c]));
+  liveItems.length = 0;
+  clear(liveList);
+  for (const c of [...snapshot.values()].sort((a, b) => a.id - b.id)) addLive(c, false);
+  if (follow && liveItems[0]) changeId = liveItems[0].id;
+  markLive();
+}
 async function startLive() {
   document.body.classList.add("live");
   root = h("div", { class: "live-main" });
@@ -43,17 +62,14 @@ async function startLive() {
   app.append(toggle, h("aside", { class: "live-side", id: "live-side" },
     h("div", { class: "live-head" }, h("strong", null, "Live changes"), liveCount),
     h("label", { class: "live-follow", title: "Show each new change as soon as Claude makes it" }, followBox, " Follow new changes"),
-    liveList), root);
-  const r = await call<LiveItem[]>("sessionChanges", { missionId });
-  for (const c of r.data ?? []) addLive(c, false);
-  if (!changeId && liveItems[0]) changeId = liveItems[0].id;
-  markLive();
+    liveStatus, liveList), root);
   on("change", (m) => {
     const c = m.change;
     if (!c || c.missionId !== missionId || c.attribution !== "confirmed") return;
     addLive({ id: c.id, path: c.path, at: c.at, added: c.added, removed: c.removed, kind: c.kind }, true);
     if (follow) { changeId = c.id; fromLink = false; markLive(); void load(); }
   });
+  await readLive();
 }
 let unified = true;
 const picked = new Set<number>();
@@ -69,9 +85,14 @@ async function load() {
   const request = ++generation;
   const version = changeId;
   if (live && !changeId) {
+    if (liveError.childElementCount) {
+      clear(root).append(liveError);
+      return;
+    }
     clear(root).append(h("div", { class: "empty-work live-wait" }, h("h2", null, "Waiting for changes"), h("p", null, "When Claude edits a file in this session, the change appears here right away.")));
     return;
   }
+  if (live) liveStatus.append(liveError);
   const r = await call<any>("diff", { changeId });
   if (request !== generation) return;
   const focused = document.activeElement;
@@ -87,22 +108,41 @@ async function load() {
   if (selectedVersion !== version) { picked.clear(); selectedVersion = version; }
   const go = (id: number | null | undefined) => { if (id == null) return; follow = false; syncFollow(); changeId = id; markLive(); fromLink = false; load(); };
   const timeline = h("details", { class: "timeline" }, h("summary", null, `File timeline · ${plural(d.total, "version")}`));
-  timeline.addEventListener("toggle", async () => {
-    if (!(timeline as HTMLDetailsElement).open || timeline.querySelector("ol")) return;
-    const v = (await call<any[]>("fileVersions", { missionId, path: c.path })).data ?? [];
+  const readTimeline = async () => {
+    if (!timeline.open || timeline.querySelector("ol") || timeline.hasAttribute("aria-busy")) return;
+    timeline.querySelector("[role=alert]")?.remove();
+    timeline.setAttribute("aria-busy", "true");
+    const response = await call<any[]>("fileVersions", { missionId, path: c.path });
+    timeline.removeAttribute("aria-busy");
+    if (!response.ok || !response.data) {
+      timeline.append(historyError("Could not load the file timeline.", readTimeline));
+      return;
+    }
+    const v = response.data;
     timeline.append(h("ol", { class: "small" }, ...v.map((x: any, i: number) => h("li", null,
       x.id === changeId ? h("strong", null, `${new Date(x.at).toLocaleString()} +${x.added} −${x.removed} (shown)`)
         : h("button", { class: "link", onclick: () => go(x.id) }, `${new Date(x.at).toLocaleString()} +${x.added} −${x.removed}${i === v.length - 1 ? " · latest" : ""}`)))));
-  });
+  };
+  timeline.addEventListener("toggle", readTimeline);
   const position = d.total > 0 && d.index >= 0 ? (d.index === d.total - 1 ? "latest version" : `version ${d.index + 1} of ${d.total}`) : "";
   document.title = `${c.path} · ${d.mission ? d.mission.title : ""} · ${d.account}`;
   const sessionList = h("select", {
     dataset: { fk: "versions" }, "aria-label": "All changes in this session",
     onchange: (e: any) => { if (e.target.value) go(Number(e.target.value)); },
   }, h("option", { value: "" }, "View all session changes…"));
-  call<any[]>("sessionChanges", { missionId }).then((x) => {
+  const listError = h("div");
+  const readSession = async () => {
+    clear(listError);
+    sessionList.disabled = true;
+    const x = await call<any[]>("sessionChanges", { missionId });
+    if (!x.ok || !x.data) {
+      listError.append(historyError("Could not load session changes.", readSession));
+      return;
+    }
+    sessionList.disabled = false;
     for (const s of (x.data ?? []).slice().reverse()) sessionList.append(h("option", { value: s.id }, `${new Date(s.at).toLocaleTimeString()} ${s.path} +${s.added} −${s.removed}`));
-  });
+  };
+  void readSession();
   const head = h("header", { class: "top diffhead" },
     h("img", { src: "icon.png", class: "logo", alt: "" }),
     h("div", { class: "grow" },
@@ -130,7 +170,7 @@ async function load() {
     linesBar.classList.toggle("hidden", picked.size === 0);
     linesBar.firstChild!.textContent = `${plural(picked.size, "line")} selected`;
   };
-  root.append(head, h("div", { class: "row small" }, timeline), linesBar);
+  root.append(head, h("div", { class: "row small" }, timeline, listError), linesBar);
   syncPicked();
   if (!unified && !d.truncated) root.append(h("button", { class: "link", onclick: () => { unified = true; void load(); } }, "Select lines in Unified view"));
   if (d.truncated) root.append(h("div", { class: "banner hint" }, d.reason ?? "Shown as a whole-block change."));
@@ -142,7 +182,7 @@ async function load() {
   let target: HTMLElement | null = null;
   const lines: any[] = [...d.lines];
   const pick = (idx: number, l: any) => d.truncated || l.op === "Equal" ? h("span", { class: "pick-slot" })
-    : h("input", { type: "checkbox", class: "pick", checked: picked.has(idx), "aria-label": `Select line to undo: ${l.text}`, onchange: (e: any) => { if (e.target.checked) picked.add(idx); else picked.delete(idx); syncPicked(); } });
+    : h("input", { type: "checkbox", class: "pick", checked: picked.has(idx), "aria-label": `Undo ${l.op === "Insert" ? "added line " + l.newNo : "removed line " + l.oldNo}: ${l.text}`, onchange: (e: any) => { if (e.target.checked) picked.add(idx); else picked.delete(idx); syncPicked(); } });
   if (unified) {
     for (const [idx, l] of lines.entries()) {
       const changed = l.op !== "Equal";

@@ -271,9 +271,7 @@ export class ChatView {
     this.toolsToggle = h("button", { type: "button", class: "chat-tools-toggle", onclick: () => this.setToolsOpen(!this.toolsOpen) }) as HTMLButtonElement;
     const jump = () => { this.stick = true; this.el.classList.remove("away"); scroller.scrollTo({ top: scroller.scrollHeight }); };
     const arrows = h("div", { class: "chat-jump" },
-      h("button", { type: "button", class: "jump-btn", tabindex: -1, "aria-hidden": "true", onclick: jump }, "↓"),
-      h("button", { type: "button", class: "jump-btn", title: "Jump to the latest (Ctrl+End)", "aria-label": "Jump to the latest", onclick: jump }, "↓"),
-      h("button", { type: "button", class: "jump-btn", tabindex: -1, "aria-hidden": "true", onclick: jump }, "↓"));
+      h("button", { type: "button", class: "jump-btn", title: "Jump to the latest (Ctrl+End)", "aria-label": "Jump to the latest", onclick: jump }, "↓"));
     scroller.addEventListener("scroll", () => {
       this.stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
       this.el.classList.toggle("away", !this.stick);
@@ -773,11 +771,16 @@ export class ChatView {
       const opts = (Array.isArray(q.options) ? q.options : []).map((o: Json, oi: number) =>
         h("label", { class: "opt" }, h("input", { type: multi ? "checkbox" : "radio", name, value: str(o.label), checked: !multi && oi === 0 }),
           h("span", null, h("b", null, str(o.label)), o.description ? h("small", null, str(o.description)) : null)));
-      form.append(h("fieldset", null, h("legend", null, q.header ? h("span", { class: "chip" }, str(q.header)) : null, " ", str(q.question)), ...opts, other));
+      const custom = h("input", { type: "radio", name, value: "other" });
+      if (!multi) {
+        other.addEventListener("input", () => { custom.checked = true; });
+        custom.addEventListener("change", () => other.focus());
+      }
+      form.append(h("fieldset", null, h("legend", null, q.header ? h("span", { class: "chip" }, str(q.header)) : null, " ", str(q.question)), ...opts, !multi && h("label", { class: "opt" }, custom, "Other"), other));
       getters.push(() => {
         const picked = [...form.querySelectorAll<HTMLInputElement>(`input[name="${CSS.escape(name)}"]:checked`)].map((i) => i.value);
         const extra = other.value.trim();
-        return [str(q.question), (extra ? [...(multi ? picked : []), extra] : picked).join(", ")];
+        return [str(q.question), multi ? [...picked, extra].filter(Boolean).join(", ") : custom.checked ? extra : picked[0]];
       });
     });
     form.append(h("div", { class: "ask-actions" },

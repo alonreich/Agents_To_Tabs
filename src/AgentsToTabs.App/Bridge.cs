@@ -22,6 +22,7 @@ public sealed class Bridge : IDisposable
     private readonly Coordinator _c;
     private readonly Window _owner;
     private readonly bool _isMain;
+    private (string Token, string Folder)? _lastExport;
     private readonly ConcurrentDictionary<string, OutBatch> _pendingOut = new();
 
     private sealed class OutBatch
@@ -570,7 +571,16 @@ public sealed class Bridge : IDisposable
                 if (sd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was exported.");
                 try { File.WriteAllText(sd.FileName, _c.ExportSettingsJson()); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be written: " + ex.Message); }
-                return OpResult.Success(message: "Settings exported. Accounts and keys are not included.");
+                var token = Guid.NewGuid().ToString("N");
+                _lastExport = (token, Path.GetDirectoryName(sd.FileName)!);
+                return OpResult.Success(token, $"Settings exported to {sd.FileName}. Accounts and keys are not included.");
+            }
+            case "settings.openExport":
+            {
+                if (!_isMain || _lastExport is not { } saved || saved.Token != S(a, "token") || !Directory.Exists(saved.Folder))
+                    return OpResult.Fail("The export folder is unavailable. Check the saved location.");
+                Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { saved.Folder }, UseShellExecute = false });
+                return OpResult.Success();
             }
             case "settings.import":
             {

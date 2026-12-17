@@ -281,12 +281,16 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   });
   const open = async (it: any, copy = false) => {
     if (!it.canResume && !(copy && it.kind === "external")) { toast(it.note ?? "This session cannot be resumed here.", "failure"); return; }
-    if (it.accountId !== S.activeAccountId && !(await confirmOtherAccount(it))) return;
-    const r = await call("finder.open", { kind: it.kind, id: it.id, accountId: it.accountId, viewId: it.openViewId, copy });
-    if (!r.ok) { toast(r.error ?? "Could not open", "failure"); return; }
-    if (r.message) toast(r.message, "info");
-    dlg.remove();
-    onOpened();
+    if (starting) return;
+    busy(true);
+    try {
+      if (it.accountId !== S.activeAccountId && !(await confirmOtherAccount(it))) return;
+      const r = await call("finder.open", { kind: it.kind, id: it.id, accountId: it.accountId, viewId: it.openViewId, copy });
+      if (!r.ok) { toast(r.error ?? "Could not open", "failure"); return; }
+      if (r.message) toast(r.message, "info");
+      dlg.remove();
+      onOpened();
+    } finally { busy(false); }
   };
   const remove = async (it: any) => {
     const r = await call("finder.remove", { kind: it.kind, id: it.id });
@@ -313,7 +317,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       "aria-label": `${it.title}, ${it.accountAlias}, ${relTime(it.lastActive)}, ${it.folder}${it.openViewId ? ", open in a tab" : ""}`,
       style: { "--acc": it.accountColor }, title: `${it.fullPath}\n${it.accountAlias}${it.accountEmail ? ` — ${it.accountEmail}` : ""}${it.note ? `\n${it.note}` : ""}\nRight-click to delete`,
       onclick: () => open(it), oncontextmenu: (e: MouseEvent) => { e.preventDefault(); sel = i; markSel(); showMenu(it, e.clientX, e.clientY); },
-      onmouseenter: () => { sel = i; markSel(); },
+      onmousemove: () => { if (sel !== i) { sel = i; markSel(); } },
     },
       h("div", { class: "fc-head" },
         h("span", { class: "fr-title" }, it.title),
@@ -331,7 +335,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const render = () => {
     clear(results);
-    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Press + New session to start one."));
+    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Select Choose project folder… to start one."));
     all.slice(0, shown).forEach((it, i) => results.appendChild(card(it, i)));
     more.hidden = shown >= all.length;
     markSel();
@@ -378,8 +382,8 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       sel = Math.max(0, Math.min(Math.min(all.length, shown) - 1, next)); markSel();
       results.querySelectorAll(".finder-row")[sel]?.scrollIntoView({ block: "nearest" }); e.preventDefault();
     };
-    if (e.key === "ArrowDown") move(columns());
-    else if (e.key === "ArrowUp") move(-columns());
+    if (e.key === "ArrowDown") move(input.value ? 1 : columns());
+    else if (e.key === "ArrowUp") move(input.value ? -1 : -columns());
     else if (e.key === "ArrowRight" && !input.value) move(1);
     else if (e.key === "ArrowLeft" && !input.value) move(-1);
     else if (e.key === "Enter" && all[sel]) { open(all[sel]); e.preventDefault(); }
@@ -400,9 +404,12 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     recent.append(h("span", { class: "muted small" }, "or start in:"),
       ...list.map((f) => h("button", { class: "chip", title: `New session in ${f}`, onclick: () => startIn(f) }, "‎" + (f.split(/[\\/]/).filter(Boolean).pop() ?? f))));
   };
+  const progress = h("span", { role: "status", hidden: true });
   let starting = false;
   const busy = (on: boolean) => {
     starting = on;
+    progress.hidden = !on;
+    progress.textContent = on ? "Opening…" : "";
     dlg?.querySelectorAll<HTMLButtonElement>(".finder-start, .recent-folders button").forEach((b) => { b.disabled = on; });
     dlg?.setAttribute("aria-busy", String(on));
   };
@@ -412,11 +419,11 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     try { await startSession(S, toast, () => { dlg.remove(); onOpened(); }, folder, recentFolders()[0]); }
     finally { busy(false); }
   };
-  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "+ New session");
+  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "Choose project folder…");
   const dlg = modal("Sessions", h("div", { class: "finder" },
     h("div", { class: "finder-bar" }, startBtn, input),
     recent,
-    title, results, more), { wide: true, onClose: closeMenu });
+    title, progress, results, more), { wide: true, onClose: closeMenu });
   search();
   search.flush();
   input.focus();
@@ -783,6 +790,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       };
       const confirmIn = h("input", { type: "text", placeholder: "Type REMOVE to confirm", autocomplete: "off", "aria-label": "Type REMOVE to confirm" }) as HTMLInputElement;
       const gb = 1024 ** 3;
+      const exported = h("div", { role: "status", class: "small" });
+      const exportSettings = async () => {
+        const r = await call("settings.export");
+        if (!r.ok || !r.resultId) { toast(r.message ?? r.error ?? "Nothing was exported."); return; }
+        clear(exported).append(h("span", { dir: "auto", style: { overflowWrap: "anywhere" } }, r.message), " ",
+          h("button", { class: "link", onclick: async () => {
+            const opened = await call("settings.openExport", { token: r.resultId });
+            if (!opened.ok) toast(opened.error ?? "Could not open the folder.", "failure");
+          } }, "Open folder"));
+      };
       return [
         select("retentionHours", "Keep change history for", [["12", "12 hours"], ["24", "1 day"], ["72", "3 days"], ["168", "7 days"]], {
           numeric: true, extra: (v) => `${v} hours`,
@@ -810,10 +827,10 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             h("span", { class: p.protected ? "badge" : "badge ok" }, p.protected ? "kept" : "removable"), h("span", null, " ", bytes(p.bytes)))))),
         d.limit != null && d.protectedBytes > d.limit && h("p", { class: "warn-text" }, "Kept data alone is larger than the limit. It holds current work, sign-ins or unfinished restores and is never removed automatically."),
         h("h3", null, "Backup and reset"),
-        h("div", { class: "actions start" },
-          h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: async () => { const r = await call("settings.export"); toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "info"); } }, "Export settings…"),
+        h("div", null, h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Export settings…"),
           h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
-          h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")),
+          h("button", { dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")), exported),
         h("section", { class: "danger-zone", "aria-label": "Danger zone" },
           h("h3", null, "Danger zone"),
           h("p", { class: "muted" }, `App data lives in ${dd.root ?? d.root ?? ""}. Removing it never touches your project files or your regular Claude Code login.`),
@@ -1003,9 +1020,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     const found: Node[] = [];
     for (const k of Object.keys(sections)) {
       const items: Element[] = [];
+      let group = "";
       for (const n of (await sections[k]()).filter(Boolean) as Element[]) {
+        if (/^H[1-6]$/.test(n.tagName)) { group = n.textContent ?? ""; continue; }
+        const heading = n instanceof HTMLDetailsElement ? n.querySelector("summary")?.textContent ?? "" : group;
         const parts = n instanceof HTMLDetailsElement ? [...n.children].filter((c) => c.tagName !== "SUMMARY") : [n];
-        for (const p of parts) if (!/^H[1-6]$/.test(p.tagName) && (p.textContent ?? "").toLowerCase().includes(q)) items.push(p);
+        for (const p of parts) if ((heading + " " + p.textContent).toLowerCase().includes(q)) items.push(p);
       }
       if (items.length) found.push(h("h4", { class: "search-group" }, k, " ", h("button", { class: "link", onclick: () => { search.value = ""; show(k); } }, "Open")), ...items);
     }
@@ -1032,7 +1052,7 @@ export const PRIORITY_HELP: Record<string, string> = {
 export function shortcutSheet(ctrlEnter = false): Node {
   const rows: [string, string][] = [
     [ctrlEnter ? "Ctrl+Enter" : "Enter / Ctrl+Enter", "Send or queue the message"], [ctrlEnter ? "Enter / Shift+Enter" : "Shift+Enter", "New line in the message box"], ["Ctrl+Shift+E", "Expand or collapse the message box"], ["Ctrl+S", "Save the draft (never sends)"],
-    ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
+    ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here, or choose a project folder if no tab is open"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
     ["Up / Down (empty message box)", "Recall sent messages"], ["Tab / →", "Use the suggested message"], ["Ctrl+End", "Jump to the latest output"],
     ["Ctrl+Shift+S", "Save a checkpoint"], ["Alt+Z", "Undo the last removal"], ["Ctrl+Z (right after deleting)", "Undo deleting a session"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Write or speak a note for yourself on this session"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
@@ -1078,7 +1098,7 @@ export async function openHandover(S: any, tab: any, toast: Toast, onSaved?: () 
     const f = modal(`What the next agent needs · ${m.title}`, h("div", null,
       h("p", { class: "muted" }, "Fill the gaps the app cannot know. Anything left empty is marked as unknown in the handover."),
       eo, cc, de, ns,
-      h("div", { class: "actions" }, h("button", { onclick: () => f.remove() }, "Cancel"),
+      h("div", { class: "actions" }, h("button", { onclick: () => (f as any).requestClose() }, "Cancel"),
         h("button", { class: "primary", onclick: async () => {
           const r = await call("handover.notes", { missionId: m.id, expectedOutcome: eoT.value, completionCriteria: lines(ccT), decisions: lines(deT), nextSteps: lines(nsT) });
           if (!r.ok) { toast(r.error ?? "Not saved", "failure"); return; }
@@ -1212,11 +1232,12 @@ export async function openTransfer(S: any, tab: any, toast: Toast) {
 }
 
 export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
+  const expanded = root.querySelector("details")?.open;
   clear(root);
   const hasAccounts = S.accounts.length > 0;
   const ready = S.claude?.readiness ?? { state: "checking", message: "Looking for Claude Code…" };
   const claudeOk = ready.state === "ready";
-  const retry = h("button", { onclick: async () => {
+  const retry = h("button", { dataset: { fk: "setup-retry" }, onclick: async () => {
     retry.disabled = true; retry.textContent = "Checking…";
     const r = await call("components.recheck");
     retry.disabled = false; retry.textContent = "Retry";
@@ -1228,26 +1249,27 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
     : a.signIn === "signed-in"
       ? h("div", { class: "muted small" }, `Signed in${a.email ? " as " + a.email : ""} · usage counts against that ${a.kind === "ExistingLogin" ? "login's" : "subscription's"} plan.`)
       : a.kind === "ExistingLogin"
-        ? h("div", { class: "warn-text small" }, "Check your regular Claude Code login. ", h("button", { class: "link", onclick: () => openSignIn(a, toast) }, "Sign in…"))
-        : h("div", { class: "warn-text small" }, "Not signed in yet. ", h("button", { class: "link", onclick: () => openSignIn(a, toast) }, "Sign in…"), " Nothing is sent until you write the first instruction.");
+        ? h("div", { class: "warn-text small" }, "Check your regular Claude Code login. ", h("button", { class: "link", dataset: { fk: "setup-login-" + a.id }, onclick: () => openSignIn(a, toast) }, "Sign in…"))
+        : h("div", { class: "warn-text small" }, "Not signed in yet. ", h("button", { class: "link", dataset: { fk: "setup-login-" + a.id }, onclick: () => openSignIn(a, toast) }, "Sign in…"), " Nothing is sent until you write the first instruction.");
   const canStart = hasAccounts && claudeOk;
   root.append(h("div", { class: "onboarding" },
     h("img", { src: "icon.png", alt: "", width: 64, height: 64 }),
     h("h1", null, "Agents To Tabs"),
-    h("p", { class: "lead" }, "Run several Claude Code sessions side by side, each in its own tab, with queues, usage awareness and a full change history."),
+    h("p", { class: "lead" }, "Run Claude Code sessions side by side."),
     h("ol", { class: "steps" },
       h("li", { class: claudeOk ? "done" : "" }, `Claude Code: ${stateLabel[ready.state] ?? ready.state}`,
         h("div", { class: claudeOk ? "muted small" : "warn-text small", role: "status" }, ready.message),
-        !claudeOk && h("div", { class: "row" }, retry, h("button", { class: "link", onclick: () => openSettings(S, toast, "Components") }, "Install or choose Claude Code…"))),
-      h("li", { class: hasAccounts ? "done" : "" }, "Add an account ", h("button", { class: hasAccounts ? "" : "primary", onclick: () => openAddAccount(S, toast) }, hasAccounts ? "Add another" : "Add account"),
+        !claudeOk && h("div", { class: "row" }, retry, h("button", { class: "link", dataset: { fk: "setup-install" }, onclick: () => openSettings(S, toast, "Components") }, "Install or choose Claude Code…"))),
+      h("li", { class: hasAccounts ? "done" : "" }, "Account ", h("button", { dataset: { fk: "setup-account" }, class: hasAccounts ? "" : "primary", onclick: () => openAddAccount(S, toast) }, hasAccounts ? "Add another" : "Add account"),
         ...S.accounts.map((a: any) => h("div", { class: "small" }, h("strong", null, a.alias), " · ", a.billing, signInSteps(a)))),
-      h("li", null, "Open a project folder and write the first instruction.")),
+      h("li", null, "Open a project and write a message.")),
     h("div", { class: "note" },
       h("strong", null, "Project mode is the default. "),
       "Claude may edit inside the project folder and run ordinary commands. Actions the app recognizes as elevation, system changes or writes outside the project are denied. ",
-      "This is policy-enforced through Claude Code hooks, not an operating-system sandbox: a command the app cannot classify may still change files elsewhere, so keep backups of important folders."),
+      "Some commands may still change files elsewhere. Keep backups.",
+      h("details", { open: expanded }, h("summary", null, "How project mode works"), "Claude Code hooks enforce these rules. Windows does not isolate commands that the app cannot classify.")),
     h("p", { class: "muted small" }, "Notepad++ is optional. Drafts are saved on this PC and can be written offline; only sending needs Claude Code and a connection."),
-    hasAccounts && h("button", { class: "primary", disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { const r = await call("onboarding.complete"); if (!r.ok) toast(r.error ?? "Could not finish setup. Try again.", "failure"); } }, "Start working"),
+    hasAccounts && h("button", { class: "primary", dataset: { fk: "setup-start" }, disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { const r = await call("onboarding.complete"); if (!r.ok) toast(r.error ?? "Could not finish setup. Try again.", "failure"); } }, "Start working"),
     hasAccounts && !claudeOk && h("p", { class: "muted small" }, "Start working unlocks when Claude Code is ready.")));
 }
 

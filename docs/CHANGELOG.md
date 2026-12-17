@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Start another session in one click, find settings by group, and review the newest changes first.
+
 ## [v26.12.1620.0] - 2026-12-16
 - See saved five-hour and weekly usage after reopening the app and refresh both limits without sending a message. Sign-in warnings now include a way to reconnect.
 

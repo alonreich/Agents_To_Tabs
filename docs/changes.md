@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Guard session opens and handover edits, restore keyboard focus, correct answer selection and live history order, retry failed history loads and scope export folder access to the latest host token.
+
 ## [v26.12.1620.0] - 2026-12-16
 - Restore identity-bound usage for display and query Claude Code through prompt-free control requests with refresh status, expiry checks and precise percentages. Separate failed usage checks from rejected logins and add account-specific recovery.
 

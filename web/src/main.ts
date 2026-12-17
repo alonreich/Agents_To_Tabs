@@ -339,7 +339,9 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "New session", "aria-label": "New session", onclick: () => startSession(S, toast, focusActive) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "Choose project folder…", "aria-label": "Choose project folder…", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
+  const here = activeTab()?.fullPath;
+  if (here) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
   tabsBar.ondblclick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
     if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
@@ -1260,7 +1262,7 @@ function renderWork() {
       h("p", null, "Resume a recent session, or start a new one in a project folder."),
       recent,
       h("div", { class: "row empty-actions" },
-        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "New session"),
+        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "Choose project folder…"),
         h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume session")),
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
@@ -1450,7 +1452,7 @@ let onboardingRoot: HTMLElement | null = null;
 let lastHostView: string | null = null;
 let pendingHostView: string | null = null;
 
-const FOCUS_ZONES = () => [header, tabsBar, banner, drawer, ...[...panes.values()].flatMap((p) => [p.title, p.holds, p.cards, p.queue, p.changes])];
+const FOCUS_ZONES = () => [...(onboardingRoot ? [onboardingRoot] : []), header, tabsBar, banner, drawer, ...[...panes.values()].flatMap((p) => [p.title, p.holds, p.cards, p.queue, p.changes])];
 const FOCUSABLE_SEL = "button, input, select, textarea, [tabindex]";
 
 function captureFocus() {
