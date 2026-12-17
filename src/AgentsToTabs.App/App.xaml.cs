@@ -153,26 +153,29 @@ public partial class App : Application
 
     private bool PickUpEnabled => Coordinator.Settings.ResumeAfterWindowsRestart && !Coordinator.Settings.NeverStartAutomatically;
 
+    public bool RetryStartup() { ApplyRunningRegistration(); return RegistrationOk; }
+    public bool RegistrationOk { get; private set; } = true;
+
     private void ApplyRunningRegistration()
     {
         if (ExitRequested || SystemEnding) return;
         var s = Coordinator.Settings;
-        ApplyStartupRegistration(!s.NeverStartAutomatically && (s.StartWithWindows || s.ResumeAfterWindowsRestart));
-        ApplyRestartRegistration(PickUpEnabled);
+        RegistrationOk = ApplyStartupRegistration(s.StartWithWindows || s.ResumeAfterWindowsRestart);
+        RegistrationOk &= ApplyRestartRegistration(PickUpEnabled);
     }
 
     private static bool _restartRegistered;
 
-    private static void ApplyRestartRegistration(bool enabled)
+    private static bool ApplyRestartRegistration(bool enabled)
     {
-        if (DataRootOverride is not null || enabled == _restartRegistered) return;
+        if (DataRootOverride is not null || enabled == _restartRegistered) return true;
         try
         {
-            if (enabled) RegisterApplicationRestart("--startup", RestartNoCrash | RestartNoHang);
-            else UnregisterApplicationRestart();
+            if ((enabled ? RegisterApplicationRestart("--startup", RestartNoCrash | RestartNoHang) : UnregisterApplicationRestart()) != 0) return false;
             _restartRegistered = enabled;
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     private void OnWindowsEnding()
@@ -273,13 +276,13 @@ public partial class App : Application
         }, ct);
     }
 
-    public static void ApplyStartupRegistration(bool enabled)
+    public static bool ApplyStartupRegistration(bool enabled)
     {
-        if (DataRootOverride is not null) return;
+        if (DataRootOverride is not null) return true;
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
-            if (key is null) return;
+            if (key is null) return false;
             var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "agentstotabs.exe");
             var current = key.GetValue("AgentsToTabs") as string;
             if (enabled)
@@ -288,8 +291,9 @@ public partial class App : Application
                 if (current != value) key.SetValue("AgentsToTabs", value);
             }
             else if (current is not null) key.DeleteValue("AgentsToTabs", false);
+            return enabled ? key.GetValue("AgentsToTabs") as string == $"\"{exe}\" --startup" : key.GetValue("AgentsToTabs") == null;
         }
-        catch { }
+        catch { return false; }
     }
 
     public static void Log(string area, Exception? ex)

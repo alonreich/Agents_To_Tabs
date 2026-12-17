@@ -38,3 +38,5 @@ Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submi
 `usage.refresh` takes an accountId and requests subscription usage. The Coordinator verifies the profile, rejects overlapping checks and publishes the result through state. `accounts.openLogin` accepts only an ExistingLogin account and opens the installed CLI after native confirmation.
 
 After settings.export succeeds, settings.openExport accepts the latest opaque export token for this main window. The host opens the folder it recorded during export. The renderer cannot supply a path.
+
+The main window saves local dialog preferences through settings.layout and checks Windows startup with settings.startup. settings.resetGroup resets one supported section after confirmation. updates.restore removes a version skip and checks again. Project release requires a native impact preview and matching Coordinator state. Diff theme snapshots include amberWorkspace.

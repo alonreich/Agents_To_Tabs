@@ -122,7 +122,8 @@ public static class UsageEvaluator
                     Ensure(mine, decisions, accountId, "5h", obs.FiveHourReset, s.FiveHourThreshold, UsageDecisionState.Pending);
                 }
             }
-            ev.Hint90 = s.EarlyHint90 && (obs.FiveHourPct is >= 90 and < 95 || obs.WeeklyPct is >= 90 and < 98);
+            ev.Hint90 = s.EarlyHint90 && (obs.FiveHourPct is >= 90 and < 100 && (!s.UsageDecisionsEnabled || obs.FiveHourPct < s.FiveHourThreshold)
+                || obs.WeeklyPct is >= 90 and < 100 && (!s.UsageDecisionsEnabled || obs.WeeklyPct < s.WeeklyThreshold));
         }
         else
         {

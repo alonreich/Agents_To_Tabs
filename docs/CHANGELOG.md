@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Settings now explains startup and usage choices, previews imports and shows when changes fail to save.
+
 - Start another session in one click, find settings by group, and review the newest changes first.
 
 ## [v26.12.1620.0] - 2026-12-16

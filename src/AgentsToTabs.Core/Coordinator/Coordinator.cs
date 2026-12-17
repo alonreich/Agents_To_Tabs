@@ -105,6 +105,7 @@ public sealed partial class Coordinator : IDisposable
         lock (_gate)
         {
             Settings = Db.Get<AppSettings>("settings", "app") ?? new AppSettings();
+            if (Settings.NeverStartAutomatically) UpdateSettings(_ => { });
             foreach (var a in Db.All<Account>("account")) Accounts[a.Id] = a;
             foreach (var p in Db.All<Project>("project")) Projects[p.Id] = p;
             foreach (var m in Db.All<Mission>("mission")) Missions[m.Id] = m;
@@ -387,7 +388,12 @@ public sealed partial class Coordinator : IDisposable
         {
             var copy = Json.Clone(Settings);
             change(copy);
-            if (copy.NeverStartAutomatically) copy.StartWithWindows = false;
+            if (copy.NeverStartAutomatically)
+            {
+                copy.StartWithWindows = false;
+                copy.ResumeAfterWindowsRestart = false;
+                copy.NeverStartAutomatically = false;
+            }
             copy.RetentionHours = Math.Clamp(copy.RetentionHours, 1, 168);
             copy.StorageBudgetBytes = Math.Max(64L * 1024 * 1024, copy.StorageBudgetBytes);
             copy.FiveHourThreshold = Math.Clamp(copy.FiveHourThreshold, 50, 99);
@@ -398,8 +404,8 @@ public sealed partial class Coordinator : IDisposable
             copy.IdleNavigateSeconds = Math.Clamp(copy.IdleNavigateSeconds, 0, 120);
             copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
             if (copy.NoteKind is not ("audio" or "text")) copy.NoteKind = "audio";
-            Settings = copy;
             Db.Put("settings", "app", null, copy);
+            Settings = copy;
             Scheduler.Stagger = TimeSpan.FromSeconds(copy.StaggerSeconds);
             Scheduler.MaxConcurrentStarts = copy.MaxConcurrentStarts;
         }
@@ -422,6 +428,7 @@ public sealed partial class Coordinator : IDisposable
     }
 
     private List<AgentsToTabs.Core.Claude.UpdateItem> _updates = [];
+    public string[] UpdateFailures { get; private set; } = [];
     public DateTimeOffset? UpdatesCheckedAt { get; private set; }
 
     public List<AgentsToTabs.Core.Claude.UpdateItem> Updates { get { lock (_gate) return _updates.ToList(); } }
@@ -430,8 +437,9 @@ public sealed partial class Coordinator : IDisposable
     {
         Dictionary<string, string> skipped;
         lock (_gate) skipped = new(Settings.SkippedVersions, StringComparer.OrdinalIgnoreCase);
-        var found = await AgentsToTabs.Core.Claude.UpdateCheck.FindAsync(installed, fetch, skipped);
-        lock (_gate) { _updates = found; UpdatesCheckedAt = Now; }
+        var failures = new List<string>();
+        var found = await AgentsToTabs.Core.Claude.UpdateCheck.FindAsync(installed, fetch, skipped, failures);
+        lock (_gate) { _updates = found; UpdateFailures = failures.ToArray(); UpdatesCheckedAt = Now; }
         Changed();
         return found;
     }
@@ -444,6 +452,8 @@ public sealed partial class Coordinator : IDisposable
         Changed();
         return OpResult.Success(message: $"Version {version} is skipped. You hear again when a newer one is out.");
     }
+
+    public void RestoreUpdate(string component) => UpdateSettings(s => s.SkippedVersions.Remove(component));
 
     public void DismissUpdate(string component)
     {
@@ -460,7 +470,7 @@ public sealed partial class Coordinator : IDisposable
 
     public void ResetAllSettings()
     {
-        var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically), nameof(AppSettings.ResumeAfterWindowsRestart), nameof(AppSettings.StartMinimized)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         UpdateSettings(s =>
         {
             var defaults = new AppSettings();
@@ -469,43 +479,125 @@ public sealed partial class Coordinator : IDisposable
         });
     }
 
+    public sealed record SettingsLayout(string Section, int Width, int Height);
+
+    private SettingsLayout? _layout;
+    public SettingsLayout ReadLayout()
+    {
+        lock (_gate) return _layout ??= Db.Get<SettingsLayout>("ui", "settings-layout") ?? new("General", 0, 0);
+    }
+
+    public void SaveLayout(string section, int width, int height)
+    {
+        if (!Groups.ContainsKey(section) && section != "Accounts") return;
+        lock (_gate)
+        {
+            var layout = new SettingsLayout(section, Math.Clamp(width, 0, 4000), Math.Clamp(height, 0, 3000));
+            if (_layout == layout) return;
+            Db.Put("ui", "settings-layout", null, layout);
+            _layout = layout;
+        }
+    }
+
+    public int SkippedHistoryFiles { get { lock (_gate) return Captures.Values.Sum(c => c.SkippedFiles); } }
+
+    private static readonly Dictionary<string, string[]> Groups = new()
+    {
+        ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "ResumeAfterWindowsRestart", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StartWithWindows", "StartMinimized", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery"],
+        ["Appearance"] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize"],
+        ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
+        ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
+        ["Components"] = ["CheckUpdates", "SkippedVersions", "NotepadPlusPlusPath", "ClaudePath"]
+    };
+
+    public OpResult ResetGroup(string section)
+    {
+        if (!Groups.TryGetValue(section, out var names)) return OpResult.Fail("Unknown section.");
+        var defaults = new AppSettings();
+        UpdateSettings(s =>
+        {
+            foreach (var name in names)
+            {
+                var property = typeof(AppSettings).GetProperty(name)!;
+                property.SetValue(s, property.GetValue(defaults));
+            }
+        });
+        return OpResult.Success();
+    }
+
+    private static readonly HashSet<string> Portable = Groups.Where(g => g.Key != "Components").SelectMany(g => g.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    public static bool ValidFolders(List<string>? folders) =>
+        folders is { Count: <= 500 } && folders.All(f => !string.IsNullOrWhiteSpace(f) && f.Length <= 255 && f == f.Trim() && !f.EndsWith('.') && f.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
+
+    public static bool ValidPreferences(AppSettings s) =>
+        Enum.IsDefined(s.DefaultMode) && s.Theme is "system" or "light" or "dark" or "contrast" &&
+        s.NoteKind is "text" or "audio" && ValidFolders(s.ExcludePatterns) &&
+        s.RetentionHours is >= 1 and <= 168 && s.StorageBudgetBytes is >= 107374182 and <= 214748364800 &&
+        s.StaggerSeconds is >= 0 and <= 60 && s.MaxConcurrentStarts is >= 1 and <= 10 &&
+        s.IdleNavigateSeconds is >= 0 and <= 120 && s.EditorFontSize is >= 10 and <= 28 &&
+        s.FiveHourThreshold is >= 50 and <= 99 && s.WeeklyThreshold is >= 50 and <= 99.5 &&
+        s.FiveHourMinRemainingHours is >= 0 and <= 5;
+
+    public static bool Editable(string name) => Portable.Contains(name);
+
     public string ExportSettingsJson()
     {
         var doc = JsonSerializer.SerializeToNode(Json.Clone(Settings), Json.Options)!.AsObject();
-        foreach (var name in MachineSettings.Concat(ConsentSettings)) doc.Remove(JsonNamingPolicy.CamelCase.ConvertName(name));
+        foreach (var name in doc.Select(x => x.Key).Where(n => !Portable.Contains(n)).ToList()) doc.Remove(name);
         doc["format"] = "agentstotabs-settings-1";
         return doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    public OpResult ImportSettingsJson(string json)
+    public OpResult ImportSettingsJson(string json, Func<string, bool>? confirm = null)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(json).RootElement.Clone(); }
         catch (JsonException) { return OpResult.Fail("This file is not a settings file."); }
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var f) || f.GetString() != "agentstotabs-settings-1")
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var f) || f.ValueKind != JsonValueKind.String || f.GetString() != "agentstotabs-settings-1")
             return OpResult.Fail("This file is not an Agents To Tabs settings file.");
-        var machine = MachineSettings.Concat(ConsentSettings).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var props = typeof(AppSettings).GetProperties().Where(p => p.CanWrite && !machine.Contains(p.Name)).ToList();
-        var applied = 0;
+        var before = Settings;
+        var trial = Json.Clone(before);
+        var changes = new List<string>();
         var skipped = 0;
-        UpdateSettings(s =>
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in root.EnumerateObject())
         {
-            foreach (var item in root.EnumerateObject())
+            if (item.Name == "format") continue;
+            if (!Portable.Contains(item.Name)) { skipped++; continue; }
+            if (!seen.Add(item.Name)) return OpResult.Fail("Duplicate setting: " + item.Name);
+            var pi = typeof(AppSettings).GetProperty(item.Name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.IgnoreCase)!;
+            try
             {
-                if (item.Name == "format") continue;
-                var pi = props.FirstOrDefault(p => string.Equals(p.Name, item.Name, StringComparison.OrdinalIgnoreCase));
-                if (pi is null) { skipped++; continue; }
-                try
+                var value = JsonSerializer.Deserialize(item.Value.GetRawText(), pi.PropertyType, Json.Options);
+                if (value is null || value is PermissionMode mode && (!Enum.IsDefined(mode) || item.Value.ValueKind != JsonValueKind.String))
+                    return OpResult.Fail("Invalid setting: " + pi.Name);
+                if (pi.Name == nameof(AppSettings.MaxConcurrentStarts) && value is int count) value = Math.Clamp(count, 1, 10);
+                if (value is List<string> folders && ValidFolders(folders)) value = folders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                pi.SetValue(trial, value);
+                if (Json.Serialize(pi.GetValue(before)) != Json.Serialize(value))
                 {
-                    var value = JsonSerializer.Deserialize(item.Value.GetRawText(), pi.PropertyType, Json.Options);
-                    if (value is null && new System.Reflection.NullabilityInfoContext().Create(pi).WriteState != System.Reflection.NullabilityState.Nullable) { skipped++; continue; }
-                    pi.SetValue(s, value);
-                    applied++;
+                    var label = System.Text.RegularExpressions.Regex.Replace(pi.Name, "(?<!^)[A-Z]", " $0");
+                    changes.Add(label + " → " + (value is List<string> list ? list.Count + " folder exclusions" : value.ToString()));
                 }
-                catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException) { skipped++; }
             }
-        });
-        return OpResult.Success(message: skipped == 0 ? $"Imported {applied} settings." : $"Imported {applied} settings; {skipped} were not recognized and were skipped.");
+            catch (JsonException) { return OpResult.Fail("Invalid setting: " + pi.Name); }
+        }
+        if (trial.DefaultMode == PermissionMode.Turbo && !before.TurboRiskAccepted)
+            return OpResult.Fail("Review and accept Turbo in General before importing this file.");
+        if (!ValidPreferences(trial)) return OpResult.Fail("This backup contains invalid values. Check the ranges and folder names.");
+        if (changes.Count == 0) return OpResult.Success(message: $"No changes. Skipped {skipped} unsupported settings.");
+        if (confirm != null && !confirm(string.Join("\n", changes) + $"\n\nSkipped {skipped} unsupported settings. Shorter history or smaller storage limits can permanently remove older versions."))
+            return OpResult.Fail("Nothing was imported.");
+        lock (_gate)
+        {
+            if (Settings != before) return OpResult.Fail("Settings changed. Review the import again.");
+            UpdateSettings(s =>
+            {
+                foreach (var p in typeof(AppSettings).GetProperties().Where(p => Portable.Contains(p.Name))) p.SetValue(s, p.GetValue(trial));
+            });
+        }
+        return OpResult.Success(message: $"Imported {changes.Count} changes. Skipped {skipped} unsupported settings.");
     }
 
     public object? ResetSetting(string name)

@@ -4,6 +4,8 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+- Validate portable preferences, separate Windows launch paths, verify project release impact, and update Settings search, accessibility, storage controls and regression tests.
+
 - Guard session opens and handover edits, restore keyboard focus, correct answer selection and live history order, retry failed history loads and scope export folder access to the latest host token.
 
 ## [v26.12.1620.0] - 2026-12-16

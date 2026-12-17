@@ -20,8 +20,8 @@ public sealed partial class Coordinator
     {
         var k = key?.Trim() ?? "";
         if (k.Length == 0) return "Enter the API key.";
-        if (!k.StartsWith("sk-ant-", StringComparison.Ordinal)) return "This does not look like a Claude API key (they start with sk-ant-). Copy it again from the Claude Console.";
-        if (k.Length < 40 || k.Any(char.IsWhiteSpace)) return "The key looks incomplete. Copy the whole key again from the Claude Console.";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(k, "^sk-ant-[A-Za-z0-9_-]{20,}$"))
+            return "The key looks incomplete. Copy the whole key from the Anthropic Console.";
         return null;
     }
 
@@ -221,12 +221,27 @@ public sealed partial class Coordinator
         }
     }
 
-    public OpResult ReleaseProject(string projectId, string accountId)
+    public sealed record ReleaseImpact(string Stamp, int Sessions, int Messages, int Grants);
+
+    public ReleaseImpact? PreviewRelease(string projectId, string accountId)
+    {
+        lock (_gate)
+        {
+            if (!Projects.TryGetValue(projectId, out var p) || p.OwnerAccountId != accountId) return null;
+            var ids = Missions.Values.Where(m => m.ProjectId == projectId && m.AccountId == accountId && m.Status == MissionStatus.Open).Select(m => m.Id).Order().ToArray();
+            var pending = Queue.Values.Where(q => ids.Contains(q.MissionId) && QueueMachine.IsPending(q.State)).Select(q => new { q.Id, q.State }).OrderBy(q => q.Id).ToArray();
+            var stamp = BlobStore.Hash(System.Text.Encoding.UTF8.GetBytes(Json.Serialize(new { p.OwnerGeneration, ids, pending, p.Grants })));
+            return new(stamp, ids.Length, pending.Length, p.Grants.Count);
+        }
+    }
+
+    public OpResult ReleaseProject(string projectId, string accountId, string? stamp = null)
     {
         lock (_gate)
         {
             if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
             if (p.OwnerAccountId != accountId) return OpResult.Fail("Only the account that owns this project can release it.");
+            if (stamp != null && PreviewRelease(projectId, accountId)?.Stamp != stamp) return OpResult.Fail("Project work changed. Review the release again.");
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Finish or reclaim it first.");
             if (Runs.Values.Any(r => r.ProjectId == projectId && r.Live)) return OpResult.Fail("Stop the Claude Code sessions in this project first.");
             Db.InTransaction(() =>
@@ -627,7 +642,7 @@ public sealed partial class Coordinator
     public OpResult ReplaceApiKey(string accountId, string apiKey)
     {
         apiKey = (apiKey ?? "").Trim();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(apiKey, "^sk-ant-[A-Za-z0-9_-]{20,}$")) return OpResult.Fail("This does not look like an API key. It starts with sk-ant-.");
+        if (ApiKeyProblem(apiKey) is { } error) return OpResult.Fail(error);
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("This account no longer exists.");

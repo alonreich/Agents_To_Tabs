@@ -28,7 +28,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - Images inside a tool result (base64 png/jpeg/gif/webp) become thumbnails in a gallery (`.shots`) in the order they arrived; consecutive image tools share one gallery. Each has a one-line caption from `shotCaption` (*Read · file*, *Snapshot · name* for screenshot/capture tools). A click opens the image in a `modal` (`.shot-view`) while the conversation keeps updating; a tool card whose result is only images is hidden.
 - The view follows new output while the reader is at the bottom. Scrolling up stops following and adds `.chat.away`, which shows one centered ↓ button with keyboard focus. The button or Ctrl+End in the conversation jumps to the end and resumes following.
 - A `prompt_suggestion` line (Claude Code's predicted next prompt) is passed to the composer as ghost text; see [the editor](09-drafts-editor.md).
-- Text areas use amber text `rgb(255,190,27)` on `rgb(35,35,35)` in dark and light themes: the conversation column (`.pane-body > .left`, including the composer) and the diff view (`.diff`) redefine the theme variables locally. High contrast keeps its own colors.
+- With Amber workspace enabled, text areas use amber text `rgb(255,190,27)` on `rgb(35,35,35)` in dark and light themes: the conversation column (`.pane-body > .left`, including the composer) and the diff view (`.diff`) redefine the theme variables locally. High contrast keeps its own colors.
 - Permission and question cards are enabled only when the host's `askId` matches and the view controls the session; answers go to `answer`. The hold's *Show* calls `ChatView.focusAsk()`, which focuses the open card's Allow/Answer button.
 - The conversation list is `role=log` with `aria-live=off`; when a turn ends `onReply` announces "Claude replied: <first sentence>" once through the lasting status region. Messages use `content-visibility: auto`.
 - File paths in code become links → `resolveFileLink`.
@@ -45,11 +45,11 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 ### Tab attention and notes
 
 - Tabs show the session name over the folder, or over a state word (*Needs you*, *Working*, *Paused*, *Done*, `TAB_WORD`) when not idle; a tab that needs you is tinted, the header shows *N need(s) you* (`need-chip`, cycles through those tabs) and the UI sends `attention` (`needs` when the count grows, `clear` at zero) so the host flashes the taskbar.
-- Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *My session notes* (`noteKind`, default `audio`; `text` brings back *+ Note*).
+- Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *Default note type* (`noteKind`, default `audio`; `text` brings back *+ Note*).
 - In audio mode the title row shows *🎙 Memo* (records at once, `startMemo`; a red *● 0:05 · Save* chip with ✕, auto-save at 2 min, Esc throws it away only when no field, list, menu or Copy bar owns Esc (`escOwnedByControl`), and never stops Claude), then *▶ Memo 0:24* (`playMemo`; *■ Stop* while playing) with a ▾ menu (play, record again, delete after a *Delete this memo?* confirm, write a text note); Ctrl+Shift+N starts/saves (`noteShortcut`); More shows *Record a memo* / *My memo ›* and *Write a text note…*.
 - An idle tab's second line shows the text note, else *🎙 memo 0:24*, else the folder.
 - Returning to a tab after 30 min (`trackReturn`, per-run `lastSeen`) shows a *Where you were* strip for 12 s (note, *Play my memo*, Claude's last line).
-- *Simplify session controls* (`simpleMode`, default on) hides Live changes and the context %. The title row has no mode button in either view: *Permission mode ›* is in More, and `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button.
+- *Show advanced session controls* (off by default, inverse of `simpleMode`) shows Live changes and the context %. The title row has no mode button in either view: *Permission mode ›* is in More, and `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button.
 - Restoring a removed session of another account switches accounts (`accounts.switch`) before `reopenMission`.
 - Each session also has a one-line text note for the user (`Mission.UserNote`, ≤280 chars, newlines folded; request `note`): a dashed chip at the right of the title row, left of *Changes* (*+ Note* when empty), in text mode Ctrl+Shift+N or More › Add a note opens an inline editor (`openNoteEditor`; Enter saves, Esc cancels, blur saves; `renderTitle` skips the title row while it is open so state pushes do not wipe it); 🎤 calls `dictate` (Windows voice typing) and keeps the editor open on blur for 2 minutes; the note is in the tab tooltip, Sessions rows (`userNote`, also searchable) and the start screen.
 
@@ -89,10 +89,10 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 ### Settings navigation
 
-- General, Usage, Appearance, Storage, Components, Accounts and Shortcuts reopen on the last section used during the run. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
-- General includes Simplify session controls, My session notes (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send with Ctrl+Enter, Wrap long lines, Text size).
+- General, Usage, Appearance, Storage, Components and Accounts remember the last section and resized dialog dimensions across launches. Keyboard shortcuts opens from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
+- General includes Show advanced session controls, Default note type (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send message with, Wrap long lines, Text size).
 - A disabled row fades only its control and label; its reason text stays readable.
-- Storage contains Backup and reset (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and ends with the red Danger zone.
+- General contains Settings backup (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and Storage ends with the red Danger zone.
 - Components starts with *Updates*: *Check for updates at startup* (`CheckUpdates`, default on; turning it off shows `updatesWaiver` and sends `updates.setAuto` with `acceptRisk`), the waiting updates and *Check now* (`updates.check`). It offers Choose and Find automatically on the Notepad++ row.
 - Help with an ID opens via `infoBtn` (`aria-expanded`). Disabled rows always show help.
 
@@ -117,7 +117,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 ### Appearance and switching
 
-- Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button (always shown; it switches to light when dark or high contrast is showing, else to dark, and saves `system` when the target matches Windows). Add new colors as CSS variables in all three theme blocks.
+- Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button (always shown; it switches to light when dark or high contrast is showing, else to dark, and saves an explicit theme. Select Match Windows in Appearance to follow the system). Add new colors as CSS variables in all three theme blocks.
 - Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and both subscription meters. `accountWho()` and `accountMeters()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, both percentages, reset times and separate reading ages.
 
 Project access offers temporary tool access and keeps unfinished entries during grant updates. Settings keeps removal controls together in search, with one host confirmation for selected categories. Failed storage, component and undo requests offer Retry. Manual merge edits pause automatic choices and require confirmation before replacement. Diff windows follow theme changes and block repeat restore submissions.
@@ -183,11 +183,11 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 - Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus).
 - Destructive Settings › Data removal asks in a confirm dialog that names the categories.
 - Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`.
-- **Settings › Storage › Backup and reset › Export settings** follows the [portable settings contract](05-storage-and-security.md).
+- **Settings › General › Settings backup › Back up settings** follows the [portable settings contract](05-storage-and-security.md).
 - Settings number boxes (`num()` in `dialogs.ts`) refuse empty input and clamp to their min/max with a toast; `Coordinator.UpdateSettings` clamps again (retention 1–168 h, 5-hour threshold 50–99, weekly 50–99.5, minimum time left 0–5 h, stagger 0–60 s, starts at once 1–10, auto-switch 0–120 s, editor font 10–28 px).
 - Settings nav buttons carry `aria-current=page`.
 - Settings rows: `check()`, `num()` (label `for` the input, unit and help linked by `aria-describedby`, Reset outside the label) and `select()` (optional `onPick` veto, e.g.
-- Turbo as default asks `turboWaiver` unless the waiver was accepted); dependent rows are disabled (Start hidden needs Start with Windows; limit numbers need Ask me near usage limits).
+- Turbo as default asks `turboWaiver` unless the waiver was accepted); dependent rows are disabled (Start minimized needs either automatic launch path. Limit numbers need Pause near usage limits).
 - Esc in a non-empty search box clears it before closing the dialog.
 - Unexpected host exceptions reach the UI only as "Something went wrong.
 - Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
@@ -196,4 +196,6 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 
 Live changes pauses following when an undo preview is requested. The approval uses the reviewed change ID and file hash. Large previews show 400 changed lines at a time with Show more. Switching layouts keeps selected lines for the same version. Narrow windows have a collapsible file list and a More menu.
 
-Settings search includes group headings. Storage shows the saved settings path and an Open folder button. Setup keeps focus during updates. Handover notes ask before discarding edits. Single-choice questions select Other when typing. Live changes opens the newest edit and offers Retry when history cannot load. Undo checkboxes name the operation and line number.
+Settings search includes group headings. General shows the saved settings path and an Open folder button. Setup keeps focus during updates. Handover notes ask before discarding edits. Single-choice questions select Other when typing. Live changes opens the newest edit and offers Retry when history cannot load. Undo checkboxes name the operation and line number.
+
+Settings uses one resizable dialog. Numeric fields commit on Enter or blur and revert on Escape. Search keeps the current query after dependency changes. General includes external session discovery. Storage validates exact folder names and reports capture limits. Components groups technical checks under Diagnostics and can restore skipped notifications. Project release requires review of the current impact.

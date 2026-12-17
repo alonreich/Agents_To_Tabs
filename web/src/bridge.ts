@@ -4,6 +4,7 @@ export function applyWindowTheme(S: any) {
   const dark = theme === "dark" || theme === "contrast" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   const applied = theme === "contrast" ? "contrast" : dark ? "dark" : "light";
   document.documentElement.dataset.theme = applied;
+  document.documentElement.classList.toggle("amber-workspace", !!S?.settings?.amberWorkspace);
   if (applied !== lastHostTheme) { lastHostTheme = applied; send("theme", { theme: applied }); }
   document.documentElement.classList.toggle("reduced-motion", !!S?.settings?.reducedMotion);
 }

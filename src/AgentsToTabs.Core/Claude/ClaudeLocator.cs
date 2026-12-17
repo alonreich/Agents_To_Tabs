@@ -59,9 +59,11 @@ public static partial class ClaudeLocator
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             };
             using var p = Process.Start(psi)!;
-            var output = p.StandardOutput.ReadToEnd();
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(15000)) { try { p.Kill(true); } catch { } return install with { Problem = "Version check timed out" }; }
-            var v = Regex.Match(output, @"\d+\.\d+\.\d+").Value;
+            if (!Task.WaitAll([stdout, stderr], 1000)) return install with { Problem = "Version check timed out" };
+            var v = Regex.Match(stdout.Result, @"\d+\.\d+\.\d+").Value;
             return install with { Version = v.Length > 0 ? v : null, Problem = v.Length > 0 ? null : "Unrecognized version output" };
         }
         catch (Exception e)

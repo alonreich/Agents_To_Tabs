@@ -325,6 +325,7 @@ public sealed class AppSettings
     public bool ExternalDiscovery { get; set; } = true;
     public List<string> HiddenSessionIds { get; set; } = [];
     public string Theme { get; set; } = "system";
+    public bool AmberWorkspace { get; set; }
     public string NoteKind { get; set; } = "audio";
     public bool SimpleMode { get; set; } = true;
     public bool CtrlEnterToSend { get; set; }

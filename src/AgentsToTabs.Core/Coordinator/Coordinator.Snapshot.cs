@@ -32,7 +32,7 @@ public sealed partial class Coordinator
                     billingScope = a.VerifiedPrincipal is null ? "unverified" : SameIdentity(a.Id).Any() ? "shared" : "verified", signIn = SignInState(a), sharesWith = SameIdentity(a.Id).Select(id => Accounts[id].Alias).ToList(),
                 };
             }).ToList();
-            if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, claude = ClaudeDto() };
+            if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto() };
 
             var ws = Workspace(accId);
             var tabMissions = ws.Tabs.Select(t => Missions.GetValueOrDefault(t.MissionId)).Where(m => m is not null).ToList();
@@ -113,7 +113,7 @@ public sealed partial class Coordinator
             return new
             {
                 accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
-                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(), updates = _updates.ToList(),
+                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto(), updates = _updates.ToList(),
                 onboarding = !Settings.OnboardingComplete, recovery = RecoveryFor(accId),
                 storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
                 version = StateVersion,

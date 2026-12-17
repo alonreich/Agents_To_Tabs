@@ -59,4 +59,4 @@ Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified afte
 
 ## Settings backup
 
-[Settings](10-web-ui.md) › Storage › Backup and reset › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields and applies the rest through `UpdateSettings`, so its clamps apply.
+[Settings](10-web-ui.md) › General › Settings backup › Back up settings… writes an allowlisted set of preferences as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields, validates supported preferences, requires prior Turbo consent and previews changes before applying them through `UpdateSettings`.

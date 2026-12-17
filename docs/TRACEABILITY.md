@@ -193,3 +193,5 @@ Tests are in `test/AgentsToTabs.Tests/R2Tests.cs` unless named otherwise.
 | R2-50 | End-to-end journeys | Partially implemented | In-process `FakeTerminal`, simulated Node DOM, mocked Edge host and separate [installed CLI with fake API](12-build-test-install.md#tests). Isolated WebView2 checks cover individual interactions. | Fake CLI fixture, full desktop automation, clean VM installer, Release configuration and journeys 1–12 |
 
 The renderer audit checks in test/ui/renderer_checks.py cover session actions, setup, keyboard focus, handover notes, questions, settings and change history.
+
+PreferencesTests and renderer_checks cover validated backups, consent, independent startup, settings layout, update failures, release impact, threshold warnings, keyboard editing, masking, storage, search and theme selection. Windows registration, live accounts and assistive technology still require manual checks.

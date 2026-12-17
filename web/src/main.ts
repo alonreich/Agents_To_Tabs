@@ -217,7 +217,7 @@ function renderHeader() {
   const isDark = document.documentElement.dataset.theme !== "light";
   header.append(
     h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
-      onclick: () => { const target = isDark ? "light" : "dark"; const windows = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; act("settings.update", { patch: { theme: target === windows ? "system" : target } }); } }, isDark ? "☀" : "☾"),
+      onclick: () => { act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }); } }, isDark ? "☀" : "☾"),
     h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Sessions"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
@@ -762,7 +762,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       ...["Critical", "Normal", "Low"].map((x) => ({ label: `Priority: ${x}`, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
       "sep",
       ...waitTargets.map((x: any) => ({ label: `Wait for ${sessionName(x)}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
-      { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
+      { detail: "Resume this session when its usage allowance resets. Launch preferences are separate.", label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
     { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
       { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
       { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
@@ -1613,6 +1613,7 @@ window.addEventListener("keydown", (e) => {
     if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) return;
     if (memoRec && !document.querySelector(".modal-backdrop") && !escOwnedByControl()) { void stopMemo(false); e.preventDefault(); e.stopPropagation(); return; }
     const sf = document.activeElement as HTMLInputElement | null;
+    if (sf?.matches(".settings-pane input[type=number], .alias-edit input")) return;
     if (sf?.tagName === "INPUT" && sf.type === "search" && sf.value) { sf.value = ""; sf.dispatchEvent(new Event("input", { bubbles: true })); e.preventDefault(); e.stopPropagation(); return; }
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
     if (top) { (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
