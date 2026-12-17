@@ -4,6 +4,7 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 
 ## [Unreleased]
 
+## [v26.12.1717.0] - 2026-12-17
 - Document network grants, external resume checks, diff permissions, dependency navigation, Claude readiness and executable selection.
 
 - Clarify persistence, authorization, recovery and setup. Separate verification evidence from decisions and group diff controls with history.

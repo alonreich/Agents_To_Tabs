@@ -5,6 +5,7 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+## [v26.12.1717.0] - 2026-12-17
 - Clarified which Claude Code versions work, when sessions open as copies and how to stop automatic tab switching.
 
 - Clarified how to restore settings, retry update checks and review what happens before releasing a project.
