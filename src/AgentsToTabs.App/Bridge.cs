@@ -563,8 +563,11 @@ public sealed class Bridge : IDisposable
             case "notices.resolve": _c.ResolveNotice(S(a, "id")); return null;
 
             case "settings.layout":
-                _c.SaveLayout(S(a, "section"), (int)L(a, "width"), (int)L(a, "height"));
+            {
+                int? Coordinate(string name) => a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var value) ? value : null;
+                _c.SaveLayout(S(a, "section"), (int)L(a, "width"), (int)L(a, "height"), Coordinate("left"), Coordinate("top"));
                 return null;
+            }
             case "settings.startup":
                 return App.Current.RetryStartup() ? OpResult.Success() : OpResult.Fail("Windows could not register startup. Check your Windows permissions.");
             case "settings.resetGroup":

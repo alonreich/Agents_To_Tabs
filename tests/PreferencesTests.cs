@@ -57,6 +57,10 @@ public sealed class PreferencesTests
         Assert.True(c.Settings.ResumeAfterWindowsRestart);
         c.SaveLayout("Storage", 810, 610);
         Assert.Equal(new Coordinator.SettingsLayout("Storage", 810, 610), c.ReadLayout());
+        c.SaveLayout("Storage", 810, 610, 0, 75);
+        Assert.Equal(new Coordinator.SettingsLayout("Storage", 810, 610, 0, 75), c.Db.Get<Coordinator.SettingsLayout>("ui", "settings-layout"));
+        c.SaveLayout("Storage", 810, 610, -1, 90);
+        Assert.Equal(new Coordinator.SettingsLayout("Storage", 810, 610), c.ReadLayout());
         c.SaveLayout("unknown", 100, 100);
         Assert.Equal("Storage", c.ReadLayout().Section);
         c.UpdateSettings(s => s.NeverStartAutomatically = true);

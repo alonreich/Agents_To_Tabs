@@ -479,7 +479,7 @@ public sealed partial class Coordinator : IDisposable
         });
     }
 
-    public sealed record SettingsLayout(string Section, int Width, int Height);
+    public sealed record SettingsLayout(string Section, int Width, int Height, int? Left = null, int? Top = null);
 
     private SettingsLayout? _layout;
     public SettingsLayout ReadLayout()
@@ -487,12 +487,13 @@ public sealed partial class Coordinator : IDisposable
         lock (_gate) return _layout ??= Db.Get<SettingsLayout>("ui", "settings-layout") ?? new("General", 0, 0);
     }
 
-    public void SaveLayout(string section, int width, int height)
+    public void SaveLayout(string section, int width, int height, int? left = null, int? top = null)
     {
         if (!Groups.ContainsKey(section) && section != "Accounts") return;
         lock (_gate)
         {
-            var layout = new SettingsLayout(section, Math.Clamp(width, 0, 4000), Math.Clamp(height, 0, 3000));
+            if (left is null or < 0 || top is null or < 0) left = top = null;
+            var layout = new SettingsLayout(section, Math.Clamp(width, 0, 4000), Math.Clamp(height, 0, 3000), left, top);
             if (_layout == layout) return;
             Db.Put("ui", "settings-layout", null, layout);
             _layout = layout;

@@ -89,7 +89,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 ### Settings navigation
 
-- General, Usage, Appearance, Storage, Components and Accounts remember the last section and resized dialog dimensions across launches. Keyboard shortcuts opens from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
+- General, Usage, Appearance, Storage, Components and Accounts remember the last section, size and position within the main window across launches. Drag the title bar or focus the title and use the arrow keys (Shift moves farther). Double-click the title bar or press Home on the title to recenter. The dialog stays inside the available area when the window shrinks. Keyboard shortcuts opens from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
 - General includes Show advanced session controls, Default note type (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send message with, Wrap long lines, Text size).
 - A disabled row fades only its control and label; its reason text stays readable.
 - General contains Settings backup (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and Storage ends with the red Danger zone.

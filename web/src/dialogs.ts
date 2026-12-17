@@ -1235,13 +1235,67 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const layout = S.settingsLayout ?? {};
   if (layout.width) box.style.width = layout.width + "px";
   if (layout.height) box.style.height = layout.height + "px";
+  const head = box.querySelector<HTMLElement>(".modal-head")!;
+  const title = head.querySelector("h2")!;
+  title.tabIndex = 0;
+  title.title = "Drag to move or focus here and use the arrow keys. Double-click or press Home to recenter.";
+  let position = Number.isInteger(layout.left) && Number.isInteger(layout.top) ? { left: layout.left, top: layout.top } : undefined;
+  const place = () => {
+    if (!position) {
+      box.style.position = box.style.left = box.style.top = "";
+      return;
+    }
+    box.style.position = "absolute";
+    box.style.left = Math.max(0, Math.min(position.left, dlg.clientWidth - box.offsetWidth)) + "px";
+    box.style.top = Math.max(0, Math.min(position.top, dlg.clientHeight - box.offsetHeight)) + "px";
+  };
+  const observer = new ResizeObserver(place);
+  observer.observe(box);
+  observer.observe(dlg);
+  place();
   const remember = () => {
-    const saved = { section: current, width: parseInt(box.style.width) || 0, height: parseInt(box.style.height) || 0 };
+    const saved = { section: current, ...position, width: parseInt(box.style.width) || 0, height: parseInt(box.style.height) || 0 };
     S.settingsLayout = saved;
     return call("settings.layout", saved);
   };
+  const move = (left: number, top: number) => {
+    position = { left: Math.round(left), top: Math.round(top) };
+    place();
+    position = { left: box.offsetLeft, top: box.offsetTop };
+  };
+  let drag: { id: number; x: number; y: number } | undefined;
+  head.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
+    e.preventDefault();
+    const rect = box.getBoundingClientRect();
+    drag = { id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top };
+    head.setPointerCapture(e.pointerId);
+  });
+  head.addEventListener("pointermove", e => {
+    if (drag?.id === e.pointerId) move(e.clientX - drag.x, e.clientY - drag.y);
+  });
+  head.addEventListener("lostpointercapture", e => {
+    if (drag?.id !== e.pointerId) return;
+    drag = undefined;
+    void remember();
+  });
+  const recenter = () => { position = undefined; place(); void remember(); };
+  head.addEventListener("dblclick", e => { if (!(e.target as Element).closest("button")) recenter(); });
+  title.addEventListener("keydown", e => {
+    if (e.key === "Home") recenter();
+    else {
+      const step = e.shiftKey ? 40 : 10;
+      const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+      const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+      if (!dx && !dy) return;
+      move(box.offsetLeft + dx, box.offsetTop + dy);
+      if (!e.repeat) void remember();
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  });
   const remove = dlg.remove.bind(dlg);
-  dlg.remove = () => { if (dlg.isConnected) void remember(); remove(); };
+  dlg.remove = () => { observer.disconnect(); if (dlg.isConnected) void remember(); remove(); };
   settingsWindow = { dialog: dlg, navigate: requested => {
     if ([...document.querySelectorAll(".modal-backdrop")].pop() !== dlg) return;
     if (requested && sections[requested]) { search.value = ""; void show(requested); }

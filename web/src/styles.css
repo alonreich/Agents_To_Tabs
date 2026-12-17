@@ -957,6 +957,7 @@ details.tool[hidden] { display: none; }
 
 .modal.settings-window { resize: both; min-width: min(480px, 96vw); min-height: min(320px, 84vh); max-width: 96vw; max-height: 84vh; }
 .settings-window .modal-body { flex: 1; }
+.settings-window .modal-head { cursor: move; touch-action: none; user-select: none; }
 .settings-pane h3 { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .settings-pane h5 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); }
 .settings-pane .row, .settings-pane .actions { flex-wrap: wrap; }
