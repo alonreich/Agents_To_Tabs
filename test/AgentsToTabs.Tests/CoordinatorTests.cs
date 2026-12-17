@@ -24,6 +24,7 @@ public sealed class CoordinatorFixture : IDisposable
             TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc, ForeignClaudeProcesses = _ => ForeignClaude,
         });
         C.Start();
+        for (var i = 0; i < 500 && C.Claude is null; i++) Thread.Sleep(10);
     }
 
     public void SignInProfile(string accountId, string principal)
