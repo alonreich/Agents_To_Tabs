@@ -28,7 +28,7 @@ public sealed partial class Coordinator
             if (VerifyProjectIdentity(p) is { } problem) return OpResult.Fail(problem);
             if (p.OwnerAccountId != m.AccountId) return OpResult.Fail("This project is owned by another account.");
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
-            if (Claude is null) return OpResult.Fail("Claude Code was not found. Open Settings › Components to choose the installation.");
+            if (Claude is null) return OpResult.Fail(ClaudeMissingMessage);
             if (m.External && ExternalActivityFor(m) is var ext && ext != "closed")
                 return OpResult.Fail(ext == "active"
                     ? "This conversation was written to in the last few minutes, so it is open in another terminal. Close it there, then try again."
@@ -278,7 +278,6 @@ public sealed partial class Coordinator
             SaveMission(m);
             restart = run;
         }
-        UpdateSettings(s => s.DefaultMode = mode);
         if (restart is null)
         {
             Changed();

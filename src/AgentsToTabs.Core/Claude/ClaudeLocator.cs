@@ -9,6 +9,19 @@ public sealed record Capability(string Name, bool Available, string Evidence);
 
 public static partial class ClaudeLocator
 {
+    public const string PlaceholderProblem = "Its last update did not finish: claude.exe is only a placeholder";
+
+    public static bool IsRunnable(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            if (f.Length < 4096) return false;
+            return f.ReadByte() == 'M' && f.ReadByte() == 'Z';
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     public static List<ClaudeInstall> FindAll(string? configured = null)
     {
         var found = new List<ClaudeInstall>();
@@ -52,6 +65,7 @@ public static partial class ClaudeLocator
 
     public static ClaudeInstall Probe(ClaudeInstall install)
     {
+        if (!IsRunnable(install.Path)) return install with { Problem = PlaceholderProblem };
         try
         {
             var psi = new ProcessStartInfo(install.Path, "--version")
@@ -70,9 +84,12 @@ public static partial class ClaudeLocator
         }
     }
 
-    public static ClaudeInstall? Best(string? configured = null)
+    public static ClaudeInstall? Best(string? configured = null) => Pick(FindAll(configured).Select(Probe).ToList());
+
+    public static ClaudeInstall? Broken(IEnumerable<ClaudeInstall> all) => all.FirstOrDefault(i => i.Problem == PlaceholderProblem && i.IsNpm) ?? all.FirstOrDefault(i => i.Problem == PlaceholderProblem);
+
+    public static ClaudeInstall? Pick(List<ClaudeInstall> all)
     {
-        var all = FindAll(configured).Select(Probe).ToList();
         return all.FirstOrDefault(i => i.Problem is null && i.Source == "Chosen in settings")
                ?? all.FirstOrDefault(i => i.Problem is null && i.IsNpm)
                ?? all.FirstOrDefault(i => i.Problem is null);

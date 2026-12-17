@@ -1,4 +1,4 @@
-import { applyWindowTheme, call, send, on } from "./bridge";
+import { applyWindowTheme, call, on } from "./bridge";
 import { h, clear, showToast, plural, changePreview, openMenu } from "./dom";
 import { modal } from "./editor";
 

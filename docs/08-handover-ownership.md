@@ -8,6 +8,12 @@ Source: `src/AgentsToTabs.Core/Handover/HandoverDocument.cs`, `Coordinator.Owner
 
 If account creation fails, correct the error and retry in the open form. The masked key stays until success or dismissal. If creation succeeded but switching failed, choose **Retry switch** for the saved account. Settings stays open on error.
 
+See [identity verification and usage invalidation](07-usage-scheduling.md#identity-and-freshness).
+
+## Account removal
+
+`PlanRemoval` lists running workers, unknown deliveries, queued prompts, drafts, owned projects, unfinished transfers and blockers. `ReleaseProject` (owner only, nothing running, no transfer) clears ownership and grants, archives the account's sessions there and cancels their queue. `RemoveAccount` refuses while any blocker remains, then archives sessions, cancels queued prompts and deletes the account in one transaction; project files are never touched.
+
 ## Ownership
 
 Each project has one `OwnerAccountId` and an `OwnerGeneration`. Project records are per account: `ClaimProject` reuses the calling account's own record for the folder (or a released one) and otherwise creates a new record, so several accounts can work in the same or nested folders with separate sessions, history, grants and ownership; nothing is shared between their records. A transfer to an account with its own record for that folder is refused. Each record has its own file watcher, so one account's edits appear in the other's history as changes made outside its sessions. Every runtime check (PreToolUse, change recording, restore) compares the generation.

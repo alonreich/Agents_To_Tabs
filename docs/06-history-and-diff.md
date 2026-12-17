@@ -9,7 +9,7 @@ One capture per owned project while any session runs in it.
 - `FileSystemWatcher` events are debounced; `StableRead` waits for writes to settle; `Observe` records create/modify/delete/rename.
 - Watcher overflow → `gap` record + reconcile.
 - Storage limit (`Reserve`): observed saves, renames and rescans check it before storing content; when refused they store nothing and record a `gap` for the file (baseline scans just skip it).
-- `IsExcluded`: `AppSettings.ExcludePatterns` (node_modules, bin, obj, .git, …), binary extensions/content, secret files, files above `MaxCaptureFileBytes`, and `.agentstotabs-restore` temp files.
+- `IsExcluded`: `AppSettings.ExcludePatterns` (folder names anywhere, such as node_modules, bin, obj, .git, or project-relative path prefixes such as `src/generated`), binary extensions/content, secret files, files above `MaxCaptureFileBytes`, and `.agentstotabs-restore` temp files.
 
 ## Attribution
 

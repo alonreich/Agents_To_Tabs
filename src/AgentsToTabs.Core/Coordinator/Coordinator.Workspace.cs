@@ -212,7 +212,7 @@ public sealed partial class Coordinator
             {
                 AccountKind.ApiKey => "The saved API key is deleted from this app.",
                 AccountKind.ExistingLogin => "Your regular Claude Code login is not touched.",
-                _ => "Its separate sign-in profile stays on disk until you delete it yourself.",
+                _ => "Its separate sign-in is deleted too, unless you untick the box below.",
             };
             return new RemovalPlan(a.Id, a.Alias, running, uncertain, queued, Drafts.Values.Count(d => d.AccountId == accountId), missions.Count(m => m.Status == MissionStatus.Open),
                 owned, pendingTransfer, credentials,
@@ -281,9 +281,10 @@ public sealed partial class Coordinator
             _usageChecks.Remove(accountId);
             _usageProblems.Remove(accountId);
             _signedOut.Remove(accountId);
-            if (removeCredentials && a.ConfigDir is not null && a.ConfigDir.StartsWith(Paths.Profiles, StringComparison.OrdinalIgnoreCase))
+            if (removeCredentials && a.ConfigDir is not null && Path.GetDirectoryName(a.ConfigDir) is { } profile
+                && string.Equals(Path.GetFullPath(Path.GetDirectoryName(profile) ?? ""), Path.GetFullPath(Paths.Profiles), StringComparison.OrdinalIgnoreCase))
             {
-                try { Directory.Delete(Path.GetDirectoryName(a.ConfigDir)!, true); } catch { }
+                try { Directory.Delete(profile, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
             Workspaces.Remove(accountId);
             if (ActiveAccountId == accountId) SetActiveAccountLocked(Accounts.Keys.FirstOrDefault());

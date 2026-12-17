@@ -56,14 +56,6 @@ public sealed partial class Coordinator
         catch { return null; }
     }
 
-    internal void DeleteAttachments(IEnumerable<string>? ids)
-    {
-        if (ids is null) return;
-        foreach (var id in ids)
-            if (System.Text.RegularExpressions.Regex.IsMatch(id, "^img[_-]?[A-Za-z0-9]+$"))
-                try { File.Delete(AttachmentPath(id)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-
     public void SweepAttachments(TimeSpan olderThan)
     {
         HashSet<string> keep;

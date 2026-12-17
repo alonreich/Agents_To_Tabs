@@ -12,11 +12,17 @@ Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Mo
 | `Coordinator.Queue.cs` | `Submit`, `EditQueued`, `CancelQueued`, `ReorderQueue`, `ResolveDelivery`, `Stop(andEdit)` (no timer; `StillStopping` after `StopConfirmWait` on the injected clock), `ConfirmStopped`, `ResumeAfterStopEdit` / `CancelCorrection` (only `Mission.StopEditDraftId` passes the `stop-edit` hold), `ResumeQueue` (manual and restart holds, not `stop-edit`), `PauseAll`, `ResumeEligible` (restart holds only, optional mission list), `ResumeAll` (manual + restart holds), `RestoreQueued` (undo a cancel within 10 min), `WaitFor`, `MarkComplete` (refuses a busy mission or one with queued prompts unless `overrideActive`, returning the dependents it would release), `Reopen`, `RecordUsage`/`EvaluateUsageLocked`/`AnswerUsage(decisionId)` (answers only the shown decision; never changes per-session auto-resume), `Tick`. |
 | `Coordinator.Resume.cs` | Exit kinds (`ExitUser`/`ExitWindows`/`ExitRunning`), `LastExitByUser`, `PrepareForSystemShutdown`, `EnqueueContinueLocked`, sleep detection (`CheckForSleepLocked`, `ResumedAfterPauseLocked`), continue after a dropped connection, `Plural`. |
 | `Coordinator.Drafts.cs` | See [09-drafts-editor](09-drafts-editor.md). |
-| `Coordinator.Coordination.cs` | Peer rows/digests, coordination cards (`DeliverCard` resolves the recipient by mission id, reopens or focuses its controller tab without starting it, creates one `incoming-card` review draft and returns `Data.viewId`; archived, moved or foreign-owned recipients mark the card `stale` and keep the edited text), finder `Search` (missions + verified external sessions), `ResumeExternal`, grants. |
+| `Coordinator.Coordination.cs` | Peer rows/digests, coordination cards (`DeliverCard` resolves the recipient by mission id, reopens or focuses its controller tab without starting it, creates one `incoming-card` review draft and returns `Data.viewId`; archived, moved or foreign-owned recipients mark the card `stale` and keep the edited text), `ResumeExternal`, grants. |
 | `Coordinator.Ownership.cs` | See [08-handover-ownership](08-handover-ownership.md). |
-| `Coordinator.Finder.cs` | `Search` over all accounts (missions + sessions started outside, cached 15 s), `RemoveFromList` (`AppSettings.HiddenSessionIds`). |
+| `Coordinator.Finder.cs` | `finder.search` → `Search` across accounts. With external discovery enabled, the all, external and recent filters also search external sessions. `DiscoverCached` caches discovery per config directory for 15 seconds. Only verified, quiet external sessions can resume directly. Others are copy-only. See [session deletion](#session-deletion). |
 | `Coordinator.Data.cs` | App-data removal (see [05](05-storage-and-security.md)). |
 | `Coordinator.Snapshot.cs` | Active workspace tabs plus account metadata (ID, alias, color, kind, billing, email, usage and attention), counts and weekly metrics across accounts. Separate [gallery requests](BRIDGE.md) can cross accounts. |
+
+## Session deletion
+
+Stop a running session first. `finder.remove` and `archive` invoke `Coordinator.DeleteSession`. The tab closes immediately. A persisted `PendingSessionDelete` (`session-delete`) prevents reopening. `session.undoDelete` calls `UndoSessionDelete` during the 10-second `SessionUndoWindow`.
+
+After the window or at exit, `CommitSessionDelete` removes the session, queue, drafts, cards, checkpoints, dependencies, workspace views and memo. After a crash, pending deletions finish at the next start. `ClaudeSessionFiles.Delete` removes the matching transcript, subagent folder, todos, file history, session environment, tasks, debug files and matching `history.jsonl` entries. Keep the [session ID and account-root checks](THREAT-MODEL.md). See [UI controls](10-web-ui.md#sessions).
 
 ## Persistence
 
@@ -24,7 +30,7 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 
 ## Holds
 
-`Mission.Holds` is a set of `HoldKinds` (usage-5h, usage-week, usage-exhausted, ownership, conflict, dependency, review, manual-pause, billing, permissions, restart, stop-edit, delivery-uncertain, transfer). A mission dispatches only with no holds. `HoldKinds.DisplayOrder` + `Describe()` produce the wait reason shown in the UI. Add a new hold: constant + DisplayOrder + Describe + the single rule that clears it.
+`Mission.Holds` is a set of `HoldKinds` (usage-5h, usage-week, usage-exhausted, provider-refused, ownership, conflict, dependency, review, manual-pause, billing, permissions, restart, stop-edit, delivery-uncertain, transfer). A mission dispatches only with no holds. `HoldKinds.DisplayOrder` + `Describe()` produce the wait reason shown in the UI. Add a new hold: constant + DisplayOrder + Describe + the single rule that clears it. See [provider retries and manual recovery](07-usage-scheduling.md#provider-refusals-domainrefusalscs).
 
 ## Queue lifecycle
 
@@ -46,7 +52,7 @@ Read `ui.clean-exit` (1 after `ShutdownAsync`) and `exit-kind` (`running` while 
 |---|---|---|
 | Unclean or Windows | ResumeAfterWindowsRestart on (default) | `PickedUpAfterSystemStop` reopens tabs even with tab reopening off. No restart hold. Show “Picked up after Windows restarted”. |
 | Any other case | AutoResumeAfterRestart off (default) | Hold interrupted or pending work for review. Resume interrupted releases only the restart hold. |
-| Any other case | AutoResumeAfterRestart on | “Send waiting messages after I reopen the app” skips that hold. It creates no continuation. |
+| Any other case | AutoResumeAfterRestart on | “Auto-send queue after reopening” skips that hold. It creates no continuation. |
 
 Only pickup puts `ContinueAfterRestartText` (origin `pickup`) first for open, started missions previously Busy, AwaitingInput or Stopping without uncertain delivery. `Tick` resumes with `--resume`. All other holds remain. Unknown delivery always needs a user decision.
 

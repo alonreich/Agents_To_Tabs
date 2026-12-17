@@ -11,7 +11,7 @@ agentstotabs.exe (WPF host, see 11 for instance scope)
 ```
 
 - **One coordinator, one lock.** `Coordinator` (partial class across `src/AgentsToTabs.Core/Coordinator/*.cs`) owns all state in memory, persists every mutation to SQLite, and serializes mutations with `_gate`. The plan proposed a separate per-user coordinator process; it runs in the host process instead (documented deviation).
-- **Production launch** uses unmodified Claude Code with private `--settings`, exec hooks pointing to `agentstotabs-hook.exe` and stream JSON over pipes. ConPTY, `TerminalWorker` and xterm belong to the test path. See [launch](03-terminal-and-launch.md) and [write boundaries](INDEX.md).
+- **Production launch** uses unmodified Claude Code with private `--settings`, exec hooks pointing to `agentstotabs-hook.exe` and stream JSON over pipes. ConPTY and `TerminalWorker` belong to the test path. See [launch](03-terminal-and-launch.md) and [write boundaries](INDEX.md).
 - **The UI has no authority.** `Bridge.cs` converts typed messages to coordinator calls; the coordinator re-validates lease generation, owner generation and account for every mutation.
 
 ## Main flows
@@ -22,7 +22,7 @@ agentstotabs.exe (WPF host, see 11 for instance scope)
 | Claude uses a tool | Claude → PreToolUse hook → hook exe → pipe → `HandleHookAsync` (nonce check) → `OnPreToolUse` → `HookPolicy.Decide` → allow/deny JSON back to Claude. |
 | Conversation | stdout JSON → sequenced 8 MB buffer → initial `snapshot`, `since` for catch-up and live `out` → `ChatView` in `chat.ts`. |
 | File changed | `ChangeCapture` (FileSystemWatcher + reconcile) → `ChangeRecord` + blobs → attribution against recent hook write evidence → `change` event → Changes panel. |
-| Usage | `rate_limit_event` (five_hour/seven_day utilization × 100 and resetsAt), `get_usage` after each turn (both windows), `result.total_cost_usd` and subsequent `get_context_usage` percentage → [usage and holds](07-usage-scheduling.md). The configured status line does not run in print mode. |
+| Usage | Restore identity-bound readings for display at startup. After discovery, on account switches and when readings age, refresh without a prompt using a live or temporary worker. During a run, stream events update one window and throttled post-turn checks read both. See [usage, cost and context](07-usage-scheduling.md#usage-source). |
 
 ## Threading
 

@@ -45,10 +45,33 @@ public sealed class ChangeCapture : IDisposable
 
     public string Rel(string full) => Path.GetRelativePath(Project.Path, full);
 
+    public static string? NormalizeExclude(string entry)
+    {
+        var e = entry.Trim().Replace('\\', '/').Trim('/');
+        if (e.Length == 0 || e.Contains(':') || e.Split('/').Any(p => p is "" or "." or "..")) return null;
+        return e;
+    }
+
+    private static bool Excluded(string[] parts, List<string> excluded)
+    {
+        foreach (var entry in excluded)
+        {
+            if (NormalizeExclude(entry) is not { } e) continue;
+            if (!e.Contains('/'))
+            {
+                if (parts.Contains(e, StringComparer.OrdinalIgnoreCase)) return true;
+                continue;
+            }
+            var segs = e.Split('/');
+            if (segs.Length <= parts.Length && segs.Select((s, i) => string.Equals(s, parts[i], StringComparison.OrdinalIgnoreCase)).All(x => x)) return true;
+        }
+        return false;
+    }
+
     public bool IsExcluded(string relPath)
     {
         var parts = relPath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        if (Cfg.ExcludePatterns is { } excluded && parts.Any(p => excluded.Contains(p, StringComparer.OrdinalIgnoreCase))) return true;
+        if (Cfg.ExcludePatterns is { } excluded && Excluded(parts, excluded)) return true;
         var name = parts.LastOrDefault() ?? "";
         if (name.Equals("TASK-IN-PROGRESS.md", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.StartsWith(".TASK-IN-PROGRESS.md.", StringComparison.OrdinalIgnoreCase)) return true;

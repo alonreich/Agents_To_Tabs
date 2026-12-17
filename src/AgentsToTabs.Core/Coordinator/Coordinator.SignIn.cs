@@ -112,7 +112,7 @@ public sealed partial class Coordinator
         AccountKind.ApiKey => "This account uses an API key. Change the key in Settings › Accounts instead.",
         AccountKind.ExistingLogin => "This account uses your own Claude Code sign-in, which the app never changes. Sign in once with Claude Code itself, or add a separate account here.",
         _ when a.ConfigDir is null => "This account has no private profile folder.",
-        _ when Claude is null => "Claude Code was not found. Open Settings › Components to choose the installation.",
+        _ when Claude is null => ClaudeMissingMessage,
         _ => null,
     };
 
@@ -147,7 +147,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out a!)) return new AuthStatus(false, "none", null, "This account no longer exists.");
-            if (Claude is null) return new AuthStatus(false, "none", null, "Claude Code was not found.");
+            if (Claude is null) return new AuthStatus(false, "none", null, ClaudeMissingMessage);
             exe = Claude.Path;
         }
         var env = AuthEnvironment(a);

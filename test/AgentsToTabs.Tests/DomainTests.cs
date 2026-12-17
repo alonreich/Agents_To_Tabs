@@ -243,6 +243,18 @@ public class UsageEvaluatorTests
         Assert.True(ev.Hint90);
         Assert.Empty(ev.Holds);
     }
+
+    [Fact]
+    public void HintAt90FollowsTheChosenLimits()
+    {
+        var high = new AppSettings { FiveHourThreshold = 99, WeeklyThreshold = 99.5 };
+        Assert.True(UsageEvaluator.Evaluate("a", Obs(97, 10), Now, high, []).Hint90);
+        var low = new AppSettings { FiveHourThreshold = 80, WeeklyThreshold = 80 };
+        Assert.False(UsageEvaluator.Evaluate("a", Obs(91, 10), Now, low, []).Hint90);
+        var off = new AppSettings { UsageDecisionsEnabled = false };
+        Assert.True(UsageEvaluator.Evaluate("a", Obs(97, 10), Now, off, []).Hint90);
+        Assert.False(UsageEvaluator.Evaluate("a", Obs(100, 10), Now, off, []).Hint90);
+    }
 }
 
 public class ControlLeaseTests

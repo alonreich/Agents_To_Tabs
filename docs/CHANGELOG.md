@@ -4,6 +4,11 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Settings: changing one session's mode no longer changes your default; use Make … the default in the mode menu. The 90% warning follows your own limits. Removing an account can also delete its saved sign-in. Never record these folders accepts paths like src/generated. Each section has its own Restore defaults, Settings reopens where you left it, and some labels and help texts are clearer.
+- Updating Claude Code no longer leaves it broken under npm 12. If an earlier update did, choose Repair Claude Code. Updates run one at a time and tell you when they finish or fail.
+- Review the changes from a notification now opens the Changes panel, and the panel reopens after a restart. Esc closes the drawer or panel before it throws away a memo recording. Review & Resume shows the recovery choices again.
+- Settings search is quick. Components shows Checking components… while it loads. Ctrl+Z undoes every removal. Menu buttons close on a second click. Memo, note and Transfer labels are shorter and plainer.
+- Removed unused interface code and styles. Session controls and attachment cleanup work as before.
 
 ## [v26.12.1620.0] - 2026-12-16
 - See saved five-hour and weekly usage after reopening the app and refresh both limits without sending a message. Sign-in warnings now include a way to reconnect.

@@ -560,6 +560,14 @@ public sealed class Bridge : IDisposable
             case "settings.reset":
                 if (HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
                 return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
+            case "settings.resetSection":
+            {
+                var section = S(a, "section");
+                if (!Coordinator.SettingSections.ContainsKey(section)) return OpResult.Fail("Unknown settings section.");
+                if (!ConfirmNative($"Restore {section} defaults", $"Agents To Tabs will put the {section} settings back to their defaults.\n\nOther sections, accounts, tabs, drafts and history are not changed.")) return OpResult.Fail("Nothing was changed.");
+                _c.ResetSection(section);
+                return OpResult.Success(message: $"{section} settings are back to their defaults.");
+            }
             case "settings.resetAll":
                 if (!ConfirmNative("Restore all defaults", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Start with Windows.")) return OpResult.Fail("Nothing was changed.");
                 _c.ResetAllSettings();
@@ -615,9 +623,8 @@ public sealed class Bridge : IDisposable
                     return OpResult.Success(message: "The Node.js installer is running in a separate window. Recheck when it finishes.");
                 }
                 catch (Exception ex) { return OpResult.Fail("Could not start winget: " + ex.Message + ". Download Node.js from nodejs.org instead."); }
-            case "components.installClaude":
-                Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/k", "npm install -g @anthropic-ai/claude-code" }, UseShellExecute = true });
-                return OpResult.Success(message: "The official installer is running in a separate window. Recheck when it finishes.");
+            case "components.installClaude": return UpdateProbe.InstallClaude(_c);
+            case "components.repairClaude": return await UpdateProbe.RepairClaude(_c);
             case "grants.add":
                 var g = new Grant
                 {

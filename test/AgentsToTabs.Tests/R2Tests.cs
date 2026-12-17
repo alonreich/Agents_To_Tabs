@@ -1192,6 +1192,24 @@ public class R2Tests
     }
 
     [Fact]
+    public void RemovingASubscriptionAccountCanDeleteItsOwnSignInOnly()
+    {
+        using var f = new CoordinatorFixture();
+        var keep = f.C.AddAccount(AccountKind.Subscription, "Keep").Id!;
+        var wipe = f.C.AddAccount(AccountKind.Subscription, "Wipe").Id!;
+        var kept = f.C.AddAccount(AccountKind.Subscription, "Kept").Id!;
+        foreach (var id in new[] { keep, wipe, kept }) { Directory.CreateDirectory(f.C.Accounts[id].ConfigDir!); File.WriteAllText(Path.Combine(f.C.Accounts[id].ConfigDir!, ".credentials.json"), "{}"); }
+        Assert.Contains("untick", f.C.PlanRemoval(wipe)!.Credentials);
+        Assert.True(f.C.RemoveAccount(wipe, true).Ok);
+        Assert.False(Directory.Exists(f.C.Paths.ProfileConfigDir(wipe)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(f.C.Paths.ProfileConfigDir(wipe))));
+        Assert.True(Directory.Exists(f.C.Accounts[keep].ConfigDir));
+        Assert.True(f.C.RemoveAccount(kept, false).Ok);
+        Assert.True(Directory.Exists(f.C.Paths.ProfileConfigDir(kept)));
+        Assert.True(Directory.Exists(f.C.Paths.Profiles));
+    }
+
+    [Fact]
     public async Task R2_27_RunningOrUncertainWorkBlocksRemoval()
     {
         var (f, a, m, run, _, _) = await ReadyRun();

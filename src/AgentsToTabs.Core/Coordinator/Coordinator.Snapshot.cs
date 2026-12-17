@@ -113,7 +113,7 @@ public sealed partial class Coordinator
             return new
             {
                 accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
-                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(), updates = _updates.ToList(),
+                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, claude = ClaudeDto(), updates = _updates.ToList(), updating = UpdatingComponent,
                 onboarding = !Settings.OnboardingComplete, recovery = RecoveryFor(accId),
                 storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
                 version = StateVersion,
@@ -141,6 +141,7 @@ public sealed partial class Coordinator
     internal Readiness ClaudeReadiness()
     {
         if (!_claudeDetected) return new("checking", "Looking for Claude Code…");
+        if ((Claude is null || Claude.Path is null) && ClaudeBroken is not null) return new("broken", "Claude Code's last update did not finish, so claude.exe cannot start. Press Repair Claude Code.");
         if (Claude is null || Claude.Path is null) return new("missing", "Claude Code is not installed, or the app cannot find it. Install it, or choose claude.exe in Settings › Components, then press Retry.");
         if (Claude.Problem is { Length: > 0 } problem) return new("unverified", $"Claude Code was found but could not be checked: {problem}. Press Retry, or choose another copy.");
         if (Claude.Version is null && _opt.ClaudeExeOverride is null) return new("unverified", "Claude Code was found but did not report its version, so its safety features cannot be confirmed. Press Retry.");

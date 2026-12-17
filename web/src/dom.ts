@@ -96,10 +96,14 @@ export function put(el: Element, ...children: Child[]) { append(el, children); r
 export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string; key?: string } | { heading: string } | "sep" | null | false | undefined;
 
 let openMenuEl: HTMLElement | null = null;
+let openMenuAnchor: HTMLElement | null = null;
+let closedByAnchor: { anchor: HTMLElement; at: number } | null = null;
 
-export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
+export function closeMenu() { openMenuEl?.remove(); openMenuEl = null; openMenuAnchor = null; }
 
 export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: number; y: number }) {
+  if (!at && closedByAnchor?.anchor === anchor && Date.now() - closedByAnchor.at < 500) { closedByAnchor = null; return; }
+  closedByAnchor = null;
   closeMenu();
   const fk = anchor.dataset.fk;
   const back = () => {
@@ -133,6 +137,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: nu
   });
   document.body.appendChild(menu);
   openMenuEl = menu;
+  openMenuAnchor = anchor;
   const r = anchor.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
   if (at) {
@@ -147,7 +152,10 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: nu
   items[0]?.focus();
   const off = (ev: MouseEvent) => {
     if (openMenuEl !== menu) { document.removeEventListener("mousedown", off, true); return; }
-    if (!menu.contains(ev.target as Node) && ev.target !== anchor) { closeMenu(); document.removeEventListener("mousedown", off, true); }
+    if (menu.contains(ev.target as Node)) return;
+    if (openMenuAnchor && ev.button === 0 && anchor.contains(ev.target as Node)) closedByAnchor = { anchor, at: Date.now() };
+    closeMenu();
+    document.removeEventListener("mousedown", off, true);
   };
   setTimeout(() => document.addEventListener("mousedown", off, true));
   new MutationObserver((_, obs) => { if (!menu.isConnected) { if (tracks) anchor.setAttribute("aria-expanded", "false"); obs.disconnect(); } }).observe(document.body, { childList: true });

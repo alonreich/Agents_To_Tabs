@@ -4,32 +4,47 @@ Source: `src/AgentsToTabs.Core/Domain/UsageDecisions.cs`, `Scheduler.cs`, `Depen
 
 ## Usage source
 
-Headless sessions report usage through `rate_limit_event` stream lines (`rateLimitType` five_hour/seven_day, `utilization`, `resetsAt`) and `result` (`total_cost_usd`). A stream event only carries the window being measured, so after each turn a throttled `get_usage` control request reads the five-hour and weekly windows together; see doc 04. The status line below is not run in print mode and applies only to terminal launches. Claude Code's status line JSON (via the hook exe, every 30 s): `rate_limits.five_hour/seven_day.used_percentage` + `resets_at`, `context_window.used_percentage`, `cost.total_cost_usd`. Subscription percentages appear only after the first API response of a session. `RecordUsage` ignores out-of-order samples and carries forward a metric only while its window is open; each metric keeps its own reading time (`FiveHourSeenAt`, `WeeklySeenAt`), so an inherited value can never prove a reset. Verified identities that share a principal (`SameIdentity`) receive the same observation and decisions; unverified profiles never share.
+Headless sessions can show both subscription meters before the first prompt. [Control requests](04-hooks-and-permissions.md#questions-answered-in-the-app-coordinatorstreamcs) and stream events use different units.
 
-Only the account-wide seven_day event updates weekly usage. Model-specific events cannot replace it. The snapshot hides percentages after their reset until a new reading arrives. Each subscription meter uses its own sample time.
+| Input | Interpretation |
+|---|---|
+| `rate_limit_event` (`Source = "stream"`) | One `rateLimitType` at a time, `five_hour` or `seven_day`. Multiply fractional `utilization` by 100. Reset field is `resetsAt`. |
+| `result` | Record `total_cost_usd` and request `get_context_usage` for context `percentage`. Request `get_usage` after a turn at most once per 45 seconds per account, with a 20-second timeout. |
+| `get_usage` (`Source = "get_usage"`) | `UsageFromReply` finds `five_hour` and `seven_day` at any depth. `used_percentage`, `percent`, `utilization_precise` and provider `utilization` are percentage points, even below 1%. Only legacy `utilization` below 1 without `resets_at` is fractional. Accept `resets_at` in epoch seconds, milliseconds or ISO format. |
+| Legacy terminal status line | Disabled in print mode. The hook runs every 30 seconds. Subscription percentages appear after the first API response on this path. Fields are `rate_limits.five_hour/seven_day.used_percentage`, `resets_at`, `context_window.used_percentage` and `cost.total_cost_usd`. |
 
-At startup the Coordinator restores unexpired readings for the same verified profile and identity revision for display only. These values never prove a reset or release a hold. Removing usage history clears the saved display. Active and idle subscriptions can refresh through Claude Code’s get_usage control request without a prompt. The host reuses a live worker or starts a nonpersistent one in the app runtime folder without tools, settings sources or external MCP configuration. Checks run after discovery, on switching, and when readings age past five minutes. Results are discarded after an identity change. A reported 0% five-hour window without a reset is cached for at most five minutes. The CLI reports utilization_precise in percentage points, including values below 1%.
+`RecordUsage` ignores out-of-order samples and carries forward a metric only while its window is open; each metric keeps its own reading time (`FiveHourSeenAt`, `WeeklySeenAt`), so an inherited value can never prove a reset. Verified identities that share a principal (`SameIdentity`) receive the same observation and decisions; unverified profiles never share.
+
+Among stream events, only account-wide `seven_day` updates weekly usage. Model-specific events cannot replace it. The snapshot hides percentages after their reset until a new reading arrives. Each subscription meter uses its own sample time.
+
+At startup the Coordinator restores unexpired readings for the same verified profile and identity revision for display only. These values never prove a reset or release a hold. Removing usage history clears the saved display. Active and idle subscriptions can refresh through Claude Code’s get_usage control request without a prompt. The host reuses a live worker or starts a nonpersistent one in the app runtime folder without tools, settings sources or external MCP configuration. Checks run after discovery, on switching, and when readings age past five minutes. Results are discarded after an identity change. A reported 0% five-hour window without a reset is cached for at most five minutes.
 
 ## Provider refusals (`Domain/Refusals.cs`)
 
-`Refusals.Classify` sorts a turn-end failure into SubscriptionLimit (counts as exhaustion), ApiSpendCap, Billing, Authentication, Throttle or Connectivity. All but SubscriptionLimit create a persisted per-account `ProviderBlock` (`provider-block` docs) and a `provider-refused` hold on every open mission of that account, including missions created later. Throttle and Connectivity clear on tick after the retry-after time (or 60 s / 30 s) with doubling backoff up to 1 h. Spend cap, billing and sign-in failures need **Recheck** (`RecheckProvider`, bridge `provider.recheck`); a later successful event does not clear them.
+`Refusals.Classify` sorts a turn-end failure into SubscriptionLimit (counts as exhaustion), ApiSpendCap, Billing, Authentication, Throttle or Connectivity. All but SubscriptionLimit create a persisted per-account `ProviderBlock` (`provider-block` docs) and a `provider-refused` hold on every open mission of that account, including missions created later. Throttle and Connectivity clear on tick after the retry-after time (or 60 s / 30 s) with doubling backoff up to 1 h.
+
+- **Subscription or ExistingLogin authentication:** [successful sign-in verification](03-terminal-and-launch.md#sign-in-coordinatorsignincs) releases the block. A usage reading alone cannot release it.
+- **API key authentication:** replacing the key saves it for future sessions. Choose **Recheck** afterwards. The host requires a saved key for this action.
+- **Spend cap or billing:** resolve the provider issue, then choose **Recheck**. Signing in does not clear these blocks.
+
+`provider.recheck` calls `RecheckProvider` for the active account. It releases the provider hold without contacting the provider. Another refusal pauses work again. Independent holds still apply.
 
 ## Decision rules (`UsageEvaluator.Evaluate`)
 
 1. **Exhaustion wins** (≥ 100 % or subscription-limit refusal): `usage-exhausted` hold; Continue is not allowed; no new transfer.
 2. **Weekly ≥ `WeeklyThreshold` (98 %)**, any distance to reset: decision required (`usage-week` hold).
 3. **5-hour ≥ `FiveHourThreshold` (95 %) with ≥ `FiveHourMinRemainingHours` (2 h) left** (or unknown reset): decision required (`usage-5h` hold).
-4. `Hint90` between 90 % and the threshold (no hold).
+4. `Hint90` from 90 % up to the chosen threshold (`UsageEvaluator.BeforeAsk`; up to 100 % when asking is off; no hold).
 - One decision per window (`SameWindow` tolerance 15 min; unknown boundary = same window, so a second Continue is never granted by a moved estimate).
 - A fresh observation after the recorded reset that shows a new window or a value below the trigger clears **only that window's** decision; the metric's own reading time must be after the reset.
 - The decision banner lists every affected project and tab, background tabs included (snapshot `usage.affectedProjects`).
 
-## Identity and removal
+## Identity and freshness
 
 - `VerifyAccountLocked` compares the signed-in principal with `Account.ConfirmedPrincipal`. A change adds a `billing` hold, drops usage figures, bumps `IdentityRevision` and records `PreviousEmail`; signing back into the confirmed identity releases it. `ConfirmBilling(accountId, revision)` refuses a stale revision.
-- `PlanRemoval` lists running workers, unknown deliveries, queued prompts, drafts, owned projects, unfinished transfers and blockers. `ReleaseProject` (owner only, nothing running, no transfer) clears ownership and grants, archives the account's sessions there and cancels their queue. `RemoveAccount` refuses while any blocker remains, then archives sessions, cancels queued prompts and deletes the account in one transaction; project files are never touched.
+- See [account removal](08-handover-ownership.md#account-removal) for blockers, ownership release and cleanup.
 - Readings older than 5 min are stale: existing holds are kept, nothing new is decided.
-- `AnswerUsage(continue|handover, autoResume)`; with auto-resume off, missions get `manual-pause` when the hold clears.
+- `usage.answer` → `AnswerUsage(continue|handover, autoResume, decisionId)` answers only the displayed decision (`UsageEvaluator.Shown`, weekly first). Each window needs its own answer. With auto-resume off, missions get `manual-pause` when the hold clears. The answer does not change `Mission.AutoResumeOnReset`.
 
 ## Scheduler
 

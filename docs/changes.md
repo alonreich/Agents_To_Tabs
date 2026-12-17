@@ -3,6 +3,10 @@
 Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section with the release version. User-facing impact goes to [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
+- Settings audit: `SetMode` no longer writes `DefaultMode` (main.ts `makeDefaultMode` menu entry); `UsageEvaluator.BeforeAsk` bounds `Hint90` by the user thresholds; account removal sends `removeCredentials` from a checkbox and deletes only `profiles/<id>`; `ChangeCapture.NormalizeExclude` + path-prefix matching, normalized in `UpdateSettings`; `Coordinator.SettingSections`/`ResetSection` + bridge `settings.resetSection`; `att.settingsSection` in localStorage; simpleMode shown inverted; While working group; label and help updates.
+- Claude Code updates: `ClaudeLocator.IsRunnable`/`PlaceholderProblem` stop probing placeholder `claude.exe`; `ClaudeLocator.Pick`/`Broken`, `Coordinator.ApplyClaudeDetection`, `ClaudeBroken`, readiness `broken` and `ClaudeMissingMessage`; `ClaudeRepair` (`NpmInstallCommand` with `--allow-scripts=@anthropic-ai/claude-code`, `WindowCommand`, `RunPostinstallAsync`); `UpdateProbe` serializes installs, waits for the exit code, repairs, rechecks and calls `ReportUpdate`; snapshot `updating`; bridge `components.repairClaude`; `installClaude` uses the same flow.
+- UI audit fixes: `openChanges` adds `peek` (notice actions, restored `changesOpen`); memo Esc after drawer/panel branches; `recovery` notice action reshows the banner; change rows are a `button.c-open` plus a sibling `c-toggle` with `aria-expanded`; memo/note labels unified; `toastAction` always Ctrl+Z; settings search caches Storage/Components (`slowCache`) and shows sync results first; async sections show a loading line; `openMenu` toggles closed on an anchor click; Transfer wording.
+- Removed the unused terminal renderer, DeleteAttachments, hasHost, stale selectors and unused TypeScript bindings. Updated all five startSession calls.
 
 ## [v26.12.1620.0] - 2026-12-16
 - Restore identity-bound usage for display and query Claude Code through prompt-free control requests with refresh status, expiry checks and precise percentages. Separate failed usage checks from rejected logins and add account-specific recovery.
@@ -155,7 +159,6 @@ Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section
 - `Domain/CostLedger.cs` (`CostSegment` per run, stored in table `cost`), `RecordCostLocked`, `CostFor`; snapshot `usage.cost` has session, project and 7-day totals.
 
 ### Test seams and runtime safeguards
-- Renderer checks reuse one Edge profile (`%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile`, `launch_persistent_context`). Each fresh profile ran Edge's blank-password check, logging a failed Windows sign-in (4625) per run.
 - Test seams: `ITerminal` (`TerminalWorker` implements it), `CoordinatorOptions.TerminalFactory`, `HookForTests`/`StatusForTests`, `GateForTests`; `CoordinatorFixture(terminal)`. New `AuditRemainingTests` (41 tests) and renderer checks "23".
 - `WriteEvidence.AfterHash`; `Attribute(..., newHash)` confirms only a completed write whose after-hash equals the captured hash; `HistoryStore.ConfirmRecent`; pre-tool and failed writes are not evidence.
 - `GitRemotes` reads `.git/config`; `HookPolicy.CheckGit` (remote edits refused, push needs a send grant for the canonical remote or host, fetch from configured remotes); network direction detection, redirects refused when sending; `AddGrant` validates kind, direction and target.

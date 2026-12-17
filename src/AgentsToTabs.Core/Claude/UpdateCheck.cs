@@ -65,7 +65,7 @@ public static partial class UpdateCheck
         string? Safe(Func<string?> f) { try { return f(); } catch (JsonException) { return null; } }
         if (installed.Claude is { } claude && await Get(ClaudeLatestUrl) is { } cj && Safe(() => NpmLatest(cj)) is { } cl && IsNewer(cl, claude))
             found.Add(new("claude", "Claude Code", Clean(claude), Clean(cl),
-                installed.ClaudeIsNpm ? "npm install -g @anthropic-ai/claude-code@latest" : "claude update",
+                installed.ClaudeIsNpm ? ClaudeRepair.NpmInstallCommand : "claude update",
                 "Sessions you start after the update use the new version."));
         if (installed.Node is { } node && await Get(NodeIndexUrl) is { } nj && Safe(() => LatestNodeLts(nj, node)) is { } nl && IsNewer(nl, node))
             found.Add(new("node", "Node.js", Clean(node), Clean(nl), "winget upgrade --id OpenJS.NodeJS.LTS --exact --source winget",

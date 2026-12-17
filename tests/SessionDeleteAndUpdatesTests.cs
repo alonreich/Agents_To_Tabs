@@ -131,6 +131,7 @@ public class SessionDeleteAndUpdatesTests
         Assert.True(f.C.AcceptRisk("turbo").Ok);
         Assert.True((await f.C.SetMode(m, PermissionMode.Turbo)).Ok);
         Assert.Equal(PermissionMode.Turbo, f.C.Settings.DefaultMode);
+        Assert.Equal(PermissionMode.Turbo, f.C.Missions[m].Mode);
         var after = f.C.NewSession(a, f.ProjectA.Path, Priority.Normal, null, "After", start: false).Id!;
         Assert.Equal(PermissionMode.Turbo, f.C.Missions[after].Mode);
         Assert.False(f.C.AcceptRisk("other").Ok);
@@ -196,7 +197,7 @@ public class SessionDeleteAndUpdatesTests
         var installed = new InstalledVersions("v24.1.0", "10.0.0", "2.0.1 (Claude Code)", ClaudeIsNpm: true);
         var found = await f.C.CheckUpdatesAsync(installed, Fetch);
         Assert.Equal(["claude", "node"], found.Select(u => u.Component).ToArray());
-        Assert.Equal("npm install -g @anthropic-ai/claude-code@latest", found[0].Command);
+        Assert.Equal("npm install -g @anthropic-ai/claude-code@latest --allow-scripts=@anthropic-ai/claude-code", found[0].Command);
         Assert.True(f.C.SkipUpdate("claude", "2.0.5").Ok);
         Assert.DoesNotContain(f.C.Updates, u => u.Component == "claude");
         Assert.DoesNotContain(await f.C.CheckUpdatesAsync(installed, Fetch), u => u.Component == "claude");

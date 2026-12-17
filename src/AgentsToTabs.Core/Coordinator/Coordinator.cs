@@ -139,14 +139,27 @@ public sealed partial class Coordinator : IDisposable
 
     private volatile bool _claudeDetected;
 
+    public ClaudeInstall? ClaudeBroken { get; private set; }
+
+    public string? UpdatingComponent { get; private set; }
+
+    public string ClaudeMissingMessage => ClaudeBroken is not null
+        ? "Claude Code's last update did not finish, so it cannot start. Open Settings › Components and choose Repair Claude Code."
+        : "Claude Code was not found. Open Settings › Components to choose the installation.";
+
     public void DetectClaude()
     {
-        var best = _opt.ClaudeExeOverride is { } o
-            ? new ClaudeInstall(o, "Test override", "test", false, null)
-            : ClaudeLocator.Best(Settings.ClaudePath);
+        if (_opt.ClaudeExeOverride is { } o) { ApplyClaudeDetection([new ClaudeInstall(o, "Test override", "test", false, null)]); return; }
+        ApplyClaudeDetection(ClaudeLocator.FindAll(Settings.ClaudePath).Select(ClaudeLocator.Probe).ToList());
+    }
+
+    internal void ApplyClaudeDetection(List<ClaudeInstall> all)
+    {
+        var best = ClaudeLocator.Pick(all);
         lock (_gate)
         {
             Claude = best;
+            ClaudeBroken = best is null ? ClaudeLocator.Broken(all) : null;
             Capabilities = ClaudeLocator.Capabilities(_opt.ClaudeExeOverride is null ? best?.Version : "999.0.0");
             _claudeDetected = true;
             if (!ShuttingDown) ScheduleUsageLocked();
@@ -398,6 +411,7 @@ public sealed partial class Coordinator : IDisposable
             copy.IdleNavigateSeconds = Math.Clamp(copy.IdleNavigateSeconds, 0, 120);
             copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
             if (copy.NoteKind is not ("audio" or "text")) copy.NoteKind = "audio";
+            copy.ExcludePatterns = (copy.ExcludePatterns ?? []).Select(AgentsToTabs.Core.History.ChangeCapture.NormalizeExclude).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             Settings = copy;
             Db.Put("settings", "app", null, copy);
             Scheduler.Stagger = TimeSpan.FromSeconds(copy.StaggerSeconds);
@@ -443,6 +457,26 @@ public sealed partial class Coordinator : IDisposable
         lock (_gate) _updates.RemoveAll(u => string.Equals(u.Component, component, StringComparison.OrdinalIgnoreCase));
         Changed();
         return OpResult.Success(message: $"Version {version} is skipped. You hear again when a newer one is out.");
+    }
+
+    public void SetUpdating(string? component)
+    {
+        lock (_gate) UpdatingComponent = component;
+        Changed();
+    }
+
+    public void ReportUpdate(string name, bool ok, string sentence)
+    {
+        lock (_gate)
+        {
+            AddNotice(new Notice
+            {
+                AccountId = ActiveAccountId ?? "", Kind = ok ? "update" : "failure", GroupKey = "update-" + name,
+                Headline = ok ? $"{name} updated" : $"{name} update failed", Sentence = sentence,
+                ActionLabel = ok ? null : "Open Components", Action = ok ? null : "settings:components",
+            });
+        }
+        Changed();
     }
 
     public void DismissUpdate(string component)
@@ -506,6 +540,26 @@ public sealed partial class Coordinator : IDisposable
             }
         });
         return OpResult.Success(message: skipped == 0 ? $"Imported {applied} settings." : $"Imported {applied} settings; {skipped} were not recognized and were skipped.");
+    }
+
+    public static readonly IReadOnlyDictionary<string, string[]> SettingSections = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["General"] = [nameof(AppSettings.DefaultMode), nameof(AppSettings.SimpleMode), nameof(AppSettings.NoteKind), nameof(AppSettings.IdleNavigateSeconds),
+            nameof(AppSettings.CloseToTray), nameof(AppSettings.RestoreTabs), nameof(AppSettings.ResumeAfterWindowsRestart), nameof(AppSettings.AutoResumeAfterRestart),
+            nameof(AppSettings.StartMinimized), nameof(AppSettings.StaggerSeconds), nameof(AppSettings.MaxConcurrentStarts)],
+        ["Usage"] = [nameof(AppSettings.UsageDecisionsEnabled), nameof(AppSettings.FiveHourThreshold), nameof(AppSettings.FiveHourMinRemainingHours),
+            nameof(AppSettings.WeeklyThreshold), nameof(AppSettings.EarlyHint90)],
+        ["Appearance"] = [nameof(AppSettings.Theme), nameof(AppSettings.ReducedMotion), nameof(AppSettings.CtrlEnterToSend), nameof(AppSettings.WordWrap), nameof(AppSettings.EditorFontSize)],
+        ["Storage"] = [nameof(AppSettings.RetentionHours), nameof(AppSettings.StorageBudgetBytes), nameof(AppSettings.AdaptiveLowSpace), nameof(AppSettings.ExcludePatterns)],
+    };
+
+    public bool ResetSection(string section)
+    {
+        if (!SettingSections.TryGetValue(section, out var names)) return false;
+        var defaults = new AppSettings();
+        var props = typeof(AppSettings).GetProperties().Where(p => names.Contains(p.Name)).ToList();
+        UpdateSettings(s => { foreach (var p in props) p.SetValue(s, p.GetValue(defaults)); });
+        return true;
     }
 
     public object? ResetSetting(string name)

@@ -45,7 +45,7 @@ public class SessionGalleryTests
     }
 
     [Fact]
-    public async Task PickingAModeMakesItTheDefaultIncludingAcceptedTurbo()
+    public async Task PickingAModeForOneTabNeverChangesTheDefault()
     {
         using var f = new CoordinatorFixture((_, _) => throw new InvalidOperationException("no terminal in this test"));
         var a = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
@@ -54,13 +54,15 @@ public class SessionGalleryTests
         var m = f.NewMission(a, f.ProjectA.Path);
         var set = await f.C.SetMode(m, PermissionMode.Restricted);
         Assert.True(set.Ok, set.Message);
-        Assert.Equal(PermissionMode.Restricted, f.C.Settings.DefaultMode);
+        Assert.Equal(PermissionMode.Restricted, f.C.Missions[m].Mode);
+        Assert.Equal(PermissionMode.Project, f.C.Settings.DefaultMode);
         var refused = await f.C.SetMode(m, PermissionMode.Turbo);
         Assert.False(refused.Ok);
-        Assert.Equal(PermissionMode.Restricted, f.C.Settings.DefaultMode);
+        Assert.Equal(PermissionMode.Project, f.C.Settings.DefaultMode);
         Assert.True(f.C.AcceptRisk("turbo").Ok);
-        await f.C.SetMode(m, PermissionMode.Turbo);
-        Assert.Equal(PermissionMode.Turbo, f.C.Settings.DefaultMode);
+        Assert.True((await f.C.SetMode(m, PermissionMode.Turbo)).Ok);
+        Assert.Equal(PermissionMode.Turbo, f.C.Missions[m].Mode);
+        Assert.Equal(PermissionMode.Project, f.C.Settings.DefaultMode);
     }
 
     [Fact]

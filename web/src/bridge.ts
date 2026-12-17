@@ -65,5 +65,3 @@ export function on(type: string, fn: Listener): () => void {
   listeners.get(type)!.add(fn);
   return () => listeners.get(type)?.delete(fn);
 }
-
-export const hasHost = !!webview;

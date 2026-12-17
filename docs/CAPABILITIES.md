@@ -28,6 +28,7 @@ Historical v0.1.0 baseline (individual checks below can use later versions): Win
 | Notification (`permission_prompt`, `idle_prompt`, …), Stop, StopFailure, Interrupt, SessionStart | Readiness / queue evidence | Implemented |
 | InstructionsLoaded (AGENTS.md ≥ 2.1.346) | Instruction evidence | Implemented |
 | Stream `rate_limit_event`, `result.total_cost_usd` and `get_context_usage` | [Usage strip](07-usage-scheduling.md) | Recorded protocol checks. Print mode skips the configured status line (`refreshInterval: 30`). |
+| `get_usage` control request | [Five-hour and weekly windows](07-usage-scheduling.md#usage-source), including prompt-free refresh | Offline coverage in [Usage 19–20](TRACEABILITY.md#decisions). Signed-in telemetry remains unverified. |
 
 ## Known limitations
 
@@ -36,7 +37,7 @@ Historical v0.1.0 baseline (individual checks below can use later versions): Win
 - App data removal: selected categories immediately (Settings › Storage (Danger zone)); *everything* is deleted after Exit (native confirmation shows the exact folder). Uninstall alone preserves data.
 - Component installation: Claude Code (visible npm install) and Node.js LTS (visible `winget install OpenJS.NodeJS.LTS`, may ask for elevation).
 - Auto-navigation switches to a resumed tab only when nothing else holds it, after the quiet time in Settings (0 = suggest only), and never while you type, select text, resize, have a dialog open, the app is minimized or another window is in front; **Go now** and **Dismiss** stay until used.
-- Turbo is temporary per process: it ends when the start fails, the process exits or is stopped. The mode picked last (Turbo included) becomes the default for new sessions. Turbo needs a one-time risk waiver (`TurboRiskAccepted`); without it a Turbo default starts new sessions in Project.
+- Turbo is temporary per process: it ends when the start fails, the process exits or is stopped. Picking a mode changes one session only; the default for new sessions (Turbo included) is set in Settings › General or with *Make … the default* in the mode menu. Turbo needs a one-time risk waiver (`TurboRiskAccepted`); without it a Turbo default starts new sessions in Project.
 - Project instructions: Session details shows CLAUDE.md, AGENTS.md and `.claude/rules` as detected, pending, confirmed loaded, excluded, not loaded or unknown. Confirmation needs Claude Code's `InstructionsLoaded` event (AGENTS.md: 2.1.346+). The app never adds or edits instructions.
 - [Storage](05-storage-and-security.md) inventories protected and removable data. Only removable data counts toward the adaptive 2 GB budget. Cleanup targets 85%. Failed reservations cause history gaps while protected data stays intact.
 - Performance: only a 20k-line diff budget (< 2 s) is measured automatically; UI frame times are not measured.

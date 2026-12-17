@@ -15,7 +15,7 @@
 | Main | Active account [snapshot](02-coordinator.md), session controls and account management. `finder.search` spans accounts. `finder.summary` accepts a known kind and ID, never a renderer path. |
 | Diff | Names beginning with `diff` plus `fileVersions`, `sessionChanges`, `restorePreview`, `restoreApply`, `markReviewed`, `clipboard.write`, `clipboard.read`, `closeWindow`, `liveChanges`, `state` and `theme` only. State contains theme and reduced motion. No gallery. |
 
-[Sessions](10-web-ui.md) displays a user note first or a summary from the last 256 KB of transcript (last three reply lines, falling back to the prompt). Confirm before opening another account and flush drafts. See [local visibility](THREAT-MODEL.md).
+[Sessions](10-web-ui.md#sessions) displays a user note first or a summary from the last 256 KB of transcript (last three reply lines, falling back to the prompt). Confirm before opening another account and flush drafts. See [local visibility](THREAT-MODEL.md).
 
 `Guard` checks owned IDs and change IDs against the active or bound account. `removeWait` accepts a left-behind dependency marker. Mission mutations resolve the target and use `MutationProblem` with the controlling view. A diff mutation requires `BoundMissionId` and uses `BoundViewId` and the bound account. An explicit different mission is rejected. Keep [restore version and hash checks](06-history-and-diff.md) in the coordinator.
 
@@ -34,5 +34,7 @@ Batch state at 120 ms and output at 16 ms. See [stream replay](03-terminal-and-l
 ## Main request examples
 
 Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submit`, `input`, `resize`, `activate`, `newSession`, `queryClose`, `close`, `stop`, `mode`, `priority`, `waitFor`, `complete`, `drafts`, `saveDraft`, `changes`, `openChange`, `diff`, `restorePreview`, `restoreApply`, `usage.answer`, `handover.*`, `transfer.*`, `reclaim`, `accounts.*`, `settings.*`, `components*`, `cards.*`, `notices.*`.
+
+For `usage.answer`, bind the response to the [displayed decision](07-usage-scheduling.md#identity-and-freshness) using `decisionId`.
 
 `usage.refresh` takes an accountId and requests subscription usage. The Coordinator verifies the profile, rejects overlapping checks and publishes the result through state. `accounts.openLogin` accepts only an ExistingLogin account and opens the installed CLI after native confirmation.

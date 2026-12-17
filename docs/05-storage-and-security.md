@@ -53,10 +53,10 @@ Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified afte
 
 ## Secrets rules
 
-- Never log or display API keys; the UI receives no secrets (`Snapshot` excludes them).
+- Never log API keys or send stored keys back to the renderer. The account snapshot exposes key status (`missing` or `key-saved`) and omits the key. [Show key](UI-SETTINGS.md#accounts) only reveals text entered in the current form.
 - Secret files (`.env`, keys, credentials) are never captured into history (see [06-history-and-diff](06-history-and-diff.md)).
 - Titles and handover text are scanned for tokens (`TitleDeriver`, `HandoverDocument.ScanSecrets`).
 
 ## Settings backup
 
-[Settings](10-web-ui.md) › Storage › Backup and reset › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields and applies the rest through `UpdateSettings`, so its clamps apply.
+[Settings](UI-SETTINGS.md#settings-navigation) › Storage › Backup and reset › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Export and import both exclude `ConsentSettings`, including `TurboRiskAccepted`. A backup cannot grant consent. Import accepts only that format (max 256 KB), ignores unknown, machine and consent fields and applies the rest through `UpdateSettings`, so its clamps apply.
