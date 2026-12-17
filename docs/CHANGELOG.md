@@ -4,6 +4,8 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+
+## [v26.12.1720.0] - 2026-12-17
 - Settings: changing one session's mode no longer changes your default; use Make … the default in the mode menu. Removing an account can also delete its saved sign-in. Never record these folders accepts paths like src/generated.
 - Updating Claude Code no longer leaves it broken under npm 12. If an earlier update did, choose Repair Claude Code. Updates run one at a time and tell you when they finish or fail.
 - Review the changes from a notification now opens the Changes panel, and the panel reopens after a restart. Esc closes the drawer or panel before it throws away a memo recording. Review & Resume shows the recovery choices again.

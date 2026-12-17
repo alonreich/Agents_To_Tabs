@@ -3,6 +3,8 @@
 Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section with the release version. User-facing impact goes to [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
+
+## [v26.12.1720.0] - 2026-12-17
 - `CoordinatorFixture` waits for the background Claude detection so mode and launch tests no longer race it.
 - Settings audit: `SetMode` no longer writes `DefaultMode` (main.ts `makeDefaultMode` menu entry); account removal sends `removeCredentials` from a checkbox and deletes only `profiles/<id>`; `ChangeCapture.NormalizeExclude` + path-prefix matching, normalized in `UpdateSettings` and accepted by `ValidFolders`; Repair Claude Code in Settings › Components and setup.
 - Claude Code updates: `ClaudeLocator.IsRunnable`/`PlaceholderProblem` stop probing placeholder `claude.exe`; `ClaudeLocator.Pick`/`Broken`, `Coordinator.ApplyClaudeDetection`, `ClaudeBroken`, readiness `broken` and `ClaudeMissingMessage`; `ClaudeRepair` (`NpmInstallCommand` with `--allow-scripts=@anthropic-ai/claude-code`, `WindowCommand`, `RunPostinstallAsync`); `UpdateProbe` serializes installs, waits for the exit code, repairs, rechecks and calls `ReportUpdate`; snapshot `updating`; bridge `components.repairClaude`; `installClaude` uses the same flow.
