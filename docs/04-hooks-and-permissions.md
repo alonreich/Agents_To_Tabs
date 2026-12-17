@@ -52,9 +52,18 @@ Claude runs with `--permission-prompt-tool stdio`, so every question it would as
 ## HookPolicy rules (summary)
 
 - Read tools: path must be inside project, read grants or runtime roots. Write tools: inside project or write grants.
-- Shell (Bash/PowerShell): deny elevation markers and system mutators (reg, setx, netsh, schtasks, icacls, …); absolute/`..` paths must be inside readable roots; redirection targets inside writable roots; `cd` outside denied; Git-only compound commands allowed with `IsGit`; URLs must be trusted download hosts and no upload flags; network commands without a verifiable URL denied.
-- WebFetch: trusted hosts only. MCP tools: require a `command` grant `mcp:<server>`. Unknown tools: denied in Project.
+- Shell (Bash/PowerShell): deny elevation markers and system mutators (reg, setx, netsh, schtasks, icacls, …); absolute/`..` paths must be inside readable roots; redirection targets inside writable roots; `cd` outside denied; check each segment of Git-only commands with `CheckGit`. See [network access](#network-access).
+- WebFetch checks download access. MCP tools: require a `command` grant `mcp:<server>`. Unknown tools: denied in Project.
 - `PathPolicy.Check`: normalizes, resolves the final path through junctions/symlinks (`GetFinalPathNameByHandle`), denies device paths, alternate data streams and UNC, and prevents prefix-sibling escapes.
+
+## Network access
+
+In Project Mode, `HookPolicy.DecideShell` checks each detected URL. A built-in trusted host or a matching network grant allows downloads. A host grant includes its subdomains. Send (`send` or legacy `upload`) also allows downloads. Download alone never grants permission to send.
+
+- The shell check treats upload flags, form data and POST, PUT or PATCH options as sends. Each destination needs Send access. Sending with redirect-following options is denied even with a grant. Recognized network commands without a verifiable URL are denied.
+- For Git-only commands, fetching from a configured named remote is allowed. Explicit URLs need download approval. A push needs Send access for the host or the exact canonical repository, even for a configured remote. Unidentified destinations and changes to Git remotes are refused.
+
+These checks use command heuristics. Restricted Mode leaves shell decisions to Claude's permission flow. Turbo bypasses these policy decisions.
 
 ## Grants UI
 

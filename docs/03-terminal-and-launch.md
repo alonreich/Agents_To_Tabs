@@ -29,13 +29,21 @@ Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) →
 
 ## Claude discovery (`ClaudeLocator.cs`)
 
-`FindAll` checks npm global prefixes and parses the `claude.cmd` shim to the real `claude.exe`; native installs are labeled non-npm. `Probe` runs `--version`; `Best` picks the newest npm install or the user's explicit choice (`AppSettings.ClaudePath`). `Capabilities(version)` builds the capability matrix shown in Settings › Components.
+`ClaudeLocator.FindAll` keeps existing executables and deduplicates full paths case-insensitively. `Probe` reads `--version` (15 seconds for the process, then up to one second to drain output). `Best` takes the first successful probe in this order.
+
+1. The saved `AppSettings.ClaudePath`.
+2. npm installations under `NPM_CONFIG_PREFIX`, `%APPDATA%\npm`, then PATH directories containing `claude.cmd`. Each prefix checks the package executable before the resolved shim target.
+3. The native installer at `%USERPROFILE%\.local\bin\claude.exe`. This works without Node.js or npm.
+
+Discovery skips missing or failed candidates without clearing the saved path. If none passes, detection reports missing. Selection uses discovery order, so an older executable that reports a version can still win and then fail readiness. Choose another installation in Settings › Components and recheck. `components.chooseClaude` requires a host-offered path, verifies that the chosen executable wins and restores the previous choice if redetection selects another copy.
 
 ### Claude readiness
 
-Use Settings › Components to check the installed version. A missing, outdated or unverified executable blocks **Start working**. Choose a working installation and retry. A native installation can run without Node.js or npm. If a saved executable disappears, check the active selection and choose an available executable before retrying.
+Setup uses `ClaudeReadiness` in `Coordinator.Snapshot.cs`. **Start working** requires an account, a verified executable, the installed protection helper and Project Mode support. The minimum for setup is **Claude Code 2.1.295**. Wait for detection, install or update Claude Code if needed, then choose **Retry**. Reinstall Agents To Tabs if the protection helper is missing.
 
-Project Mode requires the blocking PreToolUse hook capability (Claude Code 2.1.295 or later). AGENTS.md loading evidence requires 2.1.346 or later. These are feature thresholds. See [tested versions and capabilities](CAPABILITIES.md#validation-gates) and [setup recovery](RECOVERY.md).
+`ProtectionProblem` in `Coordinator.Runs.cs` also checks starts and mode changes. Restricted and Project require the helper and PreToolUse (capability threshold 1.0.0). Project additionally requires fail-closed hooks (2.1.295). Turbo skips this protection check. Its separate consent rules still apply.
+
+The capability matrix distinguishes direct AGENTS.md loading (2.1.277) from the InstructionsLoaded event for that file (2.1.346). Neither sets the setup minimum. See [tested versions](CAPABILITIES.md#validation-gates).
 
 ## Launch (`LaunchBuilder.cs`)
 
@@ -45,7 +53,11 @@ Project Mode requires the blocking PreToolUse hook capability (Claude Code 2.1.2
 
 ## External sessions (`ExternalSessions.cs`)
 
-Read-only scan of `projects/*/*.jsonl` transcripts in the relevant config dir (shared file access). A session is shown only if its `session-owner` accountUuid matches the profile's `oauthAccount.accountUuid`; others are counted as unverified. Resuming one creates a managed mission and launches `--resume`.
+With `ExternalDiscovery` on (default), `Coordinator.Finder.cs` searches local `projects/*/*.jsonl` transcripts read-only for All, External and Recent. It caches up to 500 per config directory for 15 seconds. It skips hidden or already managed sessions and entries without a working folder.
+
+- A different or unknown owner counts as unverified and can still appear as **copy only**. A write within three minutes also makes the result copy only. **Open as a separate copy** creates a new conversation ID in Project Mode using `--resume` with `--fork-session` and `--session-id`. The original history stays unchanged.
+- To continue the original, `ResumeExternal` rescans the profile and checks for a matching owner UUID, at least three quiet minutes, no managed duplicate and a confirmed count of zero foreign Claude processes. An unavailable process check blocks direct resume. Both paths require a successful project claim.
+- For a previously adopted session, `ExternalActivityFor` discounts the app's own final writes through two seconds after run end. A recent outside write blocks restart. With an older write and an uncertain process check, **I closed it** permits restart for up to ten minutes. A new write invalidates confirmation.
 
 ## Model
 

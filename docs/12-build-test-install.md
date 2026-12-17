@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Installed app — Windows 11 x64, WebView2 and [Claude Code](03-terminal-and-launch.md). Publish is self-contained. Check [Claude readiness and feature versions](03-terminal-and-launch.md#claude-readiness).
+- Installed app — Windows 11 x64, WebView2 and [Claude Code 2.1.295 or later for setup](03-terminal-and-launch.md#claude-readiness). Publish is self-contained. Check [Claude readiness and feature versions](03-terminal-and-launch.md#claude-readiness).
 - Build — .NET 11 SDK 11.0.1xx with Windows Desktop support, Node.js and npm. NuGet supplies WiX v5 (`WixToolset.Sdk/5.0.2`).
 - [Offline tests](../tests/README.md) — restored dependencies, Edge, Python 3 and Playwright. Only icon regeneration needs Pillow.
 - [Official release](RELEASE.md) — additional signing and CI requirements.

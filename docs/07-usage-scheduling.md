@@ -42,4 +42,10 @@ Stopped missions with approved work and no [blocking holds](02-coordinator.md#ho
 
 ## Dependencies (Wait for tab)
 
-`ValidateLink` rejects self-links and cycles. `Link` creates a `DependencyLink` (condition "complete", optional artifact hash). `Reevaluate` sets or clears the `dependency` hold. `MarkComplete` satisfies dependents, adds a notice and a `NavigateSuggestion` (UI shows *Go to tab*, never switches automatically). `Suggest` proposes links from shared files and keywords.
+`ValidateLink` rejects self-links and cycles. `Link` creates a `DependencyLink` (condition "complete", optional artifact hash). `Reevaluate` sets or clears the `dependency` hold. `Suggest` proposes links from shared files and keywords.
+
+### Navigation after completion
+
+`MarkComplete` reevaluates dependents and adds a notice for each released dependency. It emits one `NavigateSuggestion` for the first newly released open session with no remaining holds, ordered by priority then tab number. The bridge forwards it only for the active account. The UI ignores an absent or already active tab.
+
+`IdleNavigateSeconds` defaults to 10. Zero offers manual navigation only. With a positive delay, the UI counts quiet time from the later of the suggestion or the last interaction. Every 500 ms it checks the delay and `busyReason()`. Hidden or unfocused windows, dialogs, menus, resizing, text selection and recent typing defer the switch. **Go now** switches immediately and **Dismiss** cancels. A new eligible suggestion replaces the old one. Closing or activating the target ends the pending switch.

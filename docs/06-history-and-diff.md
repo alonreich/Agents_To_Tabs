@@ -33,6 +33,10 @@ Myers O(ND) with compact per-d snapshots; `MaxEditDistance` 4000 and `MaxLines` 
 
 ## Diff windows
 
+A conversation file link resolves against recorded changes. `Bridge.ResolveFileLink` reports missing or ambiguous matches, offers a version choice or opens one change with `exact=0`. That flag labels an inferred version. The same `DiffWindow` and undo controls apply as for a change opened directly.
+
+Opening a link writes nothing. Undo requires preview and explicit approval. The [bridge](BRIDGE.md#window-scope) checks the change account and uses the bound mission and view for control checks. A mirror cannot apply changes. Without a bound view, a run with leased views requires opening the session tab. The Coordinator rechecks the reviewed hash and [restore locks](#restore-locking).
+
 - Diff window page (`diff.html?change=&mission=&line=&exact=&live=`).
 - `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview.
 

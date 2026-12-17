@@ -29,7 +29,7 @@ Find [test files](VERIFICATION.md#test-files), [regressions](VERIFICATION.md#reg
 | Q26, Q27 | V / I | Exclusions, sensitive paths, seven-day expiry and adaptive 2 GB budget. `RetentionTests` and `R2_39_*` cover storage rules. Eight-day workload pending. |
 | Q28, Q29 | I | Changes panel, separate diff windows, Earlier/Later, session file list. |
 | Q30 | I | Smart close (background / stop), finder (Ctrl+T, middle-click), Ctrl+Shift+T. |
-| Q31 | I | Read-only external session discovery with account-UUID verification; MSI; API accounts. |
+| Q31 | I | [External discovery](03-terminal-and-launch.md#external-sessions-externalsessionscs) with account-UUID and activity checks for direct resume; MSI; API accounts. |
 | Q32 | V / I | Snapshot privacy test; per-account renderer profiles. |
 | Q33, Q34 | V | `SessionGalleryTests.TwoAccountsWorkInTheSameFolderWithSeparateProjects` and `SharedFolderHandoverSectionsDoNotCollideAndTransferIntoAnOwnCopyIsRefused` cover [record isolation](08-handover-ownership.md). Selective transfer has separate coordinator tests. |
 | Q35 | V / I | Both checkboxes honored in code; return path tested for the default combination. |
@@ -45,7 +45,7 @@ Find [test files](VERIFICATION.md#test-files), [regressions](VERIFICATION.md#reg
 | Q47, Q48 | I | Close-to-tray, Exit, HKCU Run startup with Never veto. Pick-up after a Windows restart, update or power loss: Run entry kept while running, removed to the Start-with-Windows choice on a user exit; `SessionEnding` → `PrepareForSystemShutdown` (tests: `ResumeTests`). |
 | Q49 | P | Detection of Windows/WebView2/Node/npm/Git/Notepad++/Claude. With consent, visible winget installation of Node.js LTS and npm installation of Claude Code. Clean VM check pending. |
 | Q50 | V / I | Settings › Storage (Danger zone): selective removal (`DataRemovalTests`); full removal after Exit (native confirmation names the folder), only for a recognized app folder. |
-| Q52 | I | [Navigation](CAPABILITIES.md) waits for release and quiet time. Zero suggests only. Focus and busy guards defer switching. See R2-45. |
+| Q52 | I | [Navigation](07-usage-scheduling.md#navigation-after-completion) waits for release and quiet time. Zero suggests only. Focus and busy guards defer switching. See R2-45. |
 | Q53 | V | This document, capability report and threat model. |
 
 ## Acceptance scenarios
