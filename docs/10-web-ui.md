@@ -13,7 +13,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 | `editor.ts` | `PromptEditor` (see [09](09-drafts-editor.md)) and the shared `modal()` helper. Images: paste (Ctrl+V), drop or 📎 → `attach.add` → thumbnails above the box; `submit` carries their ids (`attachments`); an image-only message is sent as "Here is an image.". `insert`/`quote`/`selectAll` serve the copy menu. |
 | `copy.ts` | [Clipboard](#clipboard) |
 | `dialogs.ts` | [Dialogs and setup](#dialogs-and-setup) |
-| `diffpage.ts` | [Diff windows](#diff-windows) |
+| `diffpage.ts` | [Diff windows](06-history-and-diff.md#diff-windows) |
 | `styles.css` | Theme variables (dark slate, light "regular", high contrast), reduced motion, all components. |
 
 ## Shell
@@ -89,17 +89,12 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 ### Settings navigation
 
-- General, Usage, Appearance, Storage, Components and Accounts remember the last section, size and position within the main window across launches. Drag the title bar or focus the title and use the arrow keys (Shift moves farther). Double-click the title bar or press Home on the title to recenter. The dialog stays inside the available area when the window shrinks. Keyboard shortcuts opens from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
+- General, Usage, Appearance, Storage, Components and Accounts remember the last section, size and position within the main window across launches. Drag the title bar or focus the title and use the arrow keys (Shift moves farther). Double-click the title bar or press Home on the title to recenter. The dialog stays inside the available area when the window shrinks. The host keeps the [layout](BRIDGE.md#settings-layout) local. Open Keyboard shortcuts from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
 - General includes Show advanced session controls, Default note type (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send message with, Wrap long lines, Text size).
 - A disabled row fades only its control and label; its reason text stays readable.
 - General contains Settings backup (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and Storage ends with the red Danger zone.
 - Components starts with *Updates*: *Check for updates at startup* (`CheckUpdates`, default on; turning it off shows `updatesWaiver` and sends `updates.setAuto` with `acceptRisk`), the waiting updates and *Check now* (`updates.check`). It offers Choose and Find automatically on the Notepad++ row.
 - Help with an ID opens via `infoBtn` (`aria-expanded`). Disabled rows always show help.
-
-## Diff windows
-
-- Diff window page (`diff.html?change=&mission=&line=&exact=&live=`).
-- `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview.
 
 ## Themes and accounts header
 
@@ -183,19 +178,14 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 - Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus).
 - Destructive Settings › Data removal asks in a confirm dialog that names the categories.
 - Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`.
-- **Settings › General › Settings backup › Back up settings** follows the [portable settings contract](05-storage-and-security.md).
+- **Settings › General › Settings backup › Back up settings** follows the [backup and reset rules](05-storage-and-security.md#settings-backup).
 - Settings number boxes (`num()` in `dialogs.ts`) refuse empty input and clamp to their min/max with a toast; `Coordinator.UpdateSettings` clamps again (retention 1–168 h, 5-hour threshold 50–99, weekly 50–99.5, minimum time left 0–5 h, stagger 0–60 s, starts at once 1–10, auto-switch 0–120 s, editor font 10–28 px).
 - Settings nav buttons carry `aria-current=page`.
 - Settings rows: `check()`, `num()` (label `for` the input, unit and help linked by `aria-describedby`, Reset outside the label) and `select()` (optional `onPick` veto, e.g.
 - Turbo as default asks `turboWaiver` unless the waiver was accepted); dependent rows are disabled (Start minimized needs either automatic launch path. Limit numbers need Pause near usage limits).
 - Esc in a non-empty search box clears it before closing the dialog.
-- Unexpected host exceptions reach the UI only as "Something went wrong.
-- Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
+- For unexpected exceptions, `Bridge.cs` shows “Something went wrong. Details are in the diagnostic log.” Use `OpResult.Fail` for expected failures with a message the user can act on.
 
-### Live changes
-
-Live changes pauses following when an undo preview is requested. The approval uses the reviewed change ID and file hash. Large previews show 400 changed lines at a time with Show more. Switching layouts keeps selected lines for the same version. Narrow windows have a collapsible file list and a More menu.
-
-Settings search includes group headings. General shows the saved settings path and an Open folder button. Setup keeps focus during updates. Handover notes ask before discarding edits. Single-choice questions select Other when typing. Live changes opens the newest edit and offers Retry when history cannot load. Undo checkboxes name the operation and line number.
+Settings search includes group headings. General shows the saved settings path and an Open folder button. Setup keeps focus during updates. Handover notes ask before discarding edits. Single-choice questions select Other when typing.
 
 Settings uses one resizable dialog. Numeric fields commit on Enter or blur and revert on Escape. Search keeps the current query after dependency changes. General includes external session discovery. Storage validates exact folder names and reports capture limits. Components groups technical checks under Diagnostics and can restore skipped notifications. Project release requires review of the current impact.

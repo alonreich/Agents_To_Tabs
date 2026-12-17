@@ -5,6 +5,8 @@ Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
 
+- Clarified how to restore settings, retry update checks and review what happens before releasing a project.
+
 - Drag Settings by its title bar. It remembers where you left it when you reopen the app.
 
 - Settings now explains startup and usage choices, previews imports and shows when changes fail to save.

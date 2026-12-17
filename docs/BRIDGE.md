@@ -39,4 +39,8 @@ Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submi
 
 After settings.export succeeds, settings.openExport accepts the latest opaque export token for this main window. The host opens the folder it recorded during export. The renderer cannot supply a path.
 
-The main window saves local dialog preferences through settings.layout (section, width, height and optional left and top in viewport pixels) and checks Windows startup with settings.startup. settings.resetGroup resets one supported section after confirmation. updates.restore removes a version skip and checks again. Project release requires a native impact preview and matching Coordinator state. Diff theme snapshots include amberWorkspace.
+The main window checks startup registration with `settings.startup`. See [reset scope](05-storage-and-security.md#settings-resets) and [update retries](11-desktop-host.md#updateprobecs). Project release requires a native impact preview and matching Coordinator state. Diff theme snapshots include amberWorkspace.
+
+## Settings layout
+
+`settings.layout` stores section, width, height and optional left and top in viewport pixels. The host returns `settingsLayout` in the snapshot. A missing coordinate pair uses the default placement. Dragging and closing save the layout locally. Reopening clamps the dialog to the available space. See [movement and recentering](10-web-ui.md#settings-navigation).

@@ -22,7 +22,7 @@ Core paths below are relative to `src/AgentsToTabs.Core`. The WPF host is `src/A
 | Readiness, paths, grants, permission modes, security review | [Policy](04-hooks-and-permissions.md), [threat model](THREAT-MODEL.md), [storage](05-storage-and-security.md) | Ipc/HookServer.cs, Domain |
 | Usage, billing, thresholds and resets | [Usage](07-usage-scheduling.md), [queue](02-coordinator.md) | Domain, Coordinator.Queue.cs |
 | Data location, encryption, schema, settings export and removal | [Storage](05-storage-and-security.md), [settings](10-web-ui.md) | Storage, Coordinator.Data.cs |
-| File history, diffs, restore, retention | [History](06-history-and-diff.md), [storage](05-storage-and-security.md) | History, Diff |
+| File history, diffs, restore, retention | [History](06-history-and-diff.md), [diff controls](06-history-and-diff.md#diff-windows), [storage](05-storage-and-security.md) | History, Diff |
 | Handover, transfer, reclaim | [Ownership](08-handover-ownership.md), [holds](02-coordinator.md) | Handover, Coordinator.Ownership.cs |
 | Accounts, login, keys, switching | [Accounts](08-handover-ownership.md), [launch](03-terminal-and-launch.md), [bridge](BRIDGE.md) | Coordinator.Workspace.cs, dialogs.ts |
 | Drafts, send keys, images, Notepad++ | [Editor](09-drafts-editor.md), [UI](10-web-ui.md) | editor.ts, Coordinator.Drafts.cs, Coordinator.Attachments.cs |
@@ -32,4 +32,4 @@ Core paths below are relative to `src/AgentsToTabs.Core`. The WPF host is `src/A
 | Failed sign-in, interrupted sends, restores, transfers, DB or uninstall | [Recovery](RECOVERY.md) | Match the symptom first |
 | Build, tests and per-user MSI | [Build](12-build-test-install.md), [runner](../tests/README.md) | build, installer, test, tests |
 | CI, official signing and publication | [Release](RELEASE.md) | build/official.mjs |
-| Coverage, pending checks and original requirements | [Capabilities](CAPABILITIES.md), [Q/A IDs](TRACEABILITY.md), [design](../01-Design-Plan.md) | Search by decision or acceptance ID |
+| Coverage, pending checks and original requirements | [Capabilities](CAPABILITIES.md), [Q/A IDs](TRACEABILITY.md), [evidence](VERIFICATION.md), [design](../01-Design-Plan.md) | Search by decision or acceptance ID |

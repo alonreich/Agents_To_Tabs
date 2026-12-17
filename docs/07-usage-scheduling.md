@@ -27,15 +27,18 @@ At startup the Coordinator restores unexpired readings for the same verified pro
 ## Identity and removal
 
 - `VerifyAccountLocked` compares the signed-in principal with `Account.ConfirmedPrincipal`. A change adds a `billing` hold, drops usage figures, bumps `IdentityRevision` and records `PreviousEmail`; signing back into the confirmed identity releases it. `ConfirmBilling(accountId, revision)` refuses a stale revision.
-- `PlanRemoval` lists running workers, unknown deliveries, queued prompts, drafts, owned projects, unfinished transfers and blockers. `ReleaseProject` (owner only, nothing running, no transfer) clears ownership and grants, archives the account's sessions there and cancels their queue. `RemoveAccount` refuses while any blocker remains, then archives sessions, cancels queued prompts and deletes the account in one transaction; project files are never touched.
 - Readings older than 5 min are stale: existing holds are kept, nothing new is decided.
 - `AnswerUsage(continue|handover, autoResume)`; with auto-resume off, missions get `manual-pause` when the hold clears.
 
+### Account removal
+
+- `PlanRemoval` lists running workers, unknown deliveries, queued prompts, drafts, owned projects, unfinished transfers and blockers. `ReleaseProject` (owner only, nothing running, no transfer) clears ownership and grants, archives the account's sessions there and cancels their queue. `RemoveAccount` refuses while any blocker remains, then archives sessions, cancels queued prompts and deletes the account in one transaction; project files are never touched.
+
 ## Scheduler
 
-`Order`: drop missions with holds or not ready → priority (Critical, Normal, Low) → FIFO by waiting time → mission id. Anti-starvation moves the oldest Low item first after `StarvationLimit` (10 min) or after several higher starts. `Plan`: one start per project per round, at most `MaxConcurrentStarts` (minus resource pressure), staggered by `Stagger` (`StaggerSeconds`, 3 s).
+`Order`: exclude missions that are not ready or have [blocking holds](02-coordinator.md#holds) → priority (Critical, Normal, Low) → FIFO by waiting time → mission id. Anti-starvation moves the oldest Low item first after `StarvationLimit` (10 min) or after several higher starts. `Plan`: one start per project per round, at most `MaxConcurrentStarts` (minus resource pressure), staggered by `Stagger` (`StaggerSeconds`, 3 s).
 
-Stopped missions with approved work and no holds are started by `Tick` → `AutoStart` (a background tab is opened if none exists), at most `MaxConcurrentStarts` minus runs still opening. A failed start retries after 2 and 4 minutes (`AutoStartBackoff`), then the mission gets a `manual-pause` hold and a notice with **Retry** (`RetryStart`).
+Stopped missions with approved work and no [blocking holds](02-coordinator.md#holds) are started by `Tick` → `AutoStart` (a background tab is opened if none exists), at most `MaxConcurrentStarts` minus runs still opening. A failed start retries after 2 and 4 minutes (`AutoStartBackoff`), then the mission gets a `manual-pause` hold and a notice with **Retry** (`RetryStart`).
 
 ## Dependencies (Wait for tab)
 

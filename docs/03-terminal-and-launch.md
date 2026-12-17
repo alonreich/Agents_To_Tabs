@@ -31,6 +31,12 @@ Read thread → 4 MB ring buffer with sequence numbers (`Snapshot`, `Since`) →
 
 `FindAll` checks npm global prefixes and parses the `claude.cmd` shim to the real `claude.exe`; native installs are labeled non-npm. `Probe` runs `--version`; `Best` picks the newest npm install or the user's explicit choice (`AppSettings.ClaudePath`). `Capabilities(version)` builds the capability matrix shown in Settings › Components.
 
+### Claude readiness
+
+Use Settings › Components to check the installed version. A missing, outdated or unverified executable blocks **Start working**. Choose a working installation and retry. A native installation can run without Node.js or npm. If a saved executable disappears, check the active selection and choose an available executable before retrying.
+
+Project Mode requires the blocking PreToolUse hook capability (Claude Code 2.1.295 or later). AGENTS.md loading evidence requires 2.1.346 or later. These are feature thresholds. See [tested versions and capabilities](CAPABILITIES.md#validation-gates) and [setup recovery](RECOVERY.md).
+
 ## Launch (`LaunchBuilder.cs`)
 
 - Args: `--session-id <id>` (new) or `--resume <id>`, `--settings <private file>`, `--permission-mode manual|bypassPermissions`, `--add-dir` for folder grants.
