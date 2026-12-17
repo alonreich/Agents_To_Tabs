@@ -17,20 +17,19 @@ Source roots used below — **Core** `src/AgentsToTabs.Core`, **Coordinator** `s
 
 | Task | Read | Start in |
 |---|---|---|
-| State, queue, Stop & Edit, retries, priorities, dependencies | [Coordinator](02-coordinator.md), [scheduling](07-usage-scheduling.md) | `Coordinator/`, `Core/Domain` |
-| Launch, discovery, profiles, chat replay, questions, process stop | [Launch](03-terminal-and-launch.md), [hooks](04-hooks-and-permissions.md), [UI](10-web-ui.md) | `Core/Claude`, `Core/Terminal`, `Web/chat.ts` |
-| Readiness, paths, grants, permission modes, security review | [Policy](04-hooks-and-permissions.md), [threat model](THREAT-MODEL.md), [storage](05-storage-and-security.md) | `Hook/Program.cs`, `Core/Ipc/HookServer.cs`, `Core/Domain` |
-| Usage, billing, thresholds and resets | [Usage](07-usage-scheduling.md), [queue](02-coordinator.md) | `Core/Domain`, `Coordinator/Coordinator.Queue.cs` |
-| Data location, encryption, schema, settings export and removal | [Storage](05-storage-and-security.md), [settings](UI-SETTINGS.md#settings-navigation) | `Core/Storage`, `Coordinator/Coordinator.Data.cs` |
-| File history, diffs, restore, retention | [History](06-history-and-diff.md), [storage](05-storage-and-security.md) | `Core/History`, `Core/Diff` |
-| Handover, transfer, reclaim | [Ownership](08-handover-ownership.md), [holds](02-coordinator.md) | `Core/Handover`, `Coordinator/Coordinator.Ownership.cs` |
-| Accounts, login, keys, switching, removal | [Controls](UI-SETTINGS.md#accounts), [accounts](08-handover-ownership.md), [launch](03-terminal-and-launch.md), [bridge](BRIDGE.md) | `Coordinator/Coordinator.Workspace.cs`, `Web/dialogs.ts` |
-| Drafts, send keys, images, Notepad++ | [Editor](09-drafts-editor.md), [UI](10-web-ui.md) | `Web/editor.ts`, `Coordinator/Coordinator.Drafts.cs`, `Coordinator/Coordinator.Attachments.cs` |
-| Onboarding, settings and validation | [Settings UI](UI-SETTINGS.md) | `Web/dialogs.ts`, `App/Bridge.cs` |
-| Layout, shortcuts, gallery, notifications | [UI](10-web-ui.md), [host](11-desktop-host.md) | `Web/`, `App/Attention.cs` |
-| New actions and window access | [UI](10-web-ui.md), [contract](BRIDGE.md), [coordinator](02-coordinator.md) | `Web/bridge.ts`, `App/Bridge.cs`, `Core/Domain/RequestSchema.cs` |
-| Voice, tray, startup, windows, exit | [Desktop host](11-desktop-host.md), [restart](02-coordinator.md#restart-recovery) | `App/App.xaml.cs`, `App/MainWindow.xaml.cs`, `App/Tray.cs`, `App/MemoRecorder.cs` |
+| State, queue, Stop & Edit, retries, priorities, dependencies | [Coordinator](02-coordinator.md), [scheduling](07-usage-scheduling.md) | Coordinator, Domain |
+| Launch, discovery, profiles, chat replay, questions, process stop | [Launch](03-terminal-and-launch.md), [hooks](04-hooks-and-permissions.md), [UI](10-web-ui.md) | Claude, Terminal, chat.ts |
+| Readiness, paths, grants, permission modes, security review | [Policy](04-hooks-and-permissions.md), [threat model](THREAT-MODEL.md), [storage](05-storage-and-security.md) | Ipc/HookServer.cs, Domain |
+| Usage, billing, thresholds and resets | [Usage](07-usage-scheduling.md), [queue](02-coordinator.md) | Domain, Coordinator.Queue.cs |
+| Data location, encryption, schema, settings export and removal | [Storage](05-storage-and-security.md), [settings](10-web-ui.md) | Storage, Coordinator.Data.cs |
+| File history, diffs, restore, retention | [History](06-history-and-diff.md), [diff controls](06-history-and-diff.md#diff-windows), [storage](05-storage-and-security.md) | History, Diff |
+| Handover, transfer, reclaim | [Ownership](08-handover-ownership.md), [holds](02-coordinator.md) | Handover, Coordinator.Ownership.cs |
+| Accounts, login, keys, switching | [Accounts](08-handover-ownership.md), [launch](03-terminal-and-launch.md), [bridge](BRIDGE.md) | Coordinator.Workspace.cs, dialogs.ts |
+| Drafts, send keys, images, Notepad++ | [Editor](09-drafts-editor.md), [UI](10-web-ui.md) | editor.ts, Coordinator.Drafts.cs, Coordinator.Attachments.cs |
+| Layout, shortcuts, gallery, notifications | [UI](10-web-ui.md), [host](11-desktop-host.md) | web/src, Attention.cs |
+| New actions and window access | [UI](10-web-ui.md), [contract](BRIDGE.md), [coordinator](02-coordinator.md) | bridge.ts, Bridge.cs, Domain/RequestSchema.cs |
+| Voice, tray, startup, windows, exit | [Desktop host](11-desktop-host.md), [restart](02-coordinator.md#restart-recovery) | App.xaml.cs, MainWindow.xaml.cs, Tray.cs, MemoRecorder.cs |
 | Failed sign-in, interrupted sends, restores, transfers, DB or uninstall | [Recovery](RECOVERY.md) | Match the symptom first |
 | Build, tests and per-user MSI | [Build](12-build-test-install.md), [runner](../tests/README.md) | build, installer, test, tests |
 | CI, official signing and publication | [Release](RELEASE.md) | build/official.mjs |
-| Coverage, pending checks and original requirements | [Capabilities](CAPABILITIES.md), [Q/A IDs](TRACEABILITY.md), [design](../01-Design-Plan.md) | Search by decision or acceptance ID |
+| Coverage, pending checks and original requirements | [Capabilities](CAPABILITIES.md), [Q/A IDs](TRACEABILITY.md), [evidence](VERIFICATION.md), [design](../01-Design-Plan.md) | Search by decision or acceptance ID |

@@ -58,19 +58,29 @@ public static partial class UpdateCheck
     public static bool IsSkipped(IReadOnlyDictionary<string, string> skipped, string component, string latest) =>
         skipped.TryGetValue(component, out var s) && !IsNewer(latest, s);
 
-    public static async Task<List<UpdateItem>> FindAsync(InstalledVersions installed, Func<string, Task<string?>> fetch, IReadOnlyDictionary<string, string> skipped)
+    public static async Task<List<UpdateItem>> FindAsync(InstalledVersions installed, Func<string, Task<string?>> fetch, IReadOnlyDictionary<string, string> skipped, List<string>? failures = null)
     {
         var found = new List<UpdateItem>();
         async Task<string?> Get(string url) { try { return await fetch(url); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { return null; } }
-        string? Safe(Func<string?> f) { try { return f(); } catch (JsonException) { return null; } }
-        if (installed.Claude is { } claude && await Get(ClaudeLatestUrl) is { } cj && Safe(() => NpmLatest(cj)) is { } cl && IsNewer(cl, claude))
+        async Task<string?> Latest(string name, string url, Func<string, string?> parse)
+        {
+            try
+            {
+                if (await Get(url) is { } body && parse(body) is { } version && Parse(version) != null) return version;
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or OverflowException) { }
+            failures?.Add(name);
+            return null;
+        }
+        if (installed.Claude is null && installed.Node is null && installed.Npm is null) failures?.Add("installed versions");
+        if (installed.Claude is { } claude && await Latest("Claude Code", ClaudeLatestUrl, NpmLatest) is { } cl && IsNewer(cl, claude))
             found.Add(new("claude", "Claude Code", Clean(claude), Clean(cl),
                 installed.ClaudeIsNpm ? ClaudeRepair.NpmInstallCommand : "claude update",
                 "Sessions you start after the update use the new version."));
-        if (installed.Node is { } node && await Get(NodeIndexUrl) is { } nj && Safe(() => LatestNodeLts(nj, node)) is { } nl && IsNewer(nl, node))
+        if (installed.Node is { } node && await Latest("Node.js", NodeIndexUrl, json => LatestNodeLts(json, node)) is { } nl && IsNewer(nl, node))
             found.Add(new("node", "Node.js", Clean(node), Clean(nl), "winget upgrade --id OpenJS.NodeJS.LTS --exact --source winget",
                 "Needed for the npm version of Claude Code. Restart the app after the update."));
-        if (installed.Npm is { } npm && await Get(NpmLatestUrl) is { } pj && Safe(() => NpmLatest(pj)) is { } pl && IsNewer(pl, npm))
+        if (installed.Npm is { } npm && await Latest("npm", NpmLatestUrl, NpmLatest) is { } pl && IsNewer(pl, npm))
             found.Add(new("npm", "npm", Clean(npm), Clean(pl), "npm install -g npm@latest", "Installs and updates the npm version of Claude Code."));
         return found.Where(u => !IsSkipped(skipped, u.Component, u.Latest)).ToList();
     }

@@ -15,6 +15,10 @@ One capture per owned project while any session runs in it.
 
 `Coordinator.Attribute` matches an observed change with recent `WriteEvidence` from PreToolUse/PostToolUse of the same project. Write intent (`FileReservation.Started`, set at PreToolUse) is kept apart from the outcome (`WriteEvidence` after a successful PostToolUse, with the after-hash). Kinds: `confirmed` (one session's successful tool wrote exactly this content, observed at or after its intent), `possible` (timing only, or several sessions wrote the same content), `external` (no session of the app was running in the project), `unknown` (scan, author unknown), `gap` (not recorded). `ConfirmRecent` upgrades only changes observed after the intent. Only `confirmed` changes enter prompt/session undo (`ForSet`). Changes with a stale owner generation are rejected (`OnChangeRecorded`).
 
+## Restore locking
+
+Restores (single change, prompt set, checkpoint) go through `Coordinator.Restore.cs`: they refuse while a live session holds a write reservation on a target file and lock the files (`RestoreLocks`) so agent writes to them are denied until the restore ends.
+
 ## HistoryStore
 
 `Insert`, `Get`, `ForMission` (limit `-1` = all), `ForProject`, `Page(mission|project, before, after, limit)` (stable id cursor; bridge `changes` returns `{ items, more }`, the Changes panel keeps loaded pages, pulls newer entries with `after` and older ones with `before`), `FileVersions` (Earlier/Later navigation), `DiffFor` (before/after text from blobs + `LineDiff`), `MarkReviewed`.
@@ -26,6 +30,17 @@ One capture per owned project while any session runs in it.
 ## Diff (`LineDiff.cs`, `Merge3.cs`)
 
 Myers O(ND) with compact per-d snapshots; `MaxEditDistance` 4000 and `MaxLines` 200k, beyond which a whole-block diff with a `Reason` is returned. Intraline emphasis for replaced lines. `ToHunks(context)` groups changes (context 0 = one hunk per changed run, used for "Revert this block"). `Merge3.Merge` is diff3 with explicit conflicts; `Revert` is the inverse patch.
+
+## Diff windows
+
+A conversation file link resolves against recorded changes. `Bridge.ResolveFileLink` reports missing or ambiguous matches, offers a version choice or opens one change with `exact=0`. That flag labels an inferred version. The same `DiffWindow` and undo controls apply as for a change opened directly.
+
+Opening a link writes nothing. Undo requires preview and explicit approval. The [bridge](BRIDGE.md#window-scope) checks the change account and uses the bound mission and view for control checks. A mirror cannot apply changes. Without a bound view, a run with leased views requires opening the session tab. The Coordinator rechecks the reviewed hash and [restore locks](#restore-locking).
+
+- Diff window page (`diff.html?change=&mission=&line=&exact=&live=`).
+- `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview.
+
+Live changes pauses following when an undo preview is requested. The approval uses the reviewed change ID and file hash. Large previews show 400 changed lines at a time with Show more. Switching layouts keeps selected lines for the same version. Narrow windows have a collapsible file list and a More menu. Live changes opens the newest edit and offers Retry when history cannot load. Undo checkboxes name the operation and line number.
 
 ## Retention (`Retention.cs`)
 

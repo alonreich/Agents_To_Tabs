@@ -52,13 +52,22 @@ Claude runs with `--permission-prompt-tool stdio`, so every question it would as
 ## HookPolicy rules (summary)
 
 - Read tools: path must be inside project, read grants or runtime roots. Write tools: inside project or write grants.
-- Shell (Bash/PowerShell): deny elevation markers and system mutators (reg, setx, netsh, schtasks, icacls, …); absolute/`..` paths must be inside readable roots; redirection targets inside writable roots; `cd` outside denied; Git-only compound commands allowed with `IsGit`; URLs must be trusted download hosts and no upload flags; network commands without a verifiable URL denied.
-- WebFetch: trusted hosts only. MCP tools: require a `command` grant `mcp:<server>`. Unknown tools: denied in Project.
+- Shell (Bash/PowerShell): deny elevation markers and system mutators (reg, setx, netsh, schtasks, icacls, …); absolute/`..` paths must be inside readable roots; redirection targets inside writable roots; `cd` outside denied; check each segment of Git-only commands with `CheckGit`. See [network access](#network-access).
+- WebFetch checks download access. MCP tools: require a `command` grant `mcp:<server>`. Unknown tools: denied in Project.
 - `PathPolicy.Check`: normalizes, resolves the final path through junctions/symlinks (`GetFinalPathNameByHandle`), denies device paths, alternate data streams and UNC, and prevents prefix-sibling escapes.
+
+## Network access
+
+In Project Mode, `HookPolicy.DecideShell` checks each detected URL. A built-in trusted host or a matching network grant allows downloads. A host grant includes its subdomains. Send (`send` or legacy `upload`) also allows downloads. Download alone never grants permission to send.
+
+- The shell check treats upload flags, form data and POST, PUT or PATCH options as sends. Each destination needs Send access. Sending with redirect-following options is denied even with a grant. Recognized network commands without a verifiable URL are denied.
+- For Git-only commands, fetching from a configured named remote is allowed. Explicit URLs need download approval. A push needs Send access for the host or the exact canonical repository, even for a configured remote. Unidentified destinations and changes to Git remotes are refused.
+
+These checks use command heuristics. Restricted Mode leaves shell decisions to Claude's permission flow. Turbo bypasses these policy decisions.
 
 ## Grants UI
 
-Per project: tab › More › *Project access…* (`openGrants` in `dialogs.ts`) → bridge `grants.add` / `grants.revoke` → `Coordinator.AddGrant` / `RevokeGrant`. Kinds: `folder` (read or read/write), `network` (host incl. subdomains, `download` or `send`), `command` `mcp:<server>`. Scopes, all resolved by `Domain/GrantLifetime.cs` for launch, hooks, display and pruning: `once` (network or command only; consumed by the first tool use it authorizes, bound to that `tool_use_id`; a retry of the same id is allowed, any other action is not), `session` (bound to the Claude Code processes running when granted, or the next one started; ends when they exit; never added to another process's `--add-dir`), `tomorrow` (ends at the next local midnight, stored as a UTC instant, DST-safe), `persistent`. Old timed grants become `timed` and keep their stored expiry. Expired grants are removed on every tick, run exit and launch. Restores (single change, prompt set, checkpoint) go through `Coordinator.Restore.cs`: they refuse while a live session holds a write reservation on a target file and lock the files (`RestoreLocks`) so agent writes to them are denied until the restore ends. A denied action's notice links to the dialog (`grants:<projectId>`).
+Per project: tab › More › *Project access…* (`openGrants` in `dialogs.ts`) → bridge `grants.add` / `grants.revoke` → `Coordinator.AddGrant` / `RevokeGrant`. Kinds: `folder` (read or read/write), `network` (host incl. subdomains, `download` or `send`), `command` `mcp:<server>`. Scopes, all resolved by `Domain/GrantLifetime.cs` for launch, hooks, display and pruning: `once` (network or command only; consumed by the first tool use it authorizes, bound to that `tool_use_id`; a retry of the same id is allowed, any other action is not), `session` (bound to the Claude Code processes running when granted, or the next one started; ends when they exit; never added to another process's `--add-dir`), `tomorrow` (ends at the next local midnight, stored as a UTC instant, DST-safe), `persistent`. Old timed grants become `timed` and keep their stored expiry. Expired grants are removed on every tick, run exit and launch. See [restore locking](06-history-and-diff.md#restore-locking). A denied action's notice links to the dialog (`grants:<projectId>`).
 
 ## Changing policy
 

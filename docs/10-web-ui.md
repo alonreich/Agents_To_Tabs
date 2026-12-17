@@ -12,8 +12,8 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 | `chat.ts` | [Conversation](#conversation) |
 | `editor.ts` | `PromptEditor` (see [09](09-drafts-editor.md)) and the shared `modal()` helper. Images: paste (Ctrl+V), drop or 📎 → `attach.add` → thumbnails above the box; `submit` carries their ids (`attachments`); an image-only message is sent as "Here is an image.". `insert`/`quote`/`selectAll` serve the copy menu. |
 | `copy.ts` | [Clipboard](#clipboard) |
-| `dialogs.ts` | [Settings and onboarding](UI-SETTINGS.md), [sessions](#sessions), [handover and transfer](08-handover-ownership.md) |
-| `diffpage.ts` | [Diff windows](#diff-windows) |
+| `dialogs.ts` | [Dialogs and setup](#dialogs-and-setup) |
+| `diffpage.ts` | [Diff windows](06-history-and-diff.md#diff-windows) |
 | `styles.css` | Theme variables (dark slate, light "regular", high contrast), reduced motion, all components. |
 
 ## Shell
@@ -26,9 +26,9 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - Loads the transcript (`history`), replays the run's JSON lines (`snapshot`, then `out` by sequence, `since` on gaps; UTF-8 split safe), and renders user bubbles, assistant Markdown (built from DOM nodes, never `innerHTML`), thinking, tool cards with their results and edit diffs, todo lists, dividers (restart, summarized, not kept) and a working indicator.
 - Tool cards (`details.tool`) open by default and show the command, files and result as they arrive; the small *▾ Collapse all* / *▸ Expand all* button at the top right of the conversation (`.chat-tools-toggle`, hidden without tool cards) closes or opens all of them and is remembered in `localStorage` (`att.toolsOpen`).
 - Images inside a tool result (base64 png/jpeg/gif/webp) become thumbnails in a gallery (`.shots`) in the order they arrived; consecutive image tools share one gallery. Each has a one-line caption from `shotCaption` (*Read · file*, *Snapshot · name* for screenshot/capture tools). A click opens the image in a `modal` (`.shot-view`) while the conversation keeps updating; a tool card whose result is only images is hidden.
-- The view follows new output while the reader is at the bottom. Scrolling up stops following and adds `.chat.away`, which shows three small fading ↓ buttons spread across the bottom (`.chat-jump`, only the middle one is in the Tab order); a button or Ctrl+End in the conversation jumps to the end and resumes following.
+- The view follows new output while the reader is at the bottom. Scrolling up stops following and adds `.chat.away`, which shows one centered ↓ button with keyboard focus. The button or Ctrl+End in the conversation jumps to the end and resumes following.
 - A `prompt_suggestion` line (Claude Code's predicted next prompt) is passed to the composer as ghost text; see [the editor](09-drafts-editor.md).
-- Text areas use amber text `rgb(255,190,27)` on `rgb(35,35,35)` in dark and light themes: the conversation column (`.pane-body > .left`, including the composer) and the diff view (`.diff`) redefine the theme variables locally. High contrast keeps its own colors.
+- With Amber workspace enabled, text areas use amber text `rgb(255,190,27)` on `rgb(35,35,35)` in dark and light themes: the conversation column (`.pane-body > .left`, including the composer) and the diff view (`.diff`) redefine the theme variables locally. High contrast keeps its own colors.
 - Permission and question cards are enabled only when the host's `askId` matches and the view controls the session; answers go to `answer`. The hold's *Show* calls `ChatView.focusAsk()`, which focuses the open card's Allow/Answer button.
 - The conversation list is `role=log` with `aria-live=off`; when a turn ends `onReply` announces "Claude replied: <first sentence>" once through the lasting status region. Messages use `content-visibility: auto`.
 - File paths in code become links → `resolveFileLink`.
@@ -45,12 +45,13 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 ### Tab attention and notes
 
 - Tabs show the session name over the folder, or over a state word (*Needs you*, *Working*, *Paused*, *Done*, `TAB_WORD`) when not idle; a tab that needs you is tinted, the header shows *N need(s) you* (`need-chip`, cycles through those tabs) and the UI sends `attention` (`needs` when the count grows, `clear` at zero) so the host flashes the taskbar.
-- Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *My session notes* (`noteKind`, default `audio`; `text` brings back *+ Note*).
-- In audio mode the title row shows *🎙 Memo* (records at once, `startMemo`; a red *● 0:05 · Save* chip with ✕, auto-save at 2 min, Esc throws it away only after an open dialog, the notifications drawer and the Changes panel have been closed, and only when no field, list, menu or Copy bar owns Esc (`escOwnedByControl`); it never stops Claude), then *▶ Memo 0:24* (`playMemo`; *■ Stop* while playing) with a ▾ menu (*Play memo*, *Re-record memo*, *Delete memo* after a *Delete this memo?* confirm, *Add note…*/*Edit note…*); Ctrl+Shift+N starts/saves (`noteShortcut`); More shows *Record memo* / *Memo ›* and *Add note…*/*Edit note…*. Voice is always "memo", text is always "note".
+- Each session can have a voice memo (`Mission.NoteMemoSeconds`, snapshot `memo {seconds, at}`): Settings › General › *Default note type* (`noteKind`, default `audio`; `text` brings back *+ Note*).
+- In audio mode the title row shows *🎙 Memo* (records at once, `startMemo`; a red *● 0:05 · Save* chip with ✕, auto-save at 2 min, Esc throws it away only when no field, list, menu or Copy bar owns Esc (`escOwnedByControl`), and never stops Claude), then *▶ Memo 0:24* (`playMemo`; *■ Stop* while playing) with a ▾ menu (play, record again, delete after a *Delete this memo?* confirm, write a text note); Ctrl+Shift+N starts/saves (`noteShortcut`); More shows *Record a memo* / *My memo ›* and *Write a text note…*.
 - An idle tab's second line shows the text note, else *🎙 memo 0:24*, else the folder.
 - Returning to a tab after 30 min (`trackReturn`, per-run `lastSeen`) shows a *Where you were* strip for 12 s (note, *Play my memo*, Claude's last line).
-- *Show Live changes and context %* (stored as `simpleMode`, inverted; default off) adds Live changes and the context %. The title row has no mode button in either view: *Permission mode ›* is in More, and `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button.
-- Each session also has a one-line text note for the user (`Mission.UserNote`, ≤280 chars, newlines folded; request `note`): a dashed chip at the right of the title row, left of *Changes* (*+ Note* when empty), in text mode Ctrl+Shift+N or More › Add note… opens an inline editor (`openNoteEditor`; Enter saves, Esc cancels, blur saves; `renderTitle` skips the title row while it is open so state pushes do not wipe it); 🎤 calls `dictate` (Windows voice typing) and keeps the editor open on blur for 2 minutes; the note is in the tab tooltip, Sessions rows (`userNote`, also searchable) and the start screen.
+- *Show advanced session controls* (off by default, inverse of `simpleMode`) shows Live changes and the context %. The title row has no mode button in either view: *Permission mode ›* is in More, and `/permissions` clicks an invisible `mode-cmd` target that opens the same choices at the More button.
+- Restoring a removed session of another account switches accounts (`accounts.switch`) before `reopenMission`.
+- Each session also has a one-line text note for the user (`Mission.UserNote`, ≤280 chars, newlines folded; request `note`): a dashed chip at the right of the title row, left of *Changes* (*+ Note* when empty), in text mode Ctrl+Shift+N or More › Add a note opens an inline editor (`openNoteEditor`; Enter saves, Esc cancels, blur saves; `renderTitle` skips the title row while it is open so state pushes do not wipe it); 🎤 calls `dictate` (Windows voice typing) and keeps the editor open on blur for 2 minutes; the note is in the tab tooltip, Sessions rows (`userNote`, also searchable) and the start screen.
 
 ### Panels and queues
 
@@ -74,12 +75,30 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - App-wide copy and paste (WebView2 default menus are off): right-click menu (Cut/Copy/Paste/Select all in fields and the message box; Copy, Quote in message, Paste into message box, Copy this message, Copy code, Copy path, Copy whole conversation elsewhere), a Copy / Quote bar over selected text, Ctrl+Shift+C, per-message copy buttons.
 - Clipboard goes through the host (`clipboard.write`, `clipboard.read`, `clipboard.readImage`).
 
-## Diff windows
+## Dialogs and setup
 
-- Diff window page (`diff.html?change=&mission=&line=&exact=&live=`).
-- `live=1` is the Live changes window (F12, Ctrl+Shift+I or the tab's Live changes button; F12 again closes it): a list of the session's changes that grows as `change` messages arrive and follows the newest unless the user picks one: unified/side-by-side, Earlier/Later, session file list, mark reviewed, revert block / undo change with preview.
+`dialogs.ts` handles onboarding, the Turbo and update-check risk waivers (`riskWaiver`: a list of risks, an agree box that enables the red accept button), handover and transfer. In Sessions, **Choose project folder…** opens the folder picker with the remembered mode and Normal priority and never shows a Turbo popup. Up and Down visit every filtered result. Opening a session blocks duplicate requests until the host replies. The tab strip also offers New session here beside the folder picker. Opening another account’s session asks before switching and keeps its allowance. Transfer moves work.
 
-## Themes and sessions
+### Accounts
+
+- Cards show the name, current selection, sign-in status and action, billing source, usage and account actions. *Use … now* switches accounts. Rename inline with `aliasEditor` → `accounts.rename`.
+- Add account follows Choose → Name and key check → Sign in where applicable. It suggests names and offers Paste and a Console link for keys. See [creation and switch retries](08-handover-ownership.md).
+- `openSignIn` provides numbered steps, three radio choices, status, **Open the sign-in page again**, a code box after start and a collapsed **Messages from Claude Code** log.
+- API accounts use Replace key → `accounts.setKey`. `revealButton` toggles key visibility.
+
+### Settings navigation
+
+- General, Usage, Appearance, Storage, Components and Accounts remember the last section, size and position within the main window across launches. Drag the title bar or focus the title and use the arrow keys (Shift moves farther). Double-click the title bar or press Home on the title to recenter. The dialog stays inside the available area when the window shrinks. The host keeps the [layout](BRIDGE.md#settings-layout) local. Open Keyboard shortcuts from the sidebar. History and Data alias Storage. Search filters across sections. `show()` preserves scroll and focus.
+- General includes Show advanced session controls, Default note type (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send message with, Wrap long lines, Text size).
+- A disabled row fades only its control and label; its reason text stays readable.
+- General contains Settings backup (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and Storage ends with the red Danger zone.
+- Components starts with *Updates*: *Check for updates at startup* (`CheckUpdates`, default on; turning it off shows `updatesWaiver` and sends `updates.setAuto` with `acceptRisk`), the waiting updates and *Check now* (`updates.check`). It offers Choose and Find automatically on the Notepad++ row.
+- Help with an ID opens via `infoBtn` (`aria-expanded`). Disabled rows always show help.
+- *Never record these folders* takes folder names or paths inside the project (`src/generated`); drive paths, wildcards and `..` are refused (`Coordinator.ValidFolders`, `ChangeCapture.NormalizeExclude`).
+- Removing a subscription account shows *Also sign out and delete its saved sign-in* (ticked) and sends `removeCredentials`; the host deletes only `profiles/<account id>`.
+- A broken Claude Code install shows **Repair Claude Code** in Components and in setup (`components.repairClaude`).
+
+## Themes and accounts header
 
 - Palette: slate surfaces from Free Video Studio, but flat: solid buttons (`--btn`, `--primary`, `--danger`, `--okbtn`), no gradients or glow, softened text (`--fg` dark `#d5dde7`, light `#1e293b`). Compact header (~38 px) and a Chrome-style tab strip (`--tabbar`; active tab = `--tab-active`, merges with the title row; separators between inactive tabs; a per-project color bar from `projColor()`).
 - The conversation uses the app's own theme tokens, so it follows dark, light and high contrast with the rest of the app; the composer and the conversation use the full width while no side panel is open; when the Changes panel or the notifications drawer is open they narrow to one 880 px reading column. The UI sends `theme` to the host, which colors the native title bar (`WindowTheme.cs`) in a shade that differs from the app header (darker in dark, grey-blue in light, yellow border in high contrast); the header has a top border so the two stay apart.
@@ -95,7 +114,10 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 See [appearance](UI-SETTINGS.md#settings-navigation) and [account switching](UI-SETTINGS.md#accounts).
 
-Project access offers temporary tool access and keeps unfinished entries during grant updates. Failed undo requests offer Retry. Manual merge edits pause automatic choices and require confirmation before replacement. Diff windows follow theme changes and block repeat restore submissions.
+- Theme = Settings › Appearance › Theme (`system` / `dark` / `light` / `contrast`) or the ☀/☾ header button (always shown; it switches to light when dark or high contrast is showing, else to dark, and saves an explicit theme. Select Match Windows in Appearance to follow the system). Add new colors as CSS variables in all three theme blocks.
+- Account switcher (`accountSwitcher`/`openAccMenu` in `main.ts`): shows alias + full signed-in email; the menu (mounted on `<body>` so header re-renders don't close it) lists every account with a color stripe, email and both subscription meters. `accountWho()` and `accountMeters()` in `dialogs.ts` are the shared helpers; Settings › Accounts renders one card per account with email, both percentages, reset times and separate reading ages.
+
+Project access offers temporary tool access and keeps unfinished entries during grant updates. Settings keeps removal controls together in search, with one host confirmation for selected categories. Failed storage, component and undo requests offer Retry. Manual merge edits pause automatic choices and require confirmation before replacement. Diff windows follow theme changes and block repeat restore submissions.
 
 ## Rendering model
 
@@ -129,7 +151,7 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 - The title row's **More ▾** and a tab's right-click menu (`tabMenuItems`) hold New session here, Rename, Add/Edit my note, Model, Permission mode ›, Project access, Save checkpoint, Mark complete (or Reopen), three short second menus (*Order and waiting ›*: priority, wait for another session by name, auto-resume; *Hand over and share ›*: handover, transfer, reclaim; *Advanced ›*: session details, live changes window, rescan, pin, folder, process start/stop, Delete session) and Close tab.
 - Complete is no longer a title-row button; the changes panel head has *Undo changes…* and × only.
 - Title row: state label (plain text with a colored dot; while busy the dot of the label and of the tab is a larger green `#6CC28F` wheel that spins and slowly fades, still under reduced motion; `tabStatus()` gives the tab and the title row the same word, "Starting…" with the readiness sentence as its tooltip until Claude Code confirms the conversation), one split *Stop ▾* button while busy (`stopButton`: Stop, or *Stop and correct my message* = Stop & Edit), the project folder (opens it) and the model (opens the picker) on the left, the session name centered (`.tr-title`, grid from 1000 px), and the memo/note chip first on the right, left of *Changes*. Tabs show no mode badge and no number; Turbo shows as the red edge of the pane.
-- With no tabs, the start screen lists the eight newest sessions of the account with their notes (`fillRecent`, built once per account), a primary *New session* button (folder picker) beside *Resume session* (Sessions), and three short tips (the note tip follows the note setting; the screen is rebuilt when it changes).
+- With no tabs, the start screen lists the eight newest sessions of the account with their notes (`fillRecent`, built once per account), a primary *Choose project folder…* button (folder picker) beside *Resume session* (Sessions), and three short tips (the note tip follows the note setting; the screen is rebuilt when it changes).
 - Messages from other tabs (cards; *Message a tab…* in *Also in this project*, dialog *Message to another tab*, *Send for review*) are never called notes; "note" means only the user's own note. They use normal text; the button says *Put in my message box* for this tab and *Send to <session name>* otherwise. Everywhere in the UI and in host messages another session is named by its title (`Mission.DisplayName()`, *New session* when untitled), never by a tab number.
 - Counts use `plural()` from `dom.ts`, never "(s)".
 - The permission-mode menu shows the plain names Restricted / Project / Turbo with a one-line detail each. The first Turbo pick shows the Turbo risk waiver once (`turboWaiver` → `risk.accept`); the host refuses Turbo (`needsWaiver`) until it is accepted. Picking a mode changes only that session; *Make … the default* in the same menu (or Settings › General) sets the default for new sessions.
@@ -156,9 +178,14 @@ Use the [UI build commands](12-build-test-install.md#commands). Visual check wit
 - Every request result is checked: failures show a `failure` toast, success text only on `ok`.
 - Toasts in both windows come from `showToast`/`autoDismiss` in `dom.ts` (role status/alert, pause on hover/focus).
 - Form fields use `--field-line` (≥3:1) borders; inactive tabs use `--tab-fg`.
-- Unexpected host exceptions reach the UI only as "Something went wrong.
-- Details are in the diagnostic log." (`Bridge.cs`); write user-facing `OpResult.Fail` messages for expected failures.
+- **Settings › General › Settings backup › Back up settings** follows the [backup and reset rules](05-storage-and-security.md#settings-backup).
+- Settings number boxes (`num()` in `dialogs.ts`) refuse empty input and clamp to their min/max with a toast; `Coordinator.UpdateSettings` clamps again (retention 1–168 h, 5-hour threshold 50–99, weekly 50–99.5, minimum time left 0–5 h, stagger 0–60 s, starts at once 1–10, auto-switch 0–120 s, editor font 10–28 px).
+- Settings nav buttons carry `aria-current=page`.
+- Settings rows: `check()`, `num()` (label `for` the input, unit and help linked by `aria-describedby`, Reset outside the label) and `select()` (optional `onPick` veto, e.g.
+- Turbo as default asks `turboWaiver` unless the waiver was accepted); dependent rows are disabled (Start minimized needs either automatic launch path. Limit numbers need Pause near usage limits).
+- Esc in a non-empty search box clears it before closing the dialog.
+- For unexpected exceptions, `Bridge.cs` shows “Something went wrong. Details are in the diagnostic log.” Use `OpResult.Fail` for expected failures with a message the user can act on.
 
-### Live changes
+Settings search includes group headings. General shows the saved settings path and an Open folder button. Setup keeps focus during updates. Handover notes ask before discarding edits. Single-choice questions select Other when typing.
 
-Live changes pauses following when an undo preview is requested. The approval uses the reviewed change ID and file hash. Large previews show 400 changed lines at a time with Show more. Switching layouts keeps selected lines for the same version. Narrow windows have a collapsible file list and a More menu.
+Settings uses one resizable dialog. Numeric fields commit on Enter or blur and revert on Escape. Search keeps the current query after dependency changes. General includes external session discovery. Storage validates exact folder names and reports capture limits. Components groups technical checks under Diagnostics and can restore skipped notifications. Project release requires review of the current impact.

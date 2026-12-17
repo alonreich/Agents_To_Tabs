@@ -785,7 +785,7 @@ function fontTheme(size: number) {
   return EditorView.theme({ "&": { fontSize: `${size}px` }, ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.5" } });
 }
 
-const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+const FOCUSABLE = "summary, button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
 function confirmLeave(onDiscard: () => void) {
   const dlg = modal("Discard your text?", h("div", null,
@@ -815,7 +815,7 @@ export function modal(title: string, body: Node, opts: { wide?: boolean; busy?: 
   const dlg = h("div", { class: "modal-backdrop", onmousedown: (e: MouseEvent) => { if (e.target === dlg) requestClose(true); } }, box);
   dlg.addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
-    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0 && x.checkVisibility());
     if (!items.length) { e.preventDefault(); return; }
     const first = items[0], last = items[items.length - 1];
     if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { last.focus(); e.preventDefault(); }

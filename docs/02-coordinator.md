@@ -13,6 +13,7 @@ Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Mo
 | `Coordinator.Resume.cs` | Exit kinds (`ExitUser`/`ExitWindows`/`ExitRunning`), `LastExitByUser`, `PrepareForSystemShutdown`, `EnqueueContinueLocked`, sleep detection (`CheckForSleepLocked`, `ResumedAfterPauseLocked`), continue after a dropped connection, `Plural`. |
 | `Coordinator.Drafts.cs` | See [09-drafts-editor](09-drafts-editor.md). |
 | `Coordinator.Coordination.cs` | Peer rows/digests, coordination cards (`DeliverCard` resolves the recipient by mission id, reopens or focuses its controller tab without starting it, creates one `incoming-card` review draft and returns `Data.viewId`; archived, moved or foreign-owned recipients mark the card `stale` and keep the edited text), `ResumeExternal`, grants. |
+| `Coordinator.Finder.cs` | `Search` across accounts, including [external sessions and copy-only results](03-terminal-and-launch.md#external-sessions-externalsessionscs). |
 | `Coordinator.Ownership.cs` | See [08-handover-ownership](08-handover-ownership.md). |
 | `Coordinator.Finder.cs` | `finder.search` → `Search` across accounts. With external discovery enabled, the all, external and recent filters also search external sessions. `DiscoverCached` caches discovery per config directory for 15 seconds. Only verified, quiet external sessions can resume directly. Others are copy-only. See [session deletion](#session-deletion). |
 | `Coordinator.Data.cs` | App-data removal (see [05](05-storage-and-security.md)). |
@@ -26,11 +27,11 @@ After the window or at exit, `CommitSessionDelete` removes the session, queue, d
 
 ## Persistence
 
-Every entity is a JSON document in table `docs` (kind, id, account). Helpers `SaveMission`, `SaveQueue`, … write through immediately. Queue text and drafts are encrypted per account (`Protector`). See [05-storage-and-security](05-storage-and-security.md).
+Missions, queue items and other document records use JSON in `docs` (kind, id, account). Changes, blobs, revisions, usage, events, journals and manifests have [dedicated tables](05-storage-and-security.md#database-dbcs). Helpers `SaveMission`, `SaveQueue`, … write through immediately. Queue text and drafts are encrypted per account (`Protector`). See [05-storage-and-security](05-storage-and-security.md).
 
 ## Holds
 
-`Mission.Holds` is a set of `HoldKinds` (usage-5h, usage-week, usage-exhausted, provider-refused, ownership, conflict, dependency, review, manual-pause, billing, permissions, restart, stop-edit, delivery-uncertain, transfer). A mission dispatches only with no holds. `HoldKinds.DisplayOrder` + `Describe()` produce the wait reason shown in the UI. Add a new hold: constant + DisplayOrder + Describe + the single rule that clears it. See [provider retries and manual recovery](07-usage-scheduling.md#provider-refusals-domainrefusalscs).
+`Mission.Holds` is a set of `HoldKinds` (usage-5h, usage-week, usage-exhausted, ownership, conflict, dependency, review, manual-pause, billing, permissions, restart, stop-edit, delivery-uncertain, transfer). Dispatch and automatic start require all applicable holds to clear. Only the designated correction (`Mission.StopEditDraftId`) at the front of the queue may pass its own `stop-edit` hold. Every other hold still applies and the backlog waits for explicit resume. `HoldKinds.DisplayOrder` + `Describe()` produce the wait reason shown in the UI. Add a new hold: constant + DisplayOrder + Describe + the single rule that clears it.
 
 ## Queue lifecycle
 
@@ -39,7 +40,7 @@ Every entity is a JSON document in table `docs` (kind, id, account). Helpers `Sa
 - `Tick`: expires silent leases, turns dispatches still pending after 25 s without confirmation into `DeliveryUncertain` (+ hold), asks `Scheduler.Plan` for candidates (ready = `Ready`, identity verified, no unconfirmed stop), dispatches under `Run.InputLock` after `FinalDispatchCheckLocked` (failure returns the item to `Approved`), then auto-starts missions with approved work and no process (`AutoStart`).
 - `OnUserPromptSubmit` (hook) confirms delivery only for exactly the dispatched text in the same run and conversation; a different prompt makes the pending dispatch `DeliveryUncertain`. An ordered stream `result` can also confirm a pending `DispatchAttempted` when the hook is absent. `result`, `Stop`/`Interrupt` evidence finishes the turn and clears `StopUnconfirmed`.
 - `Stop` sets `StopUnconfirmed` at once; nothing is dispatched until a turn-end event or `ConfirmStopped` (user, only after checking the conversation is idle), which also ends the outstanding item (`interrupted`, or `delivery uncertain` if never confirmed) and clears `OutstandingOpId`.
-- `Submit` writes the queue row before adding it to memory; a failed write sends nothing. Queue edits, cancel and undo update memory only after saving. Resends store the original and replacement in one transaction. Restored (`RestoreQueued`) and resent (`ResolveDelivery resend`) copies keep their attachments. A repeated `UserPromptSubmit` for the item already processing (same `prompt_id`, or same text without one) is ignored. Auto-start ignores the `stop-edit` hold when the head item is the correction, like dispatch. Closing a tab with *Stop* adds a manual pause even when no process runs.
+- `Submit` writes the queue row before adding it to memory; a failed write sends nothing. Queue edits, cancel and undo update memory only after saving. Resends store the original and replacement in one transaction. Restored (`RestoreQueued`) and resent (`ResolveDelivery resend`) copies keep their attachments. A repeated `UserPromptSubmit` for the item already processing (same `prompt_id`, or same text without one) is ignored. Closing a tab with *Stop* adds a manual pause even when no process runs.
 - `DeliveryUncertain` is resolved only by the user (`ResolveDelivery`: sent → `ResultUnknown` / resend / discard).
 
 ## Restart recovery
@@ -60,7 +61,7 @@ Sleep (`Coordinator.Resume.cs`): `Tick` compares `Environment.TickCount64` betwe
 
 ## Adding a new operation
 
-1. Coordinator method: lock, validate (account, owner generation, lease if it controls a run), mutate, Save*, `Changed()`; return `OpResult`.
+1. Under `_gate`, validate the account and any required ownership generation and control lease. Prepare the change, persist related writes in one transaction, then publish the saved state and call `Changed()`. Return `OpResult`. On failure roll back staged changes and keep the previous state visible. Never dispatch an unsaved queue item.
 2. Register the request and enforce [bridge scope](BRIDGE.md) in `RequestSchema` and `Bridge.cs`.
 3. UI call via `call("name", args)` in `web/src`.
 4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude). For runs and hooks pass a fake `ITerminal` factory (`new CoordinatorFixture((_, _) => new FakeTerminal())`, see `AuditRemainingTests`) and send events with `HookForTests`.

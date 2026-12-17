@@ -334,19 +334,27 @@ public class FinderTests
     public void RestoringOneSectionLeavesTheOthersAlone()
     {
         using var f = new CoordinatorFixture();
-        f.C.UpdateSettings(s => { s.Theme = "light"; s.EditorFontSize = 20; s.FiveHourThreshold = 80; s.RetentionHours = 12; s.CloseToTray = false; });
-        Assert.False(f.C.ResetSection("Nope"));
-        Assert.True(f.C.ResetSection("appearance"));
+        f.C.UpdateSettings(s => { s.Theme = "light"; s.EditorFontSize = 20; s.FiveHourThreshold = 80; s.RetentionHours = 12; s.CloseToTray = false; s.ExcludePatterns = ["src/generated"]; });
+        Assert.False(f.C.ResetGroup("Nope").Ok);
+        Assert.True(f.C.ResetGroup("Appearance").Ok);
         Assert.Equal("system", f.C.Settings.Theme);
         Assert.Equal(14, f.C.Settings.EditorFontSize);
         Assert.Equal(80, f.C.Settings.FiveHourThreshold);
         Assert.Equal(12, f.C.Settings.RetentionHours);
         Assert.False(f.C.Settings.CloseToTray);
-        Assert.True(f.C.ResetSection("Storage"));
+        Assert.True(f.C.ResetGroup("Storage").Ok);
         Assert.Equal(168, f.C.Settings.RetentionHours);
         Assert.Equal(new AppSettings().ExcludePatterns, f.C.Settings.ExcludePatterns);
-        Assert.All(AgentsToTabs.Core.Coordinator.Coordinator.SettingSections.Values.SelectMany(x => x), n => Assert.NotNull(typeof(AppSettings).GetProperty(n)));
-        Assert.DoesNotContain(AgentsToTabs.Core.Coordinator.Coordinator.SettingSections.Values.SelectMany(x => x), n => AgentsToTabs.Core.Coordinator.Coordinator.MachineSettings.Contains(n) || AgentsToTabs.Core.Coordinator.Coordinator.ConsentSettings.Contains(n));
+    }
+
+    [Fact]
+    public void FolderValidationAcceptsPathsInsideTheProjectOnly()
+    {
+        Assert.True(Coordinator.ValidFolders(["node_modules", "src/generated", "src\\generated\\"]));
+        Assert.False(Coordinator.ValidFolders(["C:\\work\\tmp"]));
+        Assert.False(Coordinator.ValidFolders(["../outside"]));
+        Assert.False(Coordinator.ValidFolders(["src/*.cs"]));
+        Assert.False(Coordinator.ValidFolders(["trailing."]));
     }
 
     [Fact]

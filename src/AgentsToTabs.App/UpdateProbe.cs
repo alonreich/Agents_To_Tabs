@@ -16,7 +16,7 @@ public static class UpdateProbe
 
     public static async Task<List<UpdateItem>> RunAsync(Coordinator c)
     {
-        for (var i = 0; i < 60 && c.Claude is null && c.ClaudeBroken is null; i++) await Task.Delay(500);
+        for (var i = 0; i < 120 && c.ClaudeReadinessFor().State == "checking"; i++) await Task.Delay(250);
         var installed = await Task.Run(() => new InstalledVersions(
             Version("node", "--version"), Version("cmd.exe", "/c npm --version"), c.Claude?.Version, c.Claude?.IsNpm ?? false));
         return await c.CheckUpdatesAsync(installed, async url =>
@@ -31,10 +31,11 @@ public static class UpdateProbe
         try
         {
             using var p = Process.Start(new ProcessStartInfo(exe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
-            var o = p.StandardOutput.ReadToEnd().Trim();
-            return p.WaitForExit(8000) && o.Length > 0 ? o : null;
+            var output = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(8000)) { try { p.Kill(true); } catch { } return null; }
+            return p.ExitCode == 0 && output.Wait(1000) && output.Result.Trim() is { Length: > 0 } value ? value : null;
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return null; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException) { return null; }
     }
 
     public static OpResult Install(Coordinator c, string component)

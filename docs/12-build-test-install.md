@@ -2,10 +2,16 @@
 
 ## Prerequisites
 
-- Installed app — Windows 11 x64, WebView2 and [Claude Code](03-terminal-and-launch.md). Publish is self-contained.
+- Installed app — Windows 11 x64, WebView2 and [Claude Code 2.1.295 or later for setup](03-terminal-and-launch.md#claude-readiness). Publish is self-contained. Check [Claude readiness and feature versions](03-terminal-and-launch.md#claude-readiness).
 - Build — .NET 11 SDK 11.0.1xx with Windows Desktop support, Node.js and npm. NuGet supplies WiX v5 (`WixToolset.Sdk/5.0.2`).
 - [Offline tests](../tests/README.md) — restored dependencies, Edge, Python 3 and Playwright. Only icon regeneration needs Pillow.
 - [Official release](RELEASE.md) — additional signing and CI requirements.
+
+## First offline run
+
+1. Install the listed SDK, Node.js with npm, Microsoft Edge and Python 3. In the Python environment used for testing, run `python -m pip install playwright`. The renderer uses Edge with a mock host.
+2. From the repository root run `dotnet restore AgentsToTabs.sln` and `npm --prefix web ci`. Prepare dependencies while package sources are available.
+3. Run `.\test\run-tests.cmd` from the root. Check the exit code and `logs/<file-stem>/result.log`. Use the [shared runner guide](../tests/README.md) for focused runs. Live CLI checks need separate approval.
 
 ## Commands
 
@@ -37,7 +43,7 @@ python tools/make_icon.py                               # regenerate assets/agen
 
 The [offline runner](../tests/README.md) includes the original project and the additional C# and Node tests in the repository's tests folder. Each file's latest report replaces its previous one.
 
-The suite covers .NET unit and integration tests, TypeScript, the web build, Node tests and headless Edge. See [test files](TRACEABILITY.md#test-files) and [pending checks](TRACEABILITY.md#r2-verification-plan).
+See [test files and coverage](VERIFICATION.md#test-files) and [pending journeys](VERIFICATION.md#r2-verification-plan).
 
 Use temporary folders, isolated from user projects and `~/.claude`. Offline tests use fixtures and simulated hosts. Node simulates the DOM. Edge runs the bundle with a mock bridge. Neither proves desktop integration. Renderer checks reuse one Edge profile (`%LOCALAPPDATA%\AgentsToTabs_TestBrowserProfile` with `launch_persistent_context`) to avoid repeated first-run authentication checks.
 

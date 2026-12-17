@@ -31,7 +31,7 @@ Storage budget: `Retention.Inventory()` lists history blobs, recovery copies of 
 
 ## Database (`Db.cs`)
 
-WAL mode, migrations to `PRAGMA user_version = 3`. Tables: `docs` (kind, id, account, json — all entities), `changes` (file change records), `blobs` (hash, account, sizes, expiry, protected), `draft_revs`, `usage_obs`, `events`, `journal` (durable multi-step operations such as transfers), `manifests` (baseline file hashes). API: `Put/Get/All/Delete`, `Exec/Scalar/Query`, `InTransaction`, `Backup`, `IntegrityOk`; read-only recovery mode when the integrity check fails.
+WAL mode, migrations to `PRAGMA user_version = 3`. Tables: `docs` (kind, id, account, json — document records), `changes` (file change records), `blobs` (hash, account, sizes, expiry, protected), `draft_revs`, `usage_obs`, `events`, `journal` (durable multi-step operations such as transfers), `manifests` (baseline file hashes). API: `Put/Get/All/Delete`, `Exec/Scalar/Query`, `InTransaction`, `Backup`, `IntegrityOk`; read-only recovery mode when the integrity check fails.
 
 Run `quick_check` before migration. Failure selects `ReadOnlyRecovery`. Refuse a newer schema to prevent downgrade. Version 0 starts fresh. Back up older nonzero versions with SQLite `BackupDatabase` before migrating. Apply schema changes and set `user_version` in one transaction. Keep five backups. See [recovery](RECOVERY.md).
 
@@ -59,4 +59,14 @@ Content-addressed by SHA-256 of plaintext; Brotli then encryption; verified afte
 
 ## Settings backup
 
-[Settings](UI-SETTINGS.md#settings-navigation) › Storage › Backup and reset › Export settings… writes `AppSettings` as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Export and import both exclude `ConsentSettings`, including `TurboRiskAccepted`. A backup cannot grant consent. Import accepts only that format (max 256 KB), ignores unknown, machine and consent fields and applies the rest through `UpdateSettings`, so its clamps apply.
+[Settings](10-web-ui.md) › General › Settings backup › Back up settings… writes an allowlisted set of preferences as JSON (`format: agentstotabs-settings-1`) without machine data (`ClaudePath`, `NotepadPlusPlusPath`, `HiddenSessionIds`, `OnboardingComplete`); accounts, API keys and sign-ins are never part of it. Import accepts only that format (max 256 KB), ignores unknown and machine fields, validates supported preferences, requires prior Turbo consent and previews changes before applying them through `UpdateSettings`.
+
+The host validates a candidate copy before writing. Unsupported fields are skipped. Duplicate supported names, invalid types or values outside the accepted ranges reject the import. Concurrent starts are normalized to 1–10 and folder names are deduplicated without regard to case. The file excludes consent, update checks and skipped versions. A backup cannot grant Turbo consent. Review Turbo in General before importing a Turbo default.
+
+The preview lists changes and skipped fields. Shorter history or smaller storage limits can remove old versions during cleanup. Cancellation, invalid input and failed writes leave the prior preferences active. If settings change during review, reopen the import to review the new differences.
+
+## Settings resets
+
+- `settings.reset` restores one editable preference. Resetting folder exclusions asks before replacing the list.
+- `settings.resetGroup` asks before resetting General, Usage, Appearance, Storage or Components. General includes startup choices. Components includes executable choices, update checks and skipped versions.
+- `settings.resetAll` asks before restoring defaults. It keeps the Claude Code and Notepad++ paths, onboarding state, hidden session IDs, Windows startup, recovery and minimized launch choices. Accounts, tabs, drafts, history and local dialog layout survive. Turbo consent and skipped versions return to their defaults.

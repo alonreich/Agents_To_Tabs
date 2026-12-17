@@ -22,6 +22,7 @@ public sealed class Bridge : IDisposable
     private readonly Coordinator _c;
     private readonly Window _owner;
     private readonly bool _isMain;
+    private (string Token, string Folder)? _lastExport;
     private readonly ConcurrentDictionary<string, OutBatch> _pendingOut = new();
 
     private sealed class OutBatch
@@ -74,7 +75,7 @@ public sealed class Bridge : IDisposable
         Post(new { t = "state", data = _isMain ? _c.Snapshot() : ThemeOnly() });
     }
 
-    private object ThemeOnly() => new { settings = new { theme = _c.Settings.Theme, reducedMotion = _c.Settings.ReducedMotion } };
+    private object ThemeOnly() => new { settings = new { theme = _c.Settings.Theme, amberWorkspace = _c.Settings.AmberWorkspace, reducedMotion = _c.Settings.ReducedMotion } };
 
     private bool ForActiveAccount(string runId) => _c.ActiveAccountId is { } acc && _c.RunAccount(runId) == acc;
 
@@ -233,7 +234,7 @@ public sealed class Bridge : IDisposable
         ("draftId", "draft"), ("viewId", "view"), ("cardId", "card"), ("projectId", "project"), ("checkpointId", "checkpoint"),
     ];
 
-    private readonly HashSet<string> _offeredExecutables = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _offeredExecutables = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> HostOnlySettings = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -318,9 +319,13 @@ public sealed class Bridge : IDisposable
             case "finder.remove": return _c.DeleteSession(S(a, "kind"), S(a, "id"));
             case "session.undoDelete": return _c.UndoSessionDelete(S(a, "token"));
             case "risk.accept": return _c.AcceptRisk(S(a, "kind"));
+            case "updates.restore":
+                _c.RestoreUpdate(S(a, "component"));
+                goto case "updates.check";
             case "updates.check":
                 await UpdateProbe.RunAsync(_c);
-                return OpResult.Success(message: _c.Updates.Count == 0 ? "Everything is up to date." : null);
+                if (_c.UpdateFailures.Length > 0) return OpResult.Fail("Could not check " + string.Join(", ", _c.UpdateFailures) + ". Check your connection and retry.");
+                return OpResult.Success(message: _c.Updates.Count == 0 ? "No new updates to show." : "Updates available.");
             case "updates.skip": return _c.SkipUpdate(S(a, "component"), S(a, "version"));
             case "updates.dismiss": _c.DismissUpdate(S(a, "component")); return OpResult.Success();
             case "updates.install": return UpdateProbe.Install(_c, S(a, "component"));
@@ -488,7 +493,16 @@ public sealed class Bridge : IDisposable
                 return sw;
             case "accounts.remove": return _c.RemoveAccount(S(a, "accountId"), B(a, "removeCredentials"));
             case "accounts.removalPlan": return _c.PlanRemoval(S(a, "accountId"));
-            case "projects.release": return _c.ReleaseProject(S(a, "projectId"), Acc);
+            case "projects.release":
+            {
+                var projectId = S(a, "projectId");
+                var owner = Acc;
+                var impact = _c.PreviewRelease(projectId, owner);
+                if (impact == null) return OpResult.Fail("You no longer own this project.");
+                if (!ConfirmNative("Release project", $"Release {_c.GetProject(projectId)?.Path}?\n\nArchive {impact.Sessions} sessions, cancel {impact.Messages} queued messages and remove {impact.Grants} permissions. Files stay in place. This cannot be undone."))
+                    return OpResult.Fail("Project kept.");
+                return _c.ReleaseProject(projectId, owner, impact.Stamp);
+            }
             case "accounts.confirmBilling": return _c.ConfirmBilling(S(a, "accountId"), a.TryGetProperty("revision", out var rv) && rv.TryGetInt64(out var rev) ? rev : null);
             case "usage.refresh": return await _c.RefreshAccountUsageAsync(S(a, "accountId"));
             case "usage.answer": return _c.AnswerUsage(Acc, S(a, "answer"), B(a, "autoResume"), SN(a, "decisionId"));
@@ -548,28 +562,39 @@ public sealed class Bridge : IDisposable
             case "notices.read": _c.MarkNoticesRead(Acc); return null;
             case "notices.resolve": _c.ResolveNotice(S(a, "id")); return null;
 
+            case "settings.layout":
+            {
+                int? Coordinate(string name) => a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var value) ? value : null;
+                _c.SaveLayout(S(a, "section"), (int)L(a, "width"), (int)L(a, "height"), Coordinate("left"), Coordinate("top"));
+                return null;
+            }
+            case "settings.startup":
+                return App.Current.RetryStartup() ? OpResult.Success() : OpResult.Fail("Windows could not register startup. Check your Windows permissions.");
+            case "settings.resetGroup":
+            {
+                var group = S(a, "section");
+                if (!ConfirmNative("Reset section", $"Reset {group} to its defaults? This replaces your choices in this section.")) return OpResult.Fail("Nothing changed.");
+                var reset = _c.ResetGroup(group);
+                if (reset.Ok && group == "Components") await Task.Run(_c.DetectClaude);
+                return reset;
+            }
             case "settings.update":
                 var patch = a.TryGetProperty("patch", out var pv) ? pv : default;
                 var trial = Json.Clone(_c.Settings);
                 try { ApplyPatch(trial, patch); }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
+                if (!Coordinator.ValidPreferences(trial)) return OpResult.Fail("Check the allowed values and folder names.");
+                if (trial.RetentionHours < _c.Settings.RetentionHours && !ConfirmNative("Shorten history", $"Cleanup permanently removes versions older than {trial.RetentionHours} hours. Continue?")) return OpResult.Fail("History length unchanged.");
                 if (trial.DefaultMode == PermissionMode.Turbo && _c.Settings.DefaultMode != PermissionMode.Turbo && !_c.Settings.TurboRiskAccepted)
                     return new OpResult(false, "Accept the Turbo risks first.", null, new { needsWaiver = true });
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
             case "settings.reset":
-                if (HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
+                if (!Coordinator.Editable(S(a, "name")) || HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
+                if (S(a, "name").Equals("excludePatterns", StringComparison.OrdinalIgnoreCase) && !ConfirmNative("Reset exclusions", "Replace the list with the default folders? Custom folders may be recorded again.")) return OpResult.Fail("Folder list unchanged.");
                 return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
-            case "settings.resetSection":
-            {
-                var section = S(a, "section");
-                if (!Coordinator.SettingSections.ContainsKey(section)) return OpResult.Fail("Unknown settings section.");
-                if (!ConfirmNative($"Restore {section} defaults", $"Agents To Tabs will put the {section} settings back to their defaults.\n\nOther sections, accounts, tabs, drafts and history are not changed.")) return OpResult.Fail("Nothing was changed.");
-                _c.ResetSection(section);
-                return OpResult.Success(message: $"{section} settings are back to their defaults.");
-            }
             case "settings.resetAll":
-                if (!ConfirmNative("Restore all defaults", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Start with Windows.")) return OpResult.Fail("Nothing was changed.");
+                if (!ConfirmNative("Restore all defaults", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Windows startup and recovery choices.")) return OpResult.Fail("Nothing was changed.");
                 _c.ResetAllSettings();
                 return OpResult.Success(message: "All settings are back to their defaults.");
             case "settings.export":
@@ -578,7 +603,16 @@ public sealed class Bridge : IDisposable
                 if (sd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was exported.");
                 try { File.WriteAllText(sd.FileName, _c.ExportSettingsJson()); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be written: " + ex.Message); }
-                return OpResult.Success(message: "Settings exported. Accounts and keys are not included.");
+                var token = Guid.NewGuid().ToString("N");
+                _lastExport = (token, Path.GetDirectoryName(sd.FileName)!);
+                return OpResult.Success(token, $"Settings exported to {sd.FileName}. Accounts and keys are not included.");
+            }
+            case "settings.openExport":
+            {
+                if (!_isMain || _lastExport is not { } saved || saved.Token != S(a, "token") || !Directory.Exists(saved.Folder))
+                    return OpResult.Fail("The export folder is unavailable. Check the saved location.");
+                Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { saved.Folder }, UseShellExecute = false });
+                return OpResult.Success();
             }
             case "settings.import":
             {
@@ -591,26 +625,38 @@ public sealed class Bridge : IDisposable
                     text = File.ReadAllText(od.FileName);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be read: " + ex.Message); }
-                return _c.ImportSettingsJson(text);
+                return _c.ImportSettingsJson(text, summary => ConfirmNative("Import settings", summary));
             }
             case "components": return await Task.Run(Components);
             case "components.chooseClaude":
                 var path = S(a, "path");
-                if (!_offeredExecutables.Contains(path)) return OpResult.Fail("Choose Claude Code from the list or with Choose another….");
+                if (!_offeredExecutables.ContainsKey(path)) return OpResult.Fail("Choose Claude Code from the list or with Choose another….");
                 if (!File.Exists(path)) return OpResult.Fail("File not found.");
+                if (!Path.GetFileName(path).Equals("claude.exe", StringComparison.OrdinalIgnoreCase) && !ClaudeLocator.FindAll().Any(i => i.Path == path))
+                    return OpResult.Fail("Choose a Claude Code executable.");
+                var candidate = await Task.Run(() => ClaudeLocator.Best(path));
+                if (!string.Equals(candidate?.Path, path, StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("Claude Code could not report its version. Choose a working installation.");
+                var previousPath = _c.Settings.ClaudePath;
                 _c.UpdateSettings(s => s.ClaudePath = path);
                 await Task.Run(_c.DetectClaude);
+                if (!string.Equals(_c.Claude?.Path, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _c.UpdateSettings(s => s.ClaudePath = previousPath);
+                    await Task.Run(_c.DetectClaude);
+                    return OpResult.Fail("The selected installation is unavailable. The previous choice was restored.");
+                }
                 return OpResult.Success();
             case "components.browseClaude":
                 var ofd = new Microsoft.Win32.OpenFileDialog { Filter = "Claude Code|claude.exe", Title = "Choose the Claude Code executable" };
                 if (ofd.ShowDialog(_owner) != true) return null;
-                _offeredExecutables.Add(ofd.FileName);
+                _offeredExecutables[ofd.FileName] = true;
                 return ofd.FileName;
             case "settings.browseNotepad":
             {
                 var nd = new Microsoft.Win32.OpenFileDialog { Filter = "Notepad++|notepad++.exe", Title = "Choose Notepad++" };
                 if (nd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing chosen.");
                 var chosen = nd.FileName;
+                if (!File.Exists(chosen) || !Path.GetFileName(chosen).Equals("notepad++.exe", StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("Choose notepad++.exe.");
                 _c.UpdateSettings(s => s.NotepadPlusPlusPath = chosen);
                 return OpResult.Success(message: "Notepad++ selected");
             }
@@ -632,7 +678,11 @@ public sealed class Bridge : IDisposable
                 };
                 return _c.AddGrant(S(a, "projectId"), g, Acc);
             case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"), Acc);
-            case "cleanupNow": return await Task.Run(_c.RunCleanup);
+            case "cleanupNow":
+                var report = await Task.Run(_c.RunCleanup);
+                return report.Cause?.StartsWith("Cleanup failed", StringComparison.Ordinal) == true
+                    ? OpResult.Fail("Cleanup failed. Check available space and try again.")
+                    : OpResult.Success(data: new { bytesFreed = Math.Max(0, report.BytesBefore - report.BytesAfter) });
             case "data.summary": return _c.DataSummary();
             case "data.remove":
             {
@@ -656,7 +706,7 @@ public sealed class Bridge : IDisposable
                 return _c.ScheduleFullRemoval(B(a, "on"));
             case "storage":
                 var parts = _c.Retention.Inventory();
-                return new { used = parts.Where(p => !p.Protected).Sum(p => p.Bytes), protectedBytes = parts.Where(p => p.Protected).Sum(p => p.Bytes), parts = parts.Select(p => new { name = p.Name, bytes = p.Bytes, @protected = p.Protected, note = p.Note }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
+                return new { skippedFiles = _c.SkippedHistoryFiles, used = parts.Where(p => !p.Protected).Sum(p => p.Bytes), protectedBytes = parts.Where(p => p.Protected).Sum(p => p.Bytes), parts = parts.Select(p => new { name = p.Name, bytes = p.Bytes, @protected = p.Protected, note = p.Note }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
             case "openExternal":
                 var url = S(a, "url");
                 if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
@@ -684,27 +734,18 @@ public sealed class Bridge : IDisposable
         foreach (var prop in patch.EnumerateObject())
         {
             var pi = typeof(AppSettings).GetProperties().FirstOrDefault(p => string.Equals(p.Name, prop.Name, StringComparison.OrdinalIgnoreCase));
-            if (pi is null || !pi.CanWrite || HostOnlySettings.Contains(pi.Name)) throw new InvalidOperationException("Setting not allowed: " + prop.Name);
+            if (pi is null || !pi.CanWrite || !Coordinator.Editable(pi.Name) || HostOnlySettings.Contains(pi.Name)) throw new InvalidOperationException("Setting not allowed: " + prop.Name);
             if (pi.PropertyType.IsEnum && (prop.Value.ValueKind != JsonValueKind.String || !Enum.TryParse(pi.PropertyType, prop.Value.GetString(), true, out _)))
                 throw new InvalidOperationException("Invalid value for " + prop.Name);
             var value = JsonSerializer.Deserialize(prop.Value.GetRawText(), pi.PropertyType, JsonOpts);
+            if (value is null) throw new InvalidOperationException();
             pi.SetValue(s, value);
         }
     }
 
     private object Components()
     {
-        string? Ver(string exe, string args)
-        {
-            try
-            {
-                var psi = new ProcessStartInfo(exe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
-                using var p = Process.Start(psi)!;
-                var o = p.StandardOutput.ReadToEnd().Trim();
-                return p.WaitForExit(8000) ? o : null;
-            }
-            catch { return null; }
-        }
+        static string? Ver(string exe, string args) => UpdateProbe.Version(exe, args);
         string? webview = null;
         try { webview = CoreWebView2Environment.GetAvailableBrowserVersionString(); } catch { }
         var npm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "npm.cmd");
@@ -717,7 +758,7 @@ public sealed class Bridge : IDisposable
             npm = File.Exists(npm) ? Ver("cmd.exe", "/c npm --version") : Ver("cmd.exe", "/c npm --version"),
             git = Ver("git", "--version"),
             notepadpp = Coordinator.FindNotepadPlusPlus(_c.Settings.NotepadPlusPlusPath),
-            claudeInstalls = ClaudeLocator.FindAll(_c.Settings.ClaudePath).Select(i => { _offeredExecutables.Add(i.Path); return ClaudeLocator.Probe(i); }).ToList(),
+            claudeInstalls = ClaudeLocator.FindAll(_c.Settings.ClaudePath).Select(i => { _offeredExecutables[i.Path] = true; return ClaudeLocator.Probe(i); }).ToList(),
             selected = _c.Claude,
             capabilities = _c.Capabilities,
             inherited = LaunchBuilder.InheritedCustomizations(_c.ActiveAccountId is { } id && _c.GetAccount(id) is { Kind: not AccountKind.ExistingLogin } acc ? acc.ConfigDir : null),

@@ -217,7 +217,7 @@ function renderHeader() {
   const isDark = document.documentElement.dataset.theme !== "light";
   header.append(
     h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
-      onclick: () => { const target = isDark ? "light" : "dark"; const windows = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; act("settings.update", { patch: { theme: target === windows ? "system" : target } }); } }, isDark ? "☀" : "☾"),
+      onclick: () => { act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }); } }, isDark ? "☀" : "☾"),
     h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Sessions"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
@@ -339,7 +339,9 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "New session", "aria-label": "New session", onclick: () => startSession(toast, focusActive) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "Choose project folder…", "aria-label": "Choose project folder…", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
+  const here = activeTab()?.fullPath;
+  if (here) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
   tabsBar.ondblclick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
     if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
@@ -756,7 +758,7 @@ function tabMenuItems(t: any): MenuEntry[] {
     if (a) requestAnimationFrame(() => openMenu(a, entries));
   };
   return [
-    { label: "New session here", key: "Ctrl+N", onClick: () => startSession(toast, focusActive, t.fullPath) },
+    { label: "New session here", key: "Ctrl+N", onClick: () => startSession(S, toast, focusActive, t.fullPath) },
     { label: "Rename…", key: "F2", onClick: () => { const el = document.querySelector<HTMLElement>(`[data-fk="tab-${t.viewId}"]`); if (el) renameTab(el, t); } },
     audioNotes()
       ? { label: t.memo ? "Memo ›" : "Record memo", key: t.memo ? undefined : "Ctrl+Shift+N", detail: t.memo ? clock(t.memo.seconds) : undefined, onClick: () => { if (!t.memo) { void startMemo(t); return; } const a = document.querySelector<HTMLElement>(`[data-fk="more-${t.viewId}"]`); if (a) requestAnimationFrame(() => memoMenu(t, a)); } }
@@ -774,7 +776,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       ...["Critical", "Normal", "Low"].map((x) => ({ label: `Priority: ${x}`, detail: PRIORITY_HELP[x], checked: x === t.priority, onClick: () => act("priority", { missionId: t.missionId, priority: x }) })),
       "sep",
       ...waitTargets.map((x: any) => ({ label: `Wait for ${sessionName(x)}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
-      { label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
+      { detail: "Resume this session when its usage allowance resets. Launch preferences are separate.", label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
     { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
       { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
       { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
@@ -1285,7 +1287,7 @@ function renderWork() {
       h("p", null, "Resume a recent session, or start a new one in a project folder."),
       recent,
       h("div", { class: "row empty-actions" },
-        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(toast, focusActive) }, "New session"),
+        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "Choose project folder…"),
         h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume session")),
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
@@ -1481,7 +1483,7 @@ let onboardingRoot: HTMLElement | null = null;
 let lastHostView: string | null = null;
 let pendingHostView: string | null = null;
 
-const FOCUS_ZONES = () => [header, tabsBar, banner, drawer, ...[...panes.values()].flatMap((p) => [p.title, p.holds, p.cards, p.queue, p.changes])];
+const FOCUS_ZONES = () => [...(onboardingRoot ? [onboardingRoot] : []), header, tabsBar, banner, drawer, ...[...panes.values()].flatMap((p) => [p.title, p.holds, p.cards, p.queue, p.changes])];
 const FOCUSABLE_SEL = "button, input, select, textarea, [tabindex]";
 
 function captureFocus() {
@@ -1641,6 +1643,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) return;
     const sf = document.activeElement as HTMLInputElement | null;
+    if (sf?.matches(".settings-pane input[type=number], .alias-edit input")) return;
     if (sf?.tagName === "INPUT" && sf.type === "search" && sf.value) { sf.value = ""; sf.dispatchEvent(new Event("input", { bubbles: true })); e.preventDefault(); e.stopPropagation(); return; }
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
     if (top) { (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
@@ -1672,7 +1675,7 @@ window.addEventListener("keydown", (e) => {
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
   else if (k === "n" && e.shiftKey) { if (activeViewId) noteShortcut(activeViewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
-  else if (k === "n" && !e.altKey) { e.preventDefault(); void startSession(toast, focusActive, activeTab()?.fullPath); }
+  else if (k === "n" && !e.altKey) { e.preventDefault(); void startSession(S, toast, focusActive, activeTab()?.fullPath); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, sessionUndo); e.preventDefault(); }
   else if (k === "w") { if (activeViewId) smartClose(activeViewId); e.preventDefault(); }
   else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.target as HTMLElement)?.closest?.(".tab")) {

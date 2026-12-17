@@ -47,9 +47,6 @@ public static class UsageEvaluator
         _ => "comfortable",
     };
 
-    internal static bool BeforeAsk(double? pct, double threshold, bool asking) =>
-        pct is { } p && p >= 90 && p < (asking ? threshold : 100);
-
     public static UsageEvaluation Evaluate(string accountId, UsageObservation? obs, DateTimeOffset now, AppSettings s, List<UsageDecision> decisions)
     {
         var ev = new UsageEvaluation();
@@ -125,7 +122,8 @@ public static class UsageEvaluator
                     Ensure(mine, decisions, accountId, "5h", obs.FiveHourReset, s.FiveHourThreshold, UsageDecisionState.Pending);
                 }
             }
-            ev.Hint90 = s.EarlyHint90 && (BeforeAsk(obs.FiveHourPct, s.FiveHourThreshold, s.UsageDecisionsEnabled) || BeforeAsk(obs.WeeklyPct, s.WeeklyThreshold, s.UsageDecisionsEnabled));
+            ev.Hint90 = s.EarlyHint90 && (obs.FiveHourPct is >= 90 and < 100 && (!s.UsageDecisionsEnabled || obs.FiveHourPct < s.FiveHourThreshold)
+                || obs.WeeklyPct is >= 90 and < 100 && (!s.UsageDecisionsEnabled || obs.WeeklyPct < s.WeeklyThreshold));
         }
         else
         {

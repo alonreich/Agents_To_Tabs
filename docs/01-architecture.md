@@ -10,9 +10,9 @@ agentstotabs.exe (WPF host, see 11 for instance scope)
   └─ StreamWorker → PipeProcess → Job Object containing Claude Code and its children
 ```
 
-- **One coordinator, one lock.** `Coordinator` (partial class across `src/AgentsToTabs.Core/Coordinator/*.cs`) owns all state in memory, persists every mutation to SQLite, and serializes mutations with `_gate`. The plan proposed a separate per-user coordinator process; it runs in the host process instead (documented deviation).
-- **Production launch** uses unmodified Claude Code with private `--settings`, exec hooks pointing to `agentstotabs-hook.exe` and stream JSON over pipes. ConPTY and `TerminalWorker` belong to the test path. See [launch](03-terminal-and-launch.md) and [write boundaries](INDEX.md).
-- **The UI has no authority.** `Bridge.cs` converts typed messages to coordinator calls; the coordinator re-validates lease generation, owner generation and account for every mutation.
+- **One coordinator, one lock.** `Coordinator` (partial class across `src/AgentsToTabs.Core/Coordinator/*.cs`) serializes application changes under `_gate`. [Durable records](02-coordinator.md#persistence) live in SQLite. [Transfer previews](08-handover-ownership.md) live only in memory. Renderer preferences such as [tool card expansion](10-web-ui.md#conversation) use localStorage. The plan proposed a separate per-user coordinator process; it runs in the host process instead (documented deviation).
+- **Production launch** uses unmodified Claude Code with private `--settings`, exec hooks pointing to `agentstotabs-hook.exe` and stream JSON over pipes. ConPTY, `TerminalWorker` and xterm belong to the test path. See [launch](03-terminal-and-launch.md) and [write boundaries](INDEX.md).
+- **The UI has no authority.** `Bridge.cs` converts typed messages to coordinator calls; the host enforces [window scope and operation-specific checks](BRIDGE.md#window-scope). The Coordinator checks account access, ownership generation for project writes and the controlling lease for run commands.
 
 ## Main flows
 
