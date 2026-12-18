@@ -16,11 +16,12 @@ public sealed partial class Coordinator
     private readonly CancellationTokenSource _usageStop = new();
     private DateTimeOffset _nextUsageScan;
 
-    private readonly Dictionary<string, (DateTimeOffset at, DateTimeOffset? five, DateTimeOffset? week)> _forecasts = new();
+    private readonly Dictionary<string, (DateTimeOffset at, long revision, DateTimeOffset? five, DateTimeOffset? week)> _forecasts = new();
 
     internal (DateTimeOffset? five, DateTimeOffset? week) ForecastLocked(string accountId)
     {
-        if (_forecasts.TryGetValue(accountId, out var c) && Now - c.at < TimeSpan.FromSeconds(30)) return (c.five, c.week);
+        var revision = Accounts.GetValueOrDefault(accountId)?.IdentityRevision ?? 0;
+        if (_forecasts.TryGetValue(accountId, out var c) && c.revision == revision && Now - c.at < TimeSpan.FromSeconds(30)) return (c.five, c.week);
         var five = new List<UsagePoint>();
         var week = new List<UsagePoint>();
         try
@@ -29,14 +30,14 @@ public sealed partial class Coordinator
             {
                 UsageObservation? o;
                 try { o = Json.Deserialize<UsageObservation>(row); } catch (JsonException) { continue; }
-                if (o is null) continue;
+                if (o is null || o.IdentityRevision != revision) continue;
                 if (o.FiveHourPct is { } f) five.Add(new(o.FiveHourSeenAt ?? o.ObservedAt, f, o.FiveHourReset));
                 if (o.WeeklyPct is { } w) week.Add(new(o.WeeklySeenAt ?? o.ObservedAt, w, o.WeeklyReset));
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return (null, null); }
         var result = (UsageForecast.RunsOutAt(five, Now), UsageForecast.RunsOutAt(week, Now));
-        _forecasts[accountId] = (Now, result.Item1, result.Item2);
+        _forecasts[accountId] = (Now, revision, result.Item1, result.Item2);
         return result;
     }
 

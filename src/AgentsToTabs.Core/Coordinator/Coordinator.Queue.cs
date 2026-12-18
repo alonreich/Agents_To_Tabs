@@ -32,7 +32,8 @@ public sealed partial class Coordinator
             var run = RunFor(m.Id);
             if (run is not null && (!run.Lease.IsController(viewId) || run.Lease.Generation != leaseGen))
                 return OpResult.Fail("This view is a live mirror. Take Control first.");
-            if (string.IsNullOrWhiteSpace(text) && attachments is { Count: > 0 }) text = attachments.Count == 1 ? "Here is an image." : $"Here are {attachments.Count} images.";
+            var typed = !string.IsNullOrWhiteSpace(text);
+            if (!typed && attachments is { Count: > 0 }) text = attachments.Count == 1 ? "Here is an image." : $"Here are {attachments.Count} images.";
             if (string.IsNullOrWhiteSpace(text)) return OpResult.Fail("Nothing to send.");
             if (draftId is not null && Queue.Values.FirstOrDefault(q => q.DraftId == draftId) is { } already)
             {
@@ -68,7 +69,7 @@ public sealed partial class Coordinator
                 return OpResult.Fail("The message could not be saved. Nothing was sent. Try again.");
             }
             Queue[item.Id] = item;
-            LearnFromSent(m.AccountId, text);
+            if (typed) LearnFromSent(m.AccountId, text);
             if (sourceDraft is not null) FreezeDraftAfterSend(sourceDraft);
             if (item.Priority) { m.StopEditDraftId = null; SaveMission(m); }
             if (run is null && m.Started == false && !m.Holds.Any()) {  }

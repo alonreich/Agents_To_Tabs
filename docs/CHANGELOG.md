@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Fixed: *Commit and share* commits only the files you reviewed and waits while another session in the folder is working; a copy of a subfolder session opens in that subfolder; *Remove this copy* closes its tab; the usage forecast ignores an earlier sign-in; very large tool calls are held in Project Mode; forgetting sentences covers removed accounts; sentence suggestions keep learning and skip image-only messages.
 - Privacy check: no personal data or keys are stored in the project; nothing changes in the app.
 - New: a second session in the same Git folder can work in its own copy on a new branch, and *Commit and share…* commits, pushes and opens a pull request. Each Git step asks you first.
 - New: spelling and grammar check in the message box, gray suggestions for sentences you repeat (Tab to accept), saved Recipes, an Overview of all sessions, Ctrl+Space and Win+Alt+A to jump to the session that needs you, Windows notifications with Allow/Deny, a taskbar badge and jump list, a "limit in ~40 min" usage forecast and a short "Done" glow on finished tabs.

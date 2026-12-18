@@ -1,6 +1,4 @@
-﻿// agentstotabs-hook: bridges Claude Code hook and status-line events to the Agents To Tabs workspace over a
-// private named pipe. Fails closed for PreToolUse outside Turbo when the workspace cannot answer.
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +10,7 @@ var run = Environment.GetEnvironmentVariable("AGENTSTOTABS_RUN") ?? "";
 var nonce = Environment.GetEnvironmentVariable("AGENTSTOTABS_NONCE") ?? "";
 var failClosed = Environment.GetEnvironmentVariable("AGENTSTOTABS_FAILCLOSED") == "1";
 var eventName = TryEventName(stdin);
+var unreadable = kind == "hook" && eventName is null;
 var isGate = kind == "hook" && eventName == "PreToolUse";
 
 JsonElement payload;
@@ -19,6 +18,12 @@ try { payload = JsonDocument.Parse(string.IsNullOrWhiteSpace(stdin) ? "{}" : std
 catch { payload = JsonDocument.Parse("{}").RootElement; }
 
 (string Stdout, string Stderr, int Exit)? response = null;
+if (unreadable && failClosed)
+{
+    Console.Error.Write("Agents To Tabs could not read this hook event (it may be too large), so the action was held. Tell the user, then continue independent work.");
+    return 2;
+}
+
 if (!string.IsNullOrEmpty(pipe))
 {
     try

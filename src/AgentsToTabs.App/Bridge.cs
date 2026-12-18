@@ -360,7 +360,7 @@ public sealed class Bridge : IDisposable
                         "Separate copy for this session?", System.Windows.MessageBoxButton.YesNoCancel, System.Windows.MessageBoxImage.Question, System.Windows.MessageBoxResult.Cancel);
                     if (pick == System.Windows.MessageBoxResult.Cancel) return OpResult.Cancelled("No session was started.");
                     if (pick == System.Windows.MessageBoxResult.Yes)
-                        return await Task.Run(() => _c.NewSessionInCopy(Acc, top, copyPath, copyBranch, E(a, "priority", Priority.Normal), null, SN(a, "title")));
+                        return await Task.Run(() => _c.NewSessionInCopy(Acc, top, copyPath, copyBranch, E(a, "priority", Priority.Normal), null, SN(a, "title"), folder: S(a, "folder")));
                 }
                 return _c.NewSession(Acc, S(a, "folder"), E(a, "priority", Priority.Normal), SN(a, "mode") is { } md && Enum.TryParse<PermissionMode>(md, true, out var pm) && Enum.IsDefined(pm) ? pm : null, SN(a, "title"));
             case "openMission": return _c.OpenMission(S(a, "missionId"), B(a, "mirror"), !(a.TryGetProperty("start", out var startProp) && startProp.ValueKind == JsonValueKind.False));
@@ -696,7 +696,7 @@ public sealed class Bridge : IDisposable
             case "ship.run":
                 {
                     var push = B(a, "push"); var pr = B(a, "pullRequest");
-                    var prev = await Task.Run(() => _c.ShipPreview(S(a, "missionId")));
+                    var prev = _c.ShipReview(S(a, "missionId"));
                     if (!prev.Ok) return prev;
                     var d = System.Text.Json.JsonSerializer.SerializeToElement(prev.Data);
                     var folder = d.GetProperty("Folder").GetString(); var branch = d.GetProperty("Branch").GetString(); var files = d.GetProperty("Files").GetArrayLength() + d.GetProperty("more").GetInt32();

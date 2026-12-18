@@ -29,6 +29,8 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/NotifierTests.cs` | Attention transitions, toast XML escaping and arguments, jump-list pipe messages, badge image and notification answers. |
 | `tests/WorktreeShipTests.cs` | Real Git in temp folders: separate copy (worktree) add/remove, commit with shell characters, push to a local bare remote, copy offer rules and refusals. |
 | `tests/ForecastTests.cs` | Usage run-out forecast windows and thresholds. |
+| `tests/QaChaosCoverageTests.cs` | Chaos cases for Git actions and the forecast: failed push and retry, no remote, a stale `index.lock` left by a crash, a copy branch that appeared meanwhile, missing Git, readings stamped after a clock change. |
+| `tests/QaDefectRegressionTests.cs` | One regression per defect of the latest QA round (QA #1–#9): reviewed files only and busy sibling sessions in *Commit and share*, subfolder copies, copy removal, oversized hook events, forecast after a sign-in change, forgetting and learning sentences. |
 | `tests/assist.test.mjs` | Phrase suggestions and the real Harper grammar engine over loopback (spelling, grammar and positions after emoji). |
 | `test/AgentsToTabs.Tests/*.cs` | All offline xUnit cases including domain, lifecycle, transfer, storage, terminal, permissions, request validation, usability and previous audits. |
 | `test/ui/editor_checks.mjs` | Existing Node editor regressions with CodeMirror and a simulated host. |

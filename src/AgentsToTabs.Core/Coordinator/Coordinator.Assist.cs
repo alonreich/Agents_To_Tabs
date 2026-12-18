@@ -58,7 +58,7 @@ public sealed partial class Coordinator
     {
         lock (_gate)
         {
-            foreach (var acc in Accounts.Keys) Db.Delete("phrases", acc);
+            Db.Exec("DELETE FROM docs WHERE kind='phrases'");
             Changed();
             return OpResult.Success(message: "Learned phrases were forgotten.");
         }

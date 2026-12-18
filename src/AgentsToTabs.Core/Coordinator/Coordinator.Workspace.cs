@@ -289,6 +289,8 @@ public sealed partial class Coordinator
                     SaveQueue(q);
                 }
                 Db.Delete("account", accountId);
+                Db.Delete("phrases", accountId);
+                Db.Delete("recipes", accountId);
             });
             Accounts.Remove(accountId);
             ProviderBlocks.Remove(accountId);

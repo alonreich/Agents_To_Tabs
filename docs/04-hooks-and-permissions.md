@@ -7,6 +7,7 @@ Source: `src/AgentsToTabs.Hook/Program.cs`, `src/AgentsToTabs.Core/Ipc/HookServe
 Invoked by Claude Code as `agentstotabs-hook.exe hook` (all events) or `statusline`. Reads stdin JSON, connects to `AGENTSTOTABS_PIPE` (5 s for PreToolUse, 2 s otherwise), sends one line, relays the response's stdout/stderr/exit code.
 - No pipe env (launched outside the app) → exit 0, no output.
 - PreToolUse unreachable + `AGENTSTOTABS_FAILCLOSED=1` → **exit 2** with a short message (denies the tool).
+- A `hook` event whose stdin cannot be read as JSON (for example cut at the 1 MiB limit) with `AGENTSTOTABS_FAILCLOSED=1` → **exit 2** without contacting the workspace.
 - `statusline`: runs a chained user status line if configured, else prints the workspace's line.
 
 ## Pipe protocol (`HookServer`)

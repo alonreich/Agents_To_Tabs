@@ -22,11 +22,17 @@ public sealed partial class Coordinator
 
     public (string Path, string Branch) PlanCopy(string top) => GitOps.PlanWorktree(top, Now);
 
-    public OpResult NewSessionInCopy(string accountId, string top, string path, string branch, Priority priority, PermissionMode? mode, string? title = null, bool start = true)
+    public OpResult NewSessionInCopy(string accountId, string top, string path, string branch, Priority priority, PermissionMode? mode, string? title = null, bool start = true, string? folder = null)
     {
         var add = GitOps.AddWorktree(top, path, branch);
         if (!add.Ok) return OpResult.Fail("Could not create the separate copy: " + add.Problem);
-        var r = NewSession(accountId, path, priority, mode, title, start);
+        var open = path;
+        if (folder is not null)
+        {
+            var rel = Path.GetRelativePath(top, Path.GetFullPath(folder));
+            if (rel != "." && !rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel) && Directory.Exists(Path.Combine(path, rel))) open = Path.Combine(path, rel);
+        }
+        var r = NewSession(accountId, open, priority, mode, title, start);
         if (!r.Ok || r.Id is null) return r;
         lock (_gate)
         {
@@ -48,8 +54,27 @@ public sealed partial class Coordinator
             folder = Projects[m.ProjectId].Path;
             if (!GitOps.IsRepo(folder)) return OpResult.Fail("This project folder is not a Git repository.");
             if (RunFor(m.Id) is { State: RunState.Busy or RunState.Opening or RunState.AwaitingInput }) return OpResult.Fail("Claude is still working in this session. Wait until it finishes.");
+            var key = folder.TrimEnd('\\', '/');
+            var self = m.Id;
+            if (Missions.Values.Any(o => o.Id != self && Projects.TryGetValue(o.ProjectId, out var op) && SameOrInside(op.Path, key)
+                    && RunFor(o.Id) is { State: RunState.Busy or RunState.Opening or RunState.AwaitingInput }))
+                return OpResult.Fail("Another session in this folder is still working. Wait until it finishes.");
             return null;
         }
+    }
+
+    private static bool SameOrInside(string path, string folder)
+    {
+        var p = path.TrimEnd('\\', '/');
+        return string.Equals(p, folder, StringComparison.OrdinalIgnoreCase) || p.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
+            || folder.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private readonly Dictionary<string, (List<string> Files, object Data)> _shipReviews = new();
+
+    public OpResult ShipReview(string missionId)
+    {
+        lock (_gate) return _shipReviews.TryGetValue(missionId, out var seen) ? new(true, null, null, seen.Data) : OpResult.Fail("Open Commit and share again to review the changes.");
     }
 
     public OpResult ShipPreview(string missionId)
@@ -59,7 +84,9 @@ public sealed partial class Coordinator
         if (st is null) return OpResult.Fail("Git could not read this folder.");
         var plan = new ShipPlan(folder, st.Branch, st.Files.Take(200).ToList(), st.Remote, st.Remote is not null && GitOps.HasGh(),
             m.Title == TitleDeriver.Neutral ? "" : m.Title, st.Branch is "main" or "master", m.WorktreeOf is not null);
-        return new(true, null, null, new { plan.Folder, plan.Branch, plan.Files, more = Math.Max(0, st.Files.Count - 200), plan.Remote, plan.CanPullRequest, plan.Title, plan.OnMainBranch, plan.IsCopy, ahead = st.Ahead });
+        object data = new { plan.Folder, plan.Branch, plan.Files, more = Math.Max(0, st.Files.Count - 200), plan.Remote, plan.CanPullRequest, plan.Title, plan.OnMainBranch, plan.IsCopy, ahead = st.Ahead };
+        lock (_gate) _shipReviews[missionId] = (st.Files, data);
+        return new(true, null, null, data);
     }
 
     public OpResult Ship(string missionId, string message, bool push, bool pullRequest)
@@ -70,6 +97,15 @@ public sealed partial class Coordinator
         if (GitTarget(missionId, out var m, out var folder) is { } refused) return refused;
         var st = GitOps.Status(folder);
         if (st is null) return OpResult.Fail("Git could not read this folder.");
+        lock (_gate)
+        {
+            if (_shipReviews.TryGetValue(missionId, out var seen) && !seen.Files.Order(StringComparer.Ordinal).SequenceEqual(st.Files.Order(StringComparer.Ordinal)))
+            {
+                _shipReviews.Remove(missionId);
+                return OpResult.Fail("The changed files are different from the list you reviewed. Nothing was committed. Open Commit and share again to review them.");
+            }
+            _shipReviews.Remove(missionId);
+        }
         var steps = new List<string>();
         if (st.Files.Count > 0)
         {
@@ -100,7 +136,7 @@ public sealed partial class Coordinator
 
     public OpResult RemoveCopy(string missionId)
     {
-        string top, path;
+        string top, path, branch;
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m) || m.WorktreeOf is null) return OpResult.Fail("This session does not have its own copy.");
@@ -108,16 +144,28 @@ public sealed partial class Coordinator
             if (RunFor(m.Id) is not null) return OpResult.Fail("Stop Claude in this session first.");
             top = m.WorktreeOf;
             path = Projects[m.ProjectId].Path;
+            branch = m.WorktreeBranch ?? "";
         }
+        if (Directory.Exists(path) && GitOps.TopLevel(path) is { } root) path = root;
         if (!Directory.Exists(path)) return OpResult.Fail("The copy is already gone.");
         var r = GitOps.RemoveWorktree(top, path);
         if (!r.Ok) return OpResult.Fail("Git kept the copy: " + r.Problem + " Commit or discard its changes first.");
         lock (_gate)
         {
-            var m = Missions[missionId];
-            LogEvent("worktree.remove", m.AccountId, m.Id, null, new { branch = m.WorktreeBranch });
+            if (Missions.TryGetValue(missionId, out var m))
+            {
+                m.WorktreeOf = null;
+                m.Status = MissionStatus.Archived;
+                SaveMission(m);
+                var ws = Workspace(m.AccountId);
+                ws.Tabs.RemoveAll(t => t.MissionId == missionId);
+                ws.ClosedStack.RemoveAll(t => t.MissionId == missionId);
+                if (ws.ActiveViewId is not null && ws.Tabs.All(t => t.ViewId != ws.ActiveViewId)) ws.ActiveViewId = ws.Tabs.FirstOrDefault()?.ViewId;
+                SaveWorkspace(ws);
+                LogEvent("worktree.remove", m.AccountId, m.Id, null, new { branch });
+            }
         }
         Changed();
-        return OpResult.Success(null, $"The copy was removed. Branch {Missions[missionId].WorktreeBranch} is kept.");
+        return OpResult.Success(null, $"The copy was removed and its tab closed. Branch {branch} is kept.");
     }
 }

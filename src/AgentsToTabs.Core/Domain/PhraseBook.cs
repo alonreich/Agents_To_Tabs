@@ -37,7 +37,7 @@ public sealed partial class PhraseBook
             else { e.Count++; e.Last = now; e.Text = item; }
         }
         if (Entries.Count > MaxEntries)
-            Entries = [.. Entries.OrderByDescending(x => x.Count).ThenByDescending(x => x.Last).Take(MaxEntries)];
+            Entries = [.. Entries.OrderByDescending(x => x.Last).ThenByDescending(x => x.Count).Take(MaxEntries)];
     }
 
     public IEnumerable<PhraseEntry> Repeated => Entries.Where(e => e.Count >= RepeatAt).OrderByDescending(e => e.Count).ThenByDescending(e => e.Last);
