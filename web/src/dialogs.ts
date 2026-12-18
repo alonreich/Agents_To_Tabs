@@ -663,10 +663,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     failures.delete(key);
     saving++;
     status.textContent = "Saving…";
-    const r = await call("settings.update", { patch: p });
+    const r = await call<any>("settings.update", { patch: p });
     saving--;
+    if (!r.ok && r.data?.cancelled) {
+      closing = false;
+      status.textContent = saving ? "Saving…" : failures.size ? "Some changes could not be saved." : "Changes save automatically.";
+      return false;
+    }
     if (r.ok) {
       Object.assign(s, p);
+      syncResets();
       status.textContent = saving ? "Saving…" : failures.size ? "Some changes could not be saved." : "Saved. Changes save automatically.";
       if ("startWithWindows" in p || "resumeAfterWindowsRestart" in p) void registration();
       if (closing && !saving && !failures.size) queueMicrotask(() => (dlg as any).close());
@@ -684,9 +690,20 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     }
     return r.ok;
   };
-  const resetButton = (name: string, label: string) => h("button", { class: "link reset-pref", "aria-label": "Reset " + label + " to default", onclick: async () => {
+  const atDefault = (name: string) => {
+    const d = S.settingsDefaults;
+    return !!d && name in d && JSON.stringify(s[name]) === JSON.stringify(d[name]);
+  };
+  const syncResets = () => {
+    for (const b of pane.querySelectorAll<HTMLElement>("[data-reset-for]")) {
+      const hide = atDefault(b.dataset.resetFor!);
+      if (hide && b === document.activeElement) b.closest(".setting, .row")?.querySelector<HTMLElement>("[data-setting]")?.focus();
+      b.hidden = hide;
+    }
+  };
+  const resetButton = (name: string, label: string) => h("button", { class: "link reset-pref", dataset: { resetFor: name }, hidden: atDefault(name), "aria-label": "Reset " + label + " to default", onclick: async () => {
     const r = await reset(name);
-    if (!r.ok) { toast(r.error ?? "Not reset", "failure"); return; }
+    if (!r.ok) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
     s[name] = r.data;
     if (name === "startWithWindows" || name === "resumeAfterWindowsRestart") void registration();
     await rerender('[data-setting="' + name + '"]');
@@ -760,11 +777,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     return h("div", { class: "setting" + (opts.disabled ? " is-disabled" : "") },
       h("div", { class: "row" }, h("label", { for: iid }, label), opts.disabled ? null : infoBtn(hid, label), h("span", { class: "grow" }), inp, opts.unit && h("span", { class: "muted unit", id: uid2 }, opts.unit),
         h("button", {
-          class: "link", disabled: opts.disabled, "aria-label": `Reset ${label} to default`, onclick: async () => {
+          class: "link reset-pref", dataset: { resetFor: name }, hidden: atDefault(name), disabled: opts.disabled, "aria-label": `Reset ${label} to default`, onclick: async () => {
             const r = await reset(name);
             if (!r.ok || typeof r.data !== "number") { toast(r.error ?? "Not reset", "failure"); return; }
             s[name] = r.data;
             inp.value = shown(); sync(); clear(error); inp.removeAttribute("aria-invalid");
+            syncResets();
             if (scale !== 1) await rerender();
             toast("Reset to default");
           },
@@ -823,7 +841,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       };
       const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
       return [
-        select("defaultMode", "Default permissions", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
+        select("defaultMode", "Default permission mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
           help: "New sessions use this choice. Existing sessions keep their permissions. Project uses rules, not a Windows sandbox. Restricted asks before actions. Turbo skips permission prompts.",
           onPick: (v) => v !== "Turbo" || turboWaiver(S),
         }),
@@ -837,14 +855,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           help: "When a waiting session continues, the app can switch to its tab for you. Choose Never to see a suggestion instead. It never switches while you type or a dialog is open.",
         }),
         h("h4", { class: "settings-group" }, "Startup and restart"),
-        h("h5", null, "Open the app"),
         check("startWithWindows", "Start with Windows", "Open every time you sign in, even after choosing Exit. Recovery after a restart is separate.", { checked: startsWithWindows, onChange: () => rerender('[data-setting="startWithWindows"]') }),
         check("startMinimized", "Start minimized", startsWithWindows || s.resumeAfterWindowsRestart ? "Automatic launches open in the system tray. Open the app from its tray icon." : "Enable Start with Windows or Recover interrupted sessions first.", { disabled: !startsWithWindows && !s.resumeAfterWindowsRestart }),
         startup,
         check("closeToTray", "Close to system tray", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
-        h("h5", null, "Restore tabs"),
         check("restoreTabs", "Restore previous tabs", "Reopen your tabs at the next launch. Interrupted work can still reopen during Windows recovery."),
-        h("h5", null, "Resume work"),
         check("resumeAfterWindowsRestart", "Recover interrupted sessions", "If Windows restarts while the app is running, reopen it and continue interrupted work. Choosing Exit stops recovery.", { onChange: () => rerender('[data-setting="resumeAfterWindowsRestart"]') }),
         check("autoResumeAfterRestart", "Resume queued messages on launch", "After you choose Exit and reopen the app, send waiting messages once safety checks pass. Usage resets have a separate per-session choice."),
         h("details", { class: "advanced" }, h("summary", null, "Advanced"),
@@ -855,7 +870,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("div", null, h("p", { class: "muted small" }, "Export preferences only. Accounts, keys, local app paths and risk approvals stay on this PC."), h("div", { class: "actions start" },
           h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Back up settings…"),
           h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
-          h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call("settings.resetAll"); toast(r.ok ? r.message ?? "Restored" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Restore all defaults…")), exported),
+          h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Reset all settings…")), exported),
       ];
     },
     Usage: () => {
@@ -937,11 +952,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("div", { class: "row" }, h("label", { class: "grow", for: foldersId }, "Never record these folders"),
             h("button", { class: "link", onclick: async () => {
               const r = await reset("excludePatterns");
-              if (!r.ok || !Array.isArray(r.data)) { toast(r.error ?? "Not reset", "failure"); return; }
+              if (!r.ok || !Array.isArray(r.data)) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
               s.excludePatterns = r.data;
               drawFolders(); clear(invalid); folders.removeAttribute("aria-invalid");
               toast("The default folder list is back.");
-            } }, "Restore default list")),
+            } }, "Reset list")),
           chips,
           h("div", { class: "row" }, entry, h("button", { onclick: add }, "Add"), h("button", { onclick: async () => {
             const f = await call<string>("pickFolder");
@@ -972,7 +987,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             class: "danger", dataset: { fk: "remove-selected" }, disabled: true, onclick: async () => {
               const categories = Object.keys(boxes).filter((k) => boxes[k].checked);
               if (!categories.length) { toast("Choose what to remove.", "failure"); return; }
-              const x = await call("data.remove", { categories });
+              const x = await call<any>("data.remove", { categories });
+              if (!x.ok && x.data?.cancelled) return;
               toast(x.ok ? x.message ?? "Removed" : x.error ?? "Not removed", x.ok ? "success" : "failure");
               if (x.ok) await rerender();
             },
@@ -985,7 +1001,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             : h("div", { class: "row" }, h("label", { for: confirmIn.id }, "Type REMOVE to confirm"), confirmIn, h("button", {
                 class: "danger", disabled: true, dataset: { fk: "remove-all" }, onclick: async () => {
                   if (confirmIn.value.trim() !== "REMOVE") { toast("Type REMOVE to confirm.", "failure"); return; }
-                  const x = await call("data.removeAll", { on: true });
+                  const x = await call<any>("data.removeAll", { on: true });
+                  if (!x.ok && x.data?.cancelled) return;
                   toast(x.ok ? x.message ?? "Scheduled" : x.error ?? "Nothing was scheduled.", x.ok ? "info" : "failure");
                   await rerender();
                 },
@@ -1185,10 +1202,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     if (name !== "Accounts" && !nodes.some(n => n instanceof HTMLElement && n.getAttribute("role") === "alert")) {
       head.append(h("button", { class: "link", onclick: async () => {
         const result = await call("settings.resetGroup", { section: name });
-        if (result.ok) { failures.clear(); clear(errors); await refresh(); } else toast(result.error ?? "Nothing changed.");
+        if (result.ok) { failures.clear(); clear(errors); await refresh(); } else if (!(result.data as any)?.cancelled) toast(result.error ?? "Nothing changed.");
       } }, "Reset section…"));
     }
     pane.append(...nodes);
+    syncResets();
     const box = sc();
     if (box) box.scrollTop = keepScroll;
     const target = focus ? pane.querySelector<HTMLElement>(focus) : null;
@@ -1230,6 +1248,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     clear(pane);
     status.textContent = found.filter(n => n.nodeName !== "H4").length + " results";
     pane.append(h("h3", null, "Search results"), ...(found.length ? found : [h("p", { class: "muted" }, "No setting matches. Try another word.")]));
+    syncResets();
   };
   const runSearch = debounce(searchNow, 150);
   search.addEventListener("input", () => { seq++; runSearch(); });
@@ -1542,10 +1561,10 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
         ...S.accounts.map((a: any) => h("div", { class: "small" }, h("strong", null, a.alias), " · ", a.billing, signInSteps(a)))),
       h("li", null, "Open a project and write a message.")),
     h("div", { class: "note" },
-      h("strong", null, "Project mode is the default. "),
+      h("strong", null, "Project is the default permission mode. "),
       "Claude may edit inside the project folder and run ordinary commands. Actions the app recognizes as elevation, system changes or writes outside the project are denied. ",
       "Some commands may still change files elsewhere. Keep backups.",
-      h("details", { open: expanded }, h("summary", null, "How project mode works"), "Claude Code hooks enforce these rules. Windows does not isolate commands that the app cannot classify.")),
+      h("details", { open: expanded }, h("summary", null, "How Project works"), "Claude Code hooks enforce these rules. Windows does not isolate commands that the app cannot classify.")),
     h("p", { class: "muted small" }, "Notepad++ is optional. Drafts are saved on this PC and can be written offline; only sending needs Claude Code and a connection."),
     hasAccounts && h("button", { class: "primary", dataset: { fk: "setup-start" }, disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { const r = await call("onboarding.complete"); if (!r.ok) toast(r.error ?? "Could not finish setup. Try again.", "failure"); } }, "Start working"),
     hasAccounts && !claudeOk && h("p", { class: "muted small" }, "Start working unlocks when Claude Code is ready.")));

@@ -475,7 +475,7 @@ function ensurePane(t: any): Pane {
       if (cur.role === "Mirror") return { ok: false, label: "Mirror", reason: "This view is a live mirror. Take control to write." };
       if (cur.status !== "Open") return { ok: false, label: "Send", reason: "Reopen the session to send." };
       const queueing = cur.runState !== "Ready" || cur.queue.length > 0 || cur.holds.length > 0;
-      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason || cur.holds[0]?.text || (cur.queue.length ? "After earlier messages" : cur.runState === "Busy" ? "After Claude finishes" : "When the session is ready") : undefined };
+      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason || cur.holds[0]?.text || (cur.queue.length ? "After earlier messages" : cur.runState === "Busy" ? "After Claude finishes" : "When the session is ready") : undefined, quiet: cur.queue.length > 0 && !!cur.waitReason };
     },
     focusTerminal: () => term.focus(),
     toast,
@@ -713,6 +713,21 @@ function openModelPicker(t: any) {
       h("b", null, o.name), o.desc && h("small", null, o.desc)));
   const custom = h("input", { type: "text", placeholder: "Or type a model name", "aria-label": "Model name" }) as HTMLInputElement;
   custom.addEventListener("keydown", (e) => { if (e.key === "Enter" && custom.value.trim()) { e.preventDefault(); pick(custom.value.trim()); } });
+  const radios = [...list.querySelectorAll<HTMLElement>(".model-opt")];
+  const checkedAt = Math.max(0, radios.findIndex((x) => x.classList.contains("on")));
+  radios.forEach((x, i) => { x.tabIndex = i === checkedAt ? 0 : -1; });
+  list.addEventListener("keydown", (e) => {
+    const at = radios.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    const last = radios.length - 1;
+    const next = e.key === "ArrowDown" || e.key === "ArrowRight" ? (at === last ? 0 : at + 1)
+      : e.key === "ArrowUp" || e.key === "ArrowLeft" ? (at === 0 ? last : at - 1)
+      : e.key === "Home" ? 0 : e.key === "End" ? last : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    radios.forEach((x, i) => { x.tabIndex = i === next ? 0 : -1; });
+    radios[next].focus();
+  });
   dlg = modal("Model for this session", h("div", { class: "model-picker" },
     models.length === 0 && h("p", { class: "muted small" }, "The list appears once Claude Code has started in this tab."),
     list,
@@ -886,9 +901,9 @@ function noteChip(t: any) {
   const rec = memoRec;
   if (rec && rec.viewId === t.viewId) {
     put(box,
-      h("button", { class: "note-chip memo-rec", dataset: { fk: "memo-stop-" + t.viewId }, title: "Recording your memo. Click or press Ctrl+Shift+N to save it, Esc to throw it away.", "aria-label": "Stop and save the memo",
+      h("button", { class: "note-chip memo-rec", dataset: { fk: "memo-stop-" + t.viewId }, title: "Recording your memo. Click, press Esc or Ctrl+Shift+N to save it.", "aria-label": "Stop and save the memo",
         onclick: () => stopMemo(true) }, "● ", h("span", { class: "memo-time" }, clock((Date.now() - rec.started) / 1000)), " · Save"),
-      h("button", { class: "icon", title: "Throw this recording away (Esc)", "aria-label": "Cancel the recording", onclick: () => stopMemo(false) }, "✕"));
+      h("button", { class: "icon", title: "Throw this recording away", "aria-label": "Cancel the recording", onclick: () => stopMemo(false) }, "✕"));
     return box;
   }
   const playing = memoPlay?.missionId === t.missionId;
@@ -1039,7 +1054,7 @@ function renderTitleRow(p: Pane, t: any) {
       t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
       t.priority !== "Normal" && h("span", { class: `badge ${t.priority === "Critical" ? "bad" : ""}`, title: t.priorityTip }, t.priority),
       t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
-      t.waitReason && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
+      t.waitReason && !t.queue.length && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
     h("div", { class: "tr-title", title: hasTitle(t) ? t.title : "", "aria-hidden": "true" }, hasTitle(t) ? t.title : ""),
     h("div", { class: "tr-right" },
     noteChip(t),
@@ -1653,7 +1668,7 @@ window.addEventListener("keydown", (e) => {
     if (p && changesOpen(p) && !document.querySelector(".ctx-menu") && (p.side.contains(document.activeElement) || document.activeElement === document.body)) {
       closeChanges(p, true); e.preventDefault(); e.stopPropagation(); return;
     }
-    if (memoRec && !escOwnedByControl()) { void stopMemo(false); e.preventDefault(); e.stopPropagation(); return; }
+    if (memoRec && !escOwnedByControl()) { void stopMemo(true); e.preventDefault(); e.stopPropagation(); return; }
     const ownEsc = escOwnedByControl();
     if (!e.defaultPrevented && !ownEsc && t && p && !document.querySelector(".ctx-menu") && t.role !== "Mirror" && (t.runState === "Busy" || t.runState === "AwaitingInput")
       && (p.root.contains(document.activeElement) || document.activeElement === document.body)) {
@@ -1663,7 +1678,7 @@ window.addEventListener("keydown", (e) => {
     }
   }
   if (e.altKey && !ctrl && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); return; }
-  if (!e.defaultPrevented && !(e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable=true]") && ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); e.stopPropagation(); return; }
+  if (!e.defaultPrevented && (!(e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable=true]") || ((e.target as HTMLInputElement).matches?.(".finder input[type=search]") && !(e.target as HTMLInputElement).value)) && ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); e.stopPropagation(); return; }
   if (document.querySelector(".modal-backdrop")) {
     if (ctrl && (e.key === "Tab" || /^[1-9wtk]$/i.test(e.key) || (e.shiftKey && e.key.toLowerCase() === "s"))) { e.preventDefault(); e.stopPropagation(); }
     return;

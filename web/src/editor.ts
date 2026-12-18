@@ -42,7 +42,7 @@ export interface DraftView {
 
 export interface EditorHost {
   submit(text: string, draftId: string, correction: boolean, attachments: string[]): Promise<boolean>;
-  canSend(): { ok: boolean; reason?: string; label: string };
+  canSend(): { ok: boolean; reason?: string; label: string; quiet?: boolean };
   focusTerminal(): void;
   toast(text: string, kind?: string): void;
   toastAction(text: string, label: string, fn: () => void): void;
@@ -421,7 +421,8 @@ export class PromptEditor {
     const reason = failed ? "Remove failed images to continue" : pending ? "Preparing images…" : s.reason;
     const hint = key + " to " + action + " · " + (this.ctrlEnter ? "Enter" : "Shift+Enter") + " for a new line";
     if (this.hint.textContent !== hint) this.hint.textContent = hint;
-    if (this.reason.textContent !== (reason ?? "")) this.reason.textContent = reason ?? "";
+    const shown = failed || pending || !s.quiet ? reason ?? "" : "";
+    if (this.reason.textContent !== shown) this.reason.textContent = shown;
     this.reason.title = reason ?? "";
     this.moreBtn.disabled = this.mirror || this.sending;
     this.attach.disabled = this.mirror || this.sending || !this.draft || this.images.length >= 8;

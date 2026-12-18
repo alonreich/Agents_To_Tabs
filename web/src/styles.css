@@ -945,6 +945,7 @@ details.tool[hidden] { display: none; }
 .settings-pane .row > .grow, .settings-pane .chip { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .settings-pane .row.check > div { flex: 1; min-width: 120px; }
 .settings-pane .reset-pref { font-size: 12px; }
+.settings-pane .reset-pref[hidden] { display: none; }
 .settings-pane .font-preview { padding: 12px; background: var(--field); border: 1px solid var(--field-line); border-radius: 6px; overflow-wrap: anywhere; }
 .settings-pane input[type=range] { width: 100%; accent-color: var(--accent); }
 .settings-pane .account-danger { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--bad); margin-top: 12px; padding-top: 8px; color: var(--muted); }

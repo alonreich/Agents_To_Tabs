@@ -573,7 +573,7 @@ public sealed class Bridge : IDisposable
             case "settings.resetGroup":
             {
                 var group = S(a, "section");
-                if (!ConfirmNative("Reset section", $"Reset {group} to its defaults? This replaces your choices in this section.")) return OpResult.Fail("Nothing changed.");
+                if (!ConfirmNative("Reset section", $"Reset {group} to its defaults? This replaces your choices in this section.")) return OpResult.Cancelled("Nothing changed.");
                 var reset = _c.ResetGroup(group);
                 if (reset.Ok && group == "Components") await Task.Run(_c.DetectClaude);
                 return reset;
@@ -584,17 +584,17 @@ public sealed class Bridge : IDisposable
                 try { ApplyPatch(trial, patch); }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
                 if (!Coordinator.ValidPreferences(trial)) return OpResult.Fail("Check the allowed values and folder names.");
-                if (trial.RetentionHours < _c.Settings.RetentionHours && !ConfirmNative("Shorten history", $"Cleanup permanently removes versions older than {trial.RetentionHours} hours. Continue?")) return OpResult.Fail("History length unchanged.");
+                if (trial.RetentionHours < _c.Settings.RetentionHours && !ConfirmNative("Shorten history", $"Cleanup permanently removes versions older than {trial.RetentionHours} hours. Continue?")) return OpResult.Cancelled("History length unchanged.");
                 if (trial.DefaultMode == PermissionMode.Turbo && _c.Settings.DefaultMode != PermissionMode.Turbo && !_c.Settings.TurboRiskAccepted)
                     return new OpResult(false, "Accept the Turbo risks first.", null, new { needsWaiver = true });
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
             case "settings.reset":
                 if (!Coordinator.Editable(S(a, "name")) || HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
-                if (S(a, "name").Equals("excludePatterns", StringComparison.OrdinalIgnoreCase) && !ConfirmNative("Reset exclusions", "Replace the list with the default folders? Custom folders may be recorded again.")) return OpResult.Fail("Folder list unchanged.");
+                if (S(a, "name").Equals("excludePatterns", StringComparison.OrdinalIgnoreCase) && !ConfirmNative("Reset exclusions", "Replace the list with the default folders? Custom folders may be recorded again.")) return OpResult.Cancelled("Folder list unchanged.");
                 return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
             case "settings.resetAll":
-                if (!ConfirmNative("Restore all defaults", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Windows startup and recovery choices.")) return OpResult.Fail("Nothing was changed.");
+                if (!ConfirmNative("Reset all settings", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Windows startup and recovery choices.")) return OpResult.Cancelled("Nothing was changed.");
                 _c.ResetAllSettings();
                 return OpResult.Success(message: "All settings are back to their defaults.");
             case "settings.export":
@@ -697,12 +697,12 @@ public sealed class Bridge : IDisposable
                     "diagnostics" => "Diagnostic logs",
                     _ => throw new ArgumentException("Unknown removal category.")
                 });
-                if (!ConfirmNative("Remove app data", "Agents To Tabs will permanently remove:\n\n• " + string.Join("\n• ", names) + "\n\nfrom " + _c.Paths.Root + "\n\nYour project files are not touched. This cannot be undone.")) return OpResult.Fail("Nothing was removed.");
+                if (!ConfirmNative("Remove app data", "Agents To Tabs will permanently remove:\n\n• " + string.Join("\n• ", names) + "\n\nfrom " + _c.Paths.Root + "\n\nYour project files are not touched. This cannot be undone.")) return OpResult.Cancelled("Nothing was removed.");
                 return await Task.Run(() => _c.RemoveAppData(cats));
             }
             case "data.removeAll":
                 if (B(a, "on") && !ConfirmNative("Remove all app data", "When you choose Exit, Agents To Tabs will delete this folder and everything in it:\n\n" + _c.Paths.Root + "\n\nSettings, tabs, queues, drafts, history and the sign-in profiles of added accounts are removed. Your project files are not touched."))
-                    return OpResult.Fail("Nothing was scheduled.");
+                    return OpResult.Cancelled("Nothing was scheduled.");
                 return _c.ScheduleFullRemoval(B(a, "on"));
             case "storage":
                 var parts = _c.Retention.Inventory();

@@ -24,6 +24,23 @@ public sealed class PreferencesTests
     }
 
     [Fact]
+    public void SnapshotCarriesSettingDefaultsAndCancelIsMarked()
+    {
+        using var f = new CoordinatorFixture();
+        var c = f.C;
+        c.UpdateSettings(s => s.EditorFontSize = 22);
+        var snapshot = c.Snapshot();
+        var defaults = Assert.IsType<AppSettings>(snapshot.GetType().GetProperty("settingsDefaults")!.GetValue(snapshot));
+        Assert.Equal(new AppSettings().EditorFontSize, defaults.EditorFontSize);
+        Assert.Equal(22, c.Settings.EditorFontSize);
+        var cancelled = OpResult.Cancelled("Nothing changed.");
+        Assert.False(cancelled.Ok);
+        Assert.Equal("Nothing changed.", cancelled.Message);
+        Assert.Equal(true, cancelled.Data!.GetType().GetProperty("cancelled")!.GetValue(cancelled.Data));
+        Assert.Null(OpResult.Fail("Nothing changed.").Data);
+    }
+
+    [Fact]
     public void PortableSettingsRespectConsentAndPreview()
     {
         using var f = new CoordinatorFixture();

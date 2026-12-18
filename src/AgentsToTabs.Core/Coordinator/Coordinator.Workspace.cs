@@ -8,6 +8,7 @@ namespace AgentsToTabs.Core.Coordinator;
 public sealed record OpResult(bool Ok, string? Message = null, string? Id = null, object? Data = null)
 {
     public static OpResult Fail(string message) => new(false, message);
+    public static OpResult Cancelled(string message) => new(false, message, null, new { cancelled = true });
     public static OpResult Success(string? id = null, string? message = null, object? data = null) => new(true, message, id, data);
 }
 

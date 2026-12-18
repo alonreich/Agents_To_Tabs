@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Esc now saves a voice memo recording instead of throwing it away. Ctrl+Z undoes a session delete from inside Sessions. Cancel in a confirm box no longer shows an error. Settings show Reset only on changed options, and the wait reason shows once.
 
 ## [v26.12.1720.0] - 2026-12-17
 - Settings: changing one session's mode no longer changes your default; use Make … the default in the mode menu. Removing an account can also delete its saved sign-in. Never record these folders accepts paths like src/generated.
