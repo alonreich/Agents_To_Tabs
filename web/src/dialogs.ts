@@ -635,7 +635,7 @@ let settingsWindow: { dialog: HTMLElement; navigate: (section?: string) => void 
 const LOOK = "Look and typing", TOOLS = "Updates and tools";
 const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage", Appearance: LOOK, Components: TOOLS };
 export const START_SPEEDS: [string, string, number, number][] = [["gentle", "Gentle (one at a time)", 5, 1], ["normal", "Normal", 3, 3], ["fast", "Fast", 0, 6]];
-export const LAUNCH_CHOICES: [string, string, boolean, boolean][] = [["empty", "Start empty", false, false], ["tabs", "Reopen my tabs", true, false], ["send", "Reopen tabs and send waiting messages", true, true]];
+export const LAUNCH_CHOICES: [string, string, boolean, boolean][] = [["empty", "Start empty", false, false], ["tabs", "Reopen my tabs", true, false], ["send", "Reopen tabs and continue", true, true]];
 
 export function revealButton(input: HTMLInputElement): HTMLButtonElement {
   const b = h("button", { type: "button", class: "icon reveal", title: "Show key", "aria-label": "Show key", "aria-pressed": "false", onclick: () => {
@@ -933,7 +933,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("h3", null, "Settings backup"),
         h("div", null, h("p", { class: "muted small" }, "Export preferences only. Accounts, keys, local app paths and risk approvals stay on this PC."), h("div", { class: "actions start" },
           h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Back up settings…"),
-          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Import settings…"),
+          h("button", { dataset: { fk: "import" }, title: "Load settings from a backup file. Your current choices are replaced; accounts and sessions stay.", onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Import settings…"),
           ), exported),
       ];
     },
@@ -962,7 +962,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       num("editorFontSize", "Text size", { min: 10, max: 28, unit: "px", help: "Change the text size in the message box. The default is 14 pixels. This does not change the text sent to Claude." }),
       check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Click an underline, or press Ctrl+. on it, to fix it. Runs on this PC; nothing is sent anywhere."),
       check("learnPhrases", "Suggest my repeated sentences", "After you send the same sentence twice, typing its first two words shows the rest in gray. Press Tab or → to accept it. Learned only from your sent messages and kept encrypted on this PC."),
-      h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, onclick: async () => {
+      h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, title: "Delete every sentence the app learned from your messages. Suggestions start over from nothing.", onclick: async () => {
         const r = await call<any>("phrases.forget");
         if (!r.ok && r.data?.cancelled) return;
         toast(r.ok ? r.message ?? "Forgotten" : r.error ?? "Nothing was forgotten.", r.ok ? "success" : "failure");
@@ -1040,7 +1040,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           } }, "Browse…")),
           asText, invalid),
         h("div", { class: "row" }, h("span", { class: "grow", title: `Kept data: ${bytes(d.protectedBytes)} · ${d.root ?? ""}` }, `Using ${bytes(d.used)} of ${bytes(d.limit)}`),
-          h("button", { dataset: { fk: "cleanup" }, onclick: async (event: any) => { const b = event.currentTarget; b.disabled = true; const r = await call<any>("cleanupNow"); b.disabled = false; b.textContent = r.ok ? "Clean up now" : "Retry cleanup"; toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); if (r.ok) await rerender(); } }, "Clean up now")),
+          h("button", { dataset: { fk: "cleanup" }, title: "Remove old history now instead of waiting. Current work, drafts and sign-ins are kept.", onclick: async (event: any) => { const b = event.currentTarget; b.disabled = true; const r = await call<any>("cleanupNow"); b.disabled = false; b.textContent = r.ok ? "Clean up now" : "Retry cleanup"; toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); if (r.ok) await rerender(); } }, "Clean up now")),
         d.limit != null && d.limit < s.storageBudgetBytes && h("div", { class: "muted small" }, `Lowered to ${bytes(d.limit)} because the disk is nearly full.`),
         d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
         h("details", null, h("summary", null, "What is stored"),
@@ -1118,7 +1118,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("div", { class: "row" },
           h("span", { class: "grow muted small" }, pending.length ? pending.map((u) => `${u.name} ${u.latest} is out (you have ${u.installed})`).join(" · ") : S.updateFailures?.length ? "" : S.updatesCheckedAt ? "No updates waiting." : "No check completed yet.",
             !!S.updateFailures?.length && h("div", { class: "warn-text" }, "Could not check " + S.updateFailures.join(", ") + ". Choose Check now to retry.")),
-          h("button", { dataset: { fk: "updates-check" }, onclick: async (e: MouseEvent) => {
+          h("button", { dataset: { fk: "updates-check" }, title: "Look for new versions of Claude Code, Node.js and npm now. Nothing installs without your OK.", onclick: async (e: MouseEvent) => {
             const b = e.currentTarget as HTMLButtonElement; b.disabled = true; b.textContent = "Checking…";
             const r = await call("updates.check");
             b.disabled = false; b.textContent = "Check now";
@@ -1144,8 +1144,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("input", { type: "radio", name: "claude", checked: c.selected?.path === i.path, onchange: async () => { const x = await call("components.chooseClaude", { path: i.path }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } }),
           h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
         h("div", { class: "actions start" },
-          h("button", { dataset: { fk: "claude-choose" }, onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } } }, "Choose another…"),
-          h("button", { dataset: { fk: "recheck" }, onclick: async () => { const r = await call("components.recheck"); if (!r.ok) toast(r.error ?? "Could not check again.", "failure"); await rerender(); } }, "Recheck"),
+          h("button", { dataset: { fk: "claude-choose" }, title: "Pick a claude.exe or claude.cmd file yourself.", onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } } }, "Choose another…"),
+          h("button", { dataset: { fk: "recheck" }, title: "Search this PC again for Claude Code, Node.js, npm and Git.", onclick: async () => { const r = await call("components.recheck"); if (!r.ok) toast(r.error ?? "Could not check again.", "failure"); await rerender(); } }, "Recheck"),
           !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.ok ? x.message ?? "Installing Claude Code" : x.error ?? "Not installed", x.ok ? "info" : "failure"); } }, "Install Claude Code (npm)")),
         about("Draft editor", "Choose Notepad++ to edit drafts outside this app. Automatic detection checks common installation folders."),
         s.notepadPlusPlusPath && s.notepadPlusPlusPath !== c.notepadpp && h("div", { class: "warn-text" }, "Saved editor missing: " + s.notepadPlusPlusPath),

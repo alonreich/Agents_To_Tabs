@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Settings: *Reset section* on Updates and tools no longer forgets the Claude Code and Notepad++ you chose, and its question says what stays; dropdowns have one width; *When the app opens* reads *Reopen tabs and continue*; more buttons explain themselves when you point at them.
 - Fixed: sessions started outside the app could not be resumed ("Owner unknown"). They now open in a tab and continue; if Claude Code is running in another window, the tab asks you to confirm with *I closed it* first.
 - Fixed: Overview asks before throwing away a typed reply and keeps replies when you open a tab; Turbo sessions show a red *Turbo* label; messages no longer cover the More and Stop buttons and stay while you point at them; after opening a pull request you get an *Open pull request* button; dragging a tab one place to the right works; deleted recipes can be undone; *Changes (200+)* when there are more; delivering a message from another session no longer replaces your clipboard; Overview shows the same Working spinner as tabs.
 

@@ -542,7 +542,7 @@ public sealed partial class Coordinator : IDisposable
         [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases", "GrammarCheck"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
-        [ToolsSection] = ["CheckUpdates", "SkippedVersions", "NotepadPlusPlusPath", "ClaudePath"]
+        [ToolsSection] = ["CheckUpdates", "SkippedVersions"]
     };
 
     public const string LookSection = "Look and typing";
@@ -558,6 +558,13 @@ public sealed partial class Coordinator : IDisposable
     private static readonly HashSet<string> LocalEditable = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(AppSettings.StartWithWindows), nameof(AppSettings.StartMinimized), nameof(AppSettings.ResumeAfterWindowsRestart),
+    };
+
+    public static string ResetGroupPrompt(string section) => SectionName(section) switch
+    {
+        "General" => "Reset General to its defaults? This replaces your choices in this section. Start with Windows, Reopen after Windows restarts and Start minimized stay as they are.",
+        ToolsSection => "Reset Updates and tools to its defaults? Update checks turn on and skipped versions are shown again. The chosen Claude Code and Notepad++ stay.",
+        var name => $"Reset {name} to its defaults? This replaces your choices in this section.",
     };
 
     public OpResult ResetGroup(string section)

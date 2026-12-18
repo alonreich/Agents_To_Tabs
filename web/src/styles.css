@@ -649,7 +649,7 @@ button.live-item:focus-visible { outline: 2px solid var(--accent); }
 .settings-main .autosave { margin: 0 0 4px; }
 .settings-pane .setting { margin: 2px 0 8px; }
 .settings-pane .help { margin-top: 2px; max-width: 62ch; }
-.settings-pane select { min-width: 12em; max-width: 22em; }
+.settings-pane select { width: 13em; max-width: 100%; }
 .settings-pane .unit { min-width: 2.2em; }
 .settings-pane .is-disabled :is(input, select, label, .unit, button:not(.info-btn)) { opacity: .55; }
 .settings-pane .is-disabled .help { color: var(--muted); }

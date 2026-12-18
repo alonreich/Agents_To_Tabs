@@ -583,10 +583,8 @@ public sealed class Bridge : IDisposable
             case "settings.resetGroup":
             {
                 var group = S(a, "section");
-                if (!ConfirmNative("Reset section", $"Reset {group} to its defaults? This replaces your choices in this section.")) return OpResult.Cancelled("Nothing changed.");
-                var reset = _c.ResetGroup(group);
-                if (reset.Ok && Coordinator.SectionName(group) == Coordinator.ToolsSection) await Task.Run(_c.DetectClaude);
-                return reset;
+                if (!ConfirmNative("Reset section", Coordinator.ResetGroupPrompt(group))) return OpResult.Cancelled("Nothing changed.");
+                return _c.ResetGroup(group);
             }
             case "settings.update":
                 var patch = a.TryGetProperty("patch", out var pv) ? pv : default;

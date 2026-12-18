@@ -332,6 +332,21 @@ public class FinderTests
     }
 
     [Fact]
+    public void ResettingUpdatesAndToolsKeepsTheChosenPrograms()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.ClaudePath = @"D:\\Tools\\claude.exe"; s.NotepadPlusPlusPath = @"D:\\Tools\\notepad++.exe"; s.CheckUpdates = false; s.SkippedVersions["node"] = "24.0.0"; });
+        Assert.True(f.C.ResetGroup("Components").Ok);
+        Assert.Equal(@"D:\\Tools\\claude.exe", f.C.Settings.ClaudePath);
+        Assert.Equal(@"D:\\Tools\\notepad++.exe", f.C.Settings.NotepadPlusPlusPath);
+        Assert.True(f.C.Settings.CheckUpdates);
+        Assert.Empty(f.C.Settings.SkippedVersions);
+        Assert.Contains("chosen Claude Code and Notepad++ stay", Coordinator.ResetGroupPrompt("Components"));
+        Assert.Contains("Start with Windows", Coordinator.ResetGroupPrompt("General"));
+        Assert.Equal("Reset Usage to its defaults? This replaces your choices in this section.", Coordinator.ResetGroupPrompt("Usage"));
+    }
+
+    [Fact]
     public void RestoringOneSectionLeavesTheOthersAlone()
     {
         using var f = new CoordinatorFixture();
