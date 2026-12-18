@@ -4,6 +4,8 @@ Get explicit approval before running `.\build.cmd` from the repository root. For
 
 `build.cmd` also needs a clean pushed `main`, `gh` signed in, notes under `## [Unreleased]` in `docs/CHANGELOG.md`, and the code-signing certificate named in `ssl-certificate/thumbprint.txt`.
 
+> **Private files and signing keys.** Private local files for this project belong in `..\Projects_Sensitive_Data\Agents_to_Tabs\`, outside the repository. Keep this folder out of Git. Signing keys and credentials managed by the Windows certificate store, a hardware token, or a CI secret store must stay in that store. Never export or copy them into this folder. The shipped app must work without this folder.
+
 ## Launch order
 
 `build.cmd` → `node build/official.mjs` → main CI check → `build/Bootstrap.ps1 -Command build` → shared RepoBuild → signed private release → version CI and public checks. Inspect the outer launcher's final result.
@@ -16,7 +18,7 @@ The launcher compares two authenticated GitHub response dates before registratio
 
 ## Signing and publication
 
-Keep the signing key in the current user's Personal certificate store. Put its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`. The self-signed certificate does not establish public trust. After the signed private release, the launcher checks CI on the version commit and compares the MSI version, signer, timestamp and hash with the private release. Only the MSI and generated download instructions with the checksum go to the public repository. Its tag targets the pinned README commit. The launcher checks the draft digest before publication and downloads anonymously to verify it afterward.
+Keep the signing key in the current user's Personal certificate store (`Cert:\CurrentUser\My`, with its private key). Put only its SHA-1 thumbprint in the ignored `ssl-certificate/thumbprint.txt`; RepoBuild (`build/app.json` › `sign.thumbprintFiles`) and `build/verify-installer.ps1` read it. The thumbprint is not secret: every signed MSI carries it. On a fresh release PC, import the certificate into that store and write its thumbprint (40 lowercase hex characters, `<thumbprint>`) to that file. The self-signed certificate does not establish public trust. After the signed private release, the launcher checks CI on the version commit and compares the MSI version, signer, timestamp and hash with the private release. Only the MSI and generated download instructions with the checksum go to the public repository. Its tag targets the pinned README commit. The launcher checks the draft digest before publication and downloads anonymously to verify it afterward.
 
 After creating a draft, uploading the MSI or publishing, the launcher retries delayed GitHub reads up to ten times at three-second intervals. It never repeats a write during polling.
 

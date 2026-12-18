@@ -7,6 +7,12 @@
 - [Offline tests](../tests/README.md) — restored dependencies, Edge, Python 3 and Playwright. Only icon regeneration needs Pillow.
 - [Official release](RELEASE.md) — additional signing and CI requirements.
 
+## Private files
+
+> Private local files for this project belong in `..\Projects_Sensitive_Data\Agents_to_Tabs\`, outside the repository. Keep this folder out of Git. Signing keys and credentials managed by the Windows certificate store, a hardware token, or a CI secret store must stay in that store. Never export or copy them into this folder. The shipped app must work without this folder.
+
+Today the build needs no file from that folder. A fresh development machine needs nothing private for `dev.cmd`, `dev_build.cmd` or the tests (dev builds without a certificate are unsigned with a warning). Only an official release needs the signing certificate in `Cert:\CurrentUser\My` and its thumbprint in the ignored `ssl-certificate/thumbprint.txt` ([Release](RELEASE.md#signing-and-publication)). Build output (`bin`, `obj`, `artifacts`, `compiled`) and `logs` are ignored and can record this PC's folder paths: never zip or share them; delete them and rebuild instead. After deleting `obj` folders, run `dotnet restore AgentsToTabs.sln` before `.\test\run-tests.cmd`. Release publish uses `DebugType=none`, so shipped binaries carry no build path.
+
 ## First offline run
 
 1. Install the listed SDK, Node.js with npm, Microsoft Edge and Python 3. In the Python environment used for testing, run `python -m pip install playwright`. The renderer uses Edge with a mock host.
