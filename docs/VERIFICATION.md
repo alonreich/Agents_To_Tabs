@@ -96,7 +96,7 @@ Tests establish the specific behavior they exercise. Pending integration checks 
 | 25 | V / I | `F25_QueuedWorkWithoutAProcessIsStartedAutomatically`, `F25_AutoStartFailureIsVisibleNotSilent`, `F25_ReadySendWaitsForVerifiedIdentityThenDispatches`; transfer receive with a real CLI is I |
 | 28 | V | `F28_SharedSignInSharesUsage`, `F28_IdentityChangeHoldsWorkAndClearsUsage` |
 | 30 | V | `F30_HandoverCarriesFullGoalOwnerNotesAndQueuedText`, `F30_MissingFactsAreMarkedUnknown` |
-| 34 | V | `F34_OwnershipAndQuietAreExplicit`, `F34_ResumeOfUnverifiedConversationIsRefusedButCopyIsAllowed` |
+| 34 | V | `F34_OwnershipAndQuietAreExplicit`, `F34_ResumeOfUnverifiedConversationIsRefusedButCopyIsAllowed`, `ExternalSessionWithoutRecordedOwnerCanBeResumedInItsOwnProfile`, `ExternalResumeWithAnotherClaudeRunningOpensTabWithoutStarting` |
 | 37 | V / I | `F37_ExchangeDecodingHandlesBomsAndRejectsBrokenUtf8`; live Notepad++ save/delete is I |
 | 38 | V | `F38_StorageCountsEveryCategoryAndStopsCaptureAtTheLimit`, `F38_ReservationsWithinBudgetSucceed` |
 | 40 | V | `F40_FileLinkOffersAChoiceWhenSeveralVersionsExist` |

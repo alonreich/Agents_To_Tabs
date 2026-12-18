@@ -228,12 +228,10 @@ public sealed partial class Coordinator
                 if (Missions.Values.Any(m => m.ConversationId.Equals(sessionId, StringComparison.OrdinalIgnoreCase)))
                     return OpResult.Fail("This conversation is already open in Agents To Tabs.");
                 var ownership = ExternalSessions.Ownership(ExternalSessions.ProfileAccountUuid(configDir), s.OwnerAccountUuid);
-                if (ownership != "verified")
-                    return OpResult.Fail(ownership == "different" ? "This conversation was started by a different sign-in. Open it as a copy instead." : "It is not known which sign-in started this conversation. Open it as a copy instead.");
+                if (ownership == "different")
+                    return OpResult.Fail("This conversation was started by a different sign-in. Open it as a copy instead.");
                 if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow))
                     return OpResult.Fail("It may still be open in another terminal. Close it there and wait a few minutes, or open it as a copy.");
-                if (ForeignClaudeCount() is not 0)
-                    return OpResult.Fail("Claude Code is running in another window on this PC, and it might be this conversation. Close it there, or open this conversation as a copy.");
             }
         }
         var claim = ClaimProject(s.Cwd!, accountId);
@@ -255,6 +253,13 @@ public sealed partial class Coordinator
             OpenViewLocked(m, ViewRole.Controller);
             SaveWorkspace(ws);
             id = m.Id;
+        }
+        bool elsewhere;
+        lock (_gate) elsewhere = !asCopy && ExternalActivityFor(Missions[id]) != "closed";
+        if (elsewhere)
+        {
+            Changed();
+            return OpResult.Success(id, "Opened. Claude Code is running in another window. If this conversation is not open there, choose \"I closed it\" on the tab.");
         }
         var r = StartRun(id, resume: !asCopy);
         Changed();

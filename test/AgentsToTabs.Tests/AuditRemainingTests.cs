@@ -421,6 +421,58 @@ public class AuditRemainingTests
         Assert.False(r.Ok);
     }
 
+    private static string WriteExternalTranscript(string configDir, string cwd, string? owner)
+    {
+        var id = Guid.NewGuid().ToString();
+        var dir = Path.Combine(configDir, "projects", "outside");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, id + ".jsonl");
+        var lines = new List<string>();
+        if (owner is not null) lines.Add(JsonSerializer.Serialize(new { type = "session-owner", accountUuid = owner }));
+        lines.Add(JsonSerializer.Serialize(new { type = "user", cwd, timestamp = "2026-05-01T09:00:00Z", message = new { role = "user", content = "Fix the login page" } }));
+        File.WriteAllLines(path, lines);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
+        return id;
+    }
+
+    [Fact]
+    public void ExternalSessionWithoutRecordedOwnerCanBeResumedInItsOwnProfile()
+    {
+        using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        f.SignInProfile(a, "u1");
+        var cfg = f.C.Accounts[a].ConfigDir!;
+        var noOwner = WriteExternalTranscript(cfg, f.ProjectA.Path, null);
+        var other = WriteExternalTranscript(cfg, f.ProjectA.Path, "u2");
+        var found = f.C.Search(a, "", "all", out _);
+        var unknown = Assert.Single(found, r => r.Id == noOwner);
+        Assert.True(unknown.CanResume);
+        Assert.Null(unknown.Note);
+        var foreign = Assert.Single(found, r => r.Id == other);
+        Assert.False(foreign.CanResume);
+        Assert.Contains("different sign-in", foreign.Note);
+        Assert.False(f.C.ResumeExternal(a, other).Ok);
+        var r = f.C.ResumeExternal(a, noOwner);
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal(noOwner, f.C.GetMission(r.Id!)!.ConversationId);
+        Assert.Contains(f.C.LiveRuns, x => x.MissionId == r.Id);
+    }
+
+    [Fact]
+    public void ExternalResumeWithAnotherClaudeRunningOpensTabWithoutStarting()
+    {
+        using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
+        var a = f.C.AddAccount(AccountKind.Subscription, "A").Id!;
+        f.SignInProfile(a, "u1");
+        var id = WriteExternalTranscript(f.C.Accounts[a].ConfigDir!, f.ProjectA.Path, "u1");
+        f.ForeignClaude = 1;
+        var r = f.C.ResumeExternal(a, id);
+        Assert.True(r.Ok, r.Message);
+        Assert.Contains("I closed it", r.Message);
+        Assert.DoesNotContain(f.C.LiveRuns, x => x.MissionId == r.Id);
+        Assert.True(f.C.ConfirmExternalClosed(r.Id!).Ok);
+    }
+
     [Fact]
     public void F37_ExchangeDecodingHandlesBomsAndRejectsBrokenUtf8()
     {

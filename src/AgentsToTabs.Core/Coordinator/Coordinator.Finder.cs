@@ -71,11 +71,10 @@ public sealed partial class Coordinator
                         var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
                         if (q.Length > 0 && score <= 0) continue;
                         var note = ownership == "different" ? "Started by a different sign-in · can only be opened as a copy"
-                            : ownership == "unknown" ? "Owner unknown · can only be opened as a copy"
                             : !quiet ? "May be open in another terminal · can only be opened as a copy" : null;
                         results.Add(new("external", s.SessionId, title, TabLabels.Compute([s.Cwd]).Values.First(), s.Cwd,
                             "Started outside", s.LastWrite, false, 0, s.FirstPrompt is null ? null : Bound(s.FirstPrompt, 160), score, null, null,
-                            acc.Id, acc.Alias, acc.Color, acc.Email, !mismatch && quiet, note));
+                            acc.Id, acc.Alias, acc.Color, acc.Email, ownership != "different" && quiet, note));
                     }
                 }
             }

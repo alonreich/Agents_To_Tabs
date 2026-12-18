@@ -789,17 +789,26 @@ export class PromptEditor {
 
   private manageRecipes(list: { id: string; label: string; text: string }[]) {
     const rows = h("div", { class: "list recipes-list" });
-    const draw = (items: typeof list) => {
+    let current = list.slice();
+    const draw = () => {
       clear(rows);
-      if (!items.length) rows.append(h("p", { class: "muted" }, "No recipes. Save one from the Recipes menu."));
-      for (const x of items) rows.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("strong", null, x.label), h("div", { class: "muted small", dir: "auto" }, x.text)),
+      if (!current.length) rows.append(h("p", { class: "muted" }, "No recipes. Save one from the Recipes menu."));
+      for (const x of current) rows.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("strong", null, x.label), h("div", { class: "muted small", dir: "auto" }, x.text)),
         h("button", { class: "danger-text", "aria-label": "Delete recipe " + x.label, onclick: async () => {
           const d = await call("recipes.delete", { id: x.id });
           if (!d.ok) { this.host.toast(d.error ?? "Not deleted.", "failure"); return; }
-          draw(items.filter((y) => y.id !== x.id));
+          current = current.filter((y) => y.id !== x.id);
+          draw();
+          this.host.toastAction(`Deleted recipe "${x.label}".`, "Undo", async () => {
+            const back = await call("recipes.save", { label: x.label, text: x.text });
+            if (!back.ok) { this.host.toast(back.error ?? "The recipe was not restored.", "failure"); return; }
+            current = [...current, { ...x, id: back.resultId ?? x.id }];
+            if (rows.isConnected) draw();
+            else this.host.toast("Recipe restored.", "success");
+          });
         } }, "Delete")));
     };
-    draw(list);
+    draw();
     modal("Recipes", rows);
   }
   insert(text: string) {
@@ -851,7 +860,7 @@ function confirmLeave(onDiscard: () => void) {
       h("button", { class: "danger", onclick: () => { dlg.remove(); onDiscard(); } }, "Discard text"))));
 }
 
-export function modal(title: string, body: Node, opts: { wide?: boolean; busy?: () => boolean; onClose?: () => void; dirty?: () => boolean } = {}): HTMLDivElement {
+export function modal(title: string, body: Node, opts: { wide?: boolean; busy?: () => boolean; onClose?: () => void; dirty?: () => boolean; onDiscard?: () => void } = {}): HTMLDivElement {
   const opener = document.activeElement as HTMLElement | null;
   const openerKey = opener?.dataset?.fk;
   const close = () => {
@@ -863,7 +872,7 @@ export function modal(title: string, body: Node, opts: { wide?: boolean; busy?: 
   const requestClose = (fromBackdrop = false) => {
     if (opts.busy?.()) return;
     if (!opts.dirty?.()) { close(); return; }
-    if (!fromBackdrop) confirmLeave(close);
+    if (!fromBackdrop) confirmLeave(() => { opts.onDiscard?.(); close(); });
   };
   const box = h("div", { class: "modal" + (opts.wide ? " wide" : ""), role: "dialog", "aria-modal": "true", "aria-label": title },
     h("div", { class: "modal-head" }, h("h2", null, title), h("button", { class: "icon", onclick: () => requestClose(), "aria-label": "Close" }, "×")),

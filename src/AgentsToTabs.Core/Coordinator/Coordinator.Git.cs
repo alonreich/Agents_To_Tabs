@@ -71,6 +71,12 @@ public sealed partial class Coordinator
     }
 
     private readonly Dictionary<string, (List<string> Files, object Data)> _shipReviews = new();
+    private readonly Dictionary<string, string> _pullRequestUrls = new();
+
+    public string? PullRequestUrl(string missionId)
+    {
+        lock (_gate) return _pullRequestUrls.GetValueOrDefault(missionId);
+    }
 
     public OpResult ShipReview(string missionId)
     {
@@ -127,6 +133,8 @@ public sealed partial class Coordinator
             var pr = GitOps.CreatePullRequest(folder);
             if (!pr.Ok) return new(false, string.Join(". ", steps.Append("Pull request failed: " + pr.Problem)) + ".");
             url = pr.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault(l => l.Trim().StartsWith("https://", StringComparison.Ordinal))?.Trim();
+            if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var prUri) && prUri.Scheme == Uri.UriSchemeHttps) lock (_gate) _pullRequestUrls[missionId] = url;
+            else url = null;
             steps.Add("Opened a pull request");
         }
         lock (_gate) LogEvent("ship", m.AccountId, m.Id, null, new { push, pullRequest, files = st.Files.Count });

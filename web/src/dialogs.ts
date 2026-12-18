@@ -242,7 +242,7 @@ function summaryFor(it: any): Promise<string | null> {
   return p;
 }
 
-export async function openShip(t: any, toast: Toast) {
+export async function openShip(t: any, toast: Toast, lasting?: (text: string, label: string, fn: () => void, opts?: { ms?: number }) => void) {
   const r = await call<any>("ship.preview", { missionId: t.missionId });
   if (!r.ok) { toast(r.error ?? "Git is not available here", "failure"); return; }
   const p = r.data;
@@ -271,7 +271,8 @@ export async function openShip(t: any, toast: Toast) {
     if (res.data?.cancelled) { sync(); return; }
     if (!res.ok) { toast(res.error ?? "Nothing was committed", "failure"); sync(); return; }
     dlg.remove();
-    toast(res.message + (res.data?.url ? ` ${res.data.url}` : ""), "success");
+    if (res.data?.url && lasting) lasting(res.message ?? "Opened a pull request.", "Open pull request", () => { void call("ship.openPullRequest", { missionId: t.missionId }).then((o) => { if (!o.ok) toast(o.error ?? "The pull request did not open.", "failure"); }); }, { ms: 30000 });
+    else toast(res.message + (res.data?.url ? ` ${res.data.url}` : ""), "success");
   };
   message.focus();
 }

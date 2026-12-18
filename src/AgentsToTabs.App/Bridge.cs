@@ -692,6 +692,12 @@ public sealed class Bridge : IDisposable
             case "phrases.forget":
                 if (!ConfirmNative("Forget learned phrases", "Agents To Tabs will forget the sentences it learned from your messages. Suggestions start again from new messages.")) return OpResult.Cancelled("Nothing was forgotten.");
                 return _c.ForgetPhrases();
+            case "ship.openPullRequest":
+                {
+                    if (_c.PullRequestUrl(S(a, "missionId")) is not { } prUrl) return OpResult.Fail("No pull request was opened from this session yet.");
+                    Process.Start(new ProcessStartInfo(prUrl) { UseShellExecute = true });
+                    return OpResult.Success();
+                }
             case "ship.preview": return await Task.Run(() => _c.ShipPreview(S(a, "missionId")));
             case "ship.run":
                 {

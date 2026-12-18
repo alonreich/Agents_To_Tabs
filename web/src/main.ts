@@ -34,6 +34,7 @@ function announce(text: string, el: HTMLElement = announcer) {
 }
 
 function toast(text: string, kind = "info") {
+  placeToasts();
   showToast(toasts, text, kind);
 }
 setChatToast(toast);
@@ -47,6 +48,7 @@ function toastAction(text: string, label: string, fn: () => void, opts: { ms?: n
   const key = "Ctrl+Z";
   const el = h("div", { class: "toast success", role: "status" }, text, " ",
     h("button", { class: "link", dataset: { fk: "toast-undo" }, onclick: run, title: label === "Undo" ? `Undo (${key})` : label }, label === "Undo" ? `Undo · ${key}` : label));
+  placeToasts();
   toasts.appendChild(el);
   if (label === "Undo") pendingUndo = { el, fn: run };
   autoDismiss(el, opts.ms ?? 15000, () => { if (pendingUndo?.el === el) pendingUndo = null; });
@@ -254,21 +256,26 @@ function paceChip(u: any): HTMLElement | null {
   return h("span", { class: "pace-chip", role: "status", tabindex: 0, dataset: { fk: "pace" }, title: p.long, "aria-label": p.long }, "⏱ ", p.short);
 }
 
-let overview: { grid: HTMLElement; drafts: Map<string, string> } | null = null;
+let overview: { grid: HTMLElement } | null = null;
+const overviewDrafts = new Map<string, string>();
 const overviewSending = new Set<string>();
 
 function openOverview() {
   if (overview || !S?.activeAccountId) return;
   const grid = h("div", { class: "overview-grid", role: "list", "aria-label": "All sessions" });
-  overview = { grid, drafts: new Map() };
+  overview = { grid };
   drawOverview();
-  modal("Overview", grid, { wide: true, onClose: () => { overview = null; } }).classList.add("overview-modal");
+  const keep = () => { for (const input of grid.querySelectorAll<HTMLInputElement>(".ov-reply input")) { if (input.value.trim()) overviewDrafts.set(input.dataset.view!, input.value); else overviewDrafts.delete(input.dataset.view!); } };
+  modal("Overview", grid, { wide: true, dirty: () => [...grid.querySelectorAll<HTMLInputElement>(".ov-reply input")].some((x) => x.value.trim() !== ""),
+    onDiscard: () => { overviewDrafts.clear(); grid.querySelectorAll<HTMLInputElement>(".ov-reply input").forEach((x) => { x.value = ""; }); },
+    onClose: () => { keep(); overview = null; } }).classList.add("overview-modal");
   grid.querySelector<HTMLElement>(".ov-card")?.focus();
 }
 
 function drawOverview() {
   if (!overview) return;
-  const { grid, drafts } = overview;
+  const { grid } = overview;
+  const drafts = overviewDrafts;
   const focusedInput = (document.activeElement as HTMLElement | null)?.closest?.(".ov-card")?.getAttribute("data-view");
   for (const input of grid.querySelectorAll<HTMLInputElement>(".ov-reply input")) drafts.set(input.dataset.view!, input.value);
   clear(grid);
@@ -314,7 +321,7 @@ function drawOverview() {
 }
 
 function openFromOverview(viewId: string) {
-  [...document.querySelectorAll<HTMLElement>(".overview-modal")].forEach((d) => (d as any).requestClose ? (d as any).requestClose() : d.remove());
+  [...document.querySelectorAll<HTMLElement>(".overview-modal")].forEach((d) => (d as any).close ? (d as any).close() : d.remove());
   overview = null;
   activate(viewId);
 }
@@ -414,7 +421,7 @@ function renderTabs() {
     const word = tabStatus(t).word;
     const el = h("div", {
       class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}${finished.has(t.viewId) ? " just-done" : ""}`, role: "tab", tabindex: t.viewId === activeViewId ? 0 : -1, draggable: true, dataset: { fk: "tab-" + t.viewId },
-      "aria-label": `${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
+      "aria-label": `${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.turbo ? ", Turbo" : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
       style: { "--proj": projColor(t.projectId) },
       "aria-selected": t.viewId === activeViewId, title: `${t.fullPath}\n${t.title}\n${t.state}${t.note ? `\n📝 ${t.note}` : ""}${i < 9 ? `\nCtrl+${i + 1}` : ""}`,
       onclick: () => activate(t.viewId),
@@ -439,9 +446,8 @@ function renderTabs() {
       ondrop: (e: DragEvent) => {
         const from = e.dataTransfer?.getData("text/view");
         if (!from || from === t.viewId) return;
-        const ids = S.tabs.map((x: any) => x.viewId).filter((x: string) => x !== from);
-        ids.splice(ids.indexOf(t.viewId), 0, from);
-        void act("reorder", { viewIds: ids });
+        e.preventDefault();
+        void act("reorder", { viewIds: dropOrder(S.tabs.map((x: any) => x.viewId), from, t.viewId) });
       },
     },
       h("span", { class: "t-proj", "aria-hidden": true }),
@@ -469,6 +475,14 @@ function renderTabs() {
     if (t) renameTab(el, t);
   };
   tabsBar.onauxclick = (e: MouseEvent) => { if (e.button === 1 && e.target === tabsBar) openFinder(S, toast, focusActive, sessionUndo); };
+}
+
+export function dropOrder(ids: string[], from: string, onto: string): string[] {
+  const fromAt = ids.indexOf(from), ontoAt = ids.indexOf(onto);
+  if (fromAt < 0 || ontoAt < 0 || from === onto) return ids.slice();
+  const rest = ids.filter((x) => x !== from);
+  rest.splice(rest.indexOf(onto) + (fromAt < ontoAt ? 1 : 0), 0, from);
+  return rest;
 }
 
 async function activate(viewId: string) {
@@ -628,7 +642,7 @@ function ensurePane(t: any): Pane {
   side.classList.toggle("hidden", t.changesOpen !== true);
   side.classList.toggle("peek", t.changesOpen === true);
   drag(vsplit, (dx) => { const w = Math.max(260, Math.min(900, side.clientWidth - dx)); side.style.width = `${w}px`; },
-    () => call("layout", { viewId: t.viewId, changesWidth: side.clientWidth }), "x");
+    () => { placeToasts(); call("layout", { viewId: t.viewId, changesWidth: side.clientWidth }); }, "x");
   side.append(vsplit,
     h("div", { class: "side-head" }, h("strong", null, "Changes"),
       h("select", { "aria-label": "Show changes for", onchange: (e: any) => { pane.changeScope = e.target.value; loadChanges(pane); } },
@@ -678,6 +692,10 @@ function groupChanges(list: any[]): { key: string; items: any[] }[] {
     g.items.push(c);
   }
   return out;
+}
+
+export function changesCountText(st: { items: any[]; more: boolean }) {
+  return `${groupChanges(st.items).length}${st.more ? "+" : ""}`;
 }
 
 function changeTime(at: string) {
@@ -910,7 +928,7 @@ function tabMenuItems(t: any): MenuEntry[] {
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
     { label: `Project access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
-    t.git && t.role !== "Mirror" && { label: "Commit and share…", detail: t.worktree ? `branch ${t.worktree.branch}` : "commit, push, pull request", onClick: () => openShip(t, toast) },
+    t.git && t.role !== "Mirror" && { label: "Commit and share…", detail: t.worktree ? `branch ${t.worktree.branch}` : "commit, push, pull request", onClick: () => openShip(t, toast, toastAction) },
     t.worktree && t.role !== "Mirror" && { label: "Remove this copy…", detail: "keeps the branch", onClick: () => act("worktree.remove", { missionId: t.missionId }) },
     { label: "Save checkpoint…", key: "Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
@@ -1184,6 +1202,7 @@ function renderTitleRow(p: Pane, t: any) {
       h("span", { class: `state-label ${status.cls}`, title: stateTip }, stateText),
       h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(simple() ? folderName(t.fullPath) : t.fullPath)),
       t.model && !simple() && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
+      t.turbo && h("span", { class: "badge turbo", title: "Turbo: Claude acts without asking for permission" }, "Turbo"),
       t.priority !== "Normal" && h("span", { class: `badge ${t.priority === "Critical" ? "bad" : ""}`, title: t.priorityTip }, t.priority),
       t.activity && !simple() && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && !t.queue.length && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
@@ -1191,7 +1210,7 @@ function renderTitleRow(p: Pane, t: any) {
     h("div", { class: "tr-right" },
     noteChip(t),
     h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
-      onclick: () => toggleChangesPeek(p, t) }, `Changes${!simple() && changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
+      onclick: () => toggleChangesPeek(p, t) }, `Changes${!simple() && changeCache.get(p.viewId)?.items.length ? ` (${changesCountText(changeCache.get(p.viewId)!)})` : ""}`),
     !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
     !mirror && h("button", {
       class: "mode-cmd", dataset: { fk: "mode-" + t.viewId }, style: { display: "none" }, tabindex: -1, "aria-hidden": "true",
@@ -1202,6 +1221,7 @@ function renderTitleRow(p: Pane, t: any) {
     busy && !mirror && stopButton(p, t),
     t.status !== "Open" && h("button", { dataset: { fk: "reopen-" + t.viewId }, disabled: mirror, onclick: () => act("reopenMission", { missionId: t.missionId, viewId: t.viewId }) }, "Reopen"),
     more));
+  if (t.viewId === activeViewId) placeToasts();
 }
 
 function stopButton(p: Pane, t: any) {
@@ -1367,16 +1387,19 @@ function renderCards(p: Pane) {
       h("div", { class: "actions" },
         h("button", { dataset: { fk: "card-x-" + c.id }, onclick: async () => { const r = await act("cards.dismiss", { cardId: c.id }); if (r.ok) cardEdits.delete(c.id); } }, "Dismiss"),
         !edit && h("button", { class: "link", onclick: () => { openCards.delete(c.id); renderCards(p); } }, "Fold"),
-        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the message in your message box so you can review it before sending. It is also copied." : `Opens the message for review in ${c.toTitle || nameOfTab(c.to)}. It is also copied.`, onclick: async (e: MouseEvent) => {
+        h("button", { class: "primary", dataset: { fk: "card-go-" + c.id }, title: incoming ? "Puts the message in your message box so you can review it before sending." : `Opens the message for review in ${c.toTitle || nameOfTab(c.to)}.`, onclick: async (e: MouseEvent) => {
           const btn = e.currentTarget as HTMLButtonElement;
           if (btn.disabled) return;
           btn.disabled = true;
           try {
-            const clip = await call("clipboard.write", { text: txt.value });
             const r = await call<any>("cards.deliver", { cardId: c.id, text: txt.value });
-            if (!r.ok) { toast(`${r.error ?? "Not delivered"}${clip.ok ? " The message is on the clipboard." : ""}`, "failure"); return; }
+            if (!r.ok) {
+              const clip = await call("clipboard.write", { text: txt.value });
+              toast(`${r.error ?? "Not delivered"}${clip.ok ? " The message is on the clipboard." : ""}`, "failure");
+              return;
+            }
             cardEdits.delete(c.id);
-            toast(`${r.message ?? "Ready"}${clip.ok ? " The message is also on the clipboard." : " The clipboard was not available; the message is safe in the review draft."}`, clip.ok ? "success" : "info");
+            toast(r.message ?? "Ready", "success");
             const viewId = r.data?.viewId;
             for (let i = 0; viewId && i < 50 && !(S.tabs.some((x: any) => x.viewId === viewId) && panes.get(viewId)); i++) await new Promise((res) => setTimeout(res, 100));
             if (viewId && panes.get(viewId)) { await activate(viewId); await panes.get(viewId)?.editor.load(r.resultId ?? undefined); panes.get(viewId)?.editor.focus(); }
@@ -1498,7 +1521,18 @@ function placeDrawer() {
   drawer.style.top = `${Math.round(header.getBoundingClientRect().bottom)}px`;
 }
 
-window.addEventListener("resize", () => { if (!drawer.classList.contains("hidden")) placeDrawer(); });
+function placeToasts() {
+  const p = activeViewId ? panes.get(activeViewId) : null;
+  const edge = p && !p.root.classList.contains("hidden") ? p.holds : banner.childElementCount ? banner : header;
+  if (typeof edge.getBoundingClientRect !== "function") return;
+  toasts.style.setProperty("--toast-top", `${Math.round(edge.getBoundingClientRect().bottom) + 8}px`);
+  const column = p && !p.root.classList.contains("hidden") ? p.root.querySelector<HTMLElement>(".pane-body > .left") : null;
+  const side = p && changesOpen(p) && narrowLayout() ? p.side : null;
+  const right = Math.max(column ? window.innerWidth - column.getBoundingClientRect().right : 0, side ? window.innerWidth - side.getBoundingClientRect().left : 0);
+  toasts.style.setProperty("--toast-right", `${Math.round(right) + 14}px`);
+}
+
+window.addEventListener("resize", () => { placeToasts(); if (!drawer.classList.contains("hidden")) placeDrawer(); });
 
 function openDrawer() {
   drawerOpener = document.activeElement as HTMLElement | null;
@@ -1676,6 +1710,7 @@ function renderAll() {
   if (!S) return;
   const focus = captureFocus();
   renderAllInner();
+  placeToasts();
   restoreFocus(focus);
 }
 

@@ -13,7 +13,7 @@ public static class RequestSchema
         ["projects.release"] = ["projectId"], ["reclaim"] = ["projectId"], ["grants.add"] = ["projectId"], ["grants.revoke"] = ["projectId"],
         ["restore.recover"] = ["journalId"], ["handover.open"] = ["projectId"],
         ["session.undoDelete"] = ["token"], ["risk.accept"] = ["kind"], ["updates.skip"] = ["component", "version"], ["updates.dismiss"] = ["component"], ["updates.install"] = ["component"],
-        ["notices.resolve"] = ["id"], ["recipes.save"] = ["text"], ["recipes.delete"] = ["id"], ["ship.preview"] = ["missionId"], ["ship.run"] = ["missionId", "message"], ["worktree.remove"] = ["missionId"], ["drafts.flushed"] = ["token"], ["snapshot"] = ["runId"],
+        ["notices.resolve"] = ["id"], ["recipes.save"] = ["text"], ["recipes.delete"] = ["id"], ["ship.preview"] = ["missionId"], ["ship.run"] = ["missionId", "message"], ["ship.openPullRequest"] = ["missionId"], ["worktree.remove"] = ["missionId"], ["drafts.flushed"] = ["token"], ["snapshot"] = ["runId"],
     };
 
     public static IReadOnlyCollection<string> Names => Required.Keys;

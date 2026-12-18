@@ -873,8 +873,8 @@ button.live-toggle, button.diff-more { display: none; }
 }
 
 #app:has(.composer) > .toasts { pointer-events: none; max-width: min(440px, 90vw); }
-#app:has(.composer) > .toasts button { pointer-events: auto; }
-body:not(:has(.modal-backdrop)) #app:has(.composer) > .toasts { top: min(20vh, 130px); bottom: auto; }
+#app:has(.composer) > .toasts > .toast { pointer-events: auto; }
+body:not(:has(.modal-backdrop)) #app:has(.composer) > .toasts { top: var(--toast-top, min(20vh, 130px)); right: var(--toast-right, 14px); bottom: auto; }
 .ed-status:has(button) { flex: none; }
 .ed-status button { min-height: 24px; }
 @media (max-height: 375px) {
@@ -919,13 +919,13 @@ header.top { border-top: 1px solid var(--head-line); box-shadow: inset 0 1px 0 c
 details.tool[hidden] { display: none; }
 .shot-view { display: flex; justify-content: center; }
 .shot-view img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 4px; }
-.tab.busy .t-state { width: 12px; height: 12px; border-radius: 50%; background: transparent; border: 2px solid color-mix(in srgb, #6CC28F 28%, transparent); border-top-color: #6CC28F; border-right-color: #6CC28F; box-sizing: border-box; animation: busy-spin .9s linear infinite, busy-fade 2.4s ease-in-out infinite; }
+.tab.busy .t-state { width: 12px; height: 12px; border-radius: 50%; background: transparent; border: 2px solid color-mix(in srgb, var(--ok) 28%, transparent); border-top-color: var(--ok); border-right-color: var(--ok); box-sizing: border-box; animation: busy-spin .9s linear infinite, busy-fade 2.4s ease-in-out infinite; }
 .state-label.busy { color: var(--ok); }
-.state-label.busy::before { width: 11px; height: 11px; background: transparent; border: 2px solid color-mix(in srgb, #6CC28F 28%, transparent); border-top-color: #6CC28F; border-right-color: #6CC28F; box-sizing: border-box; animation: busy-spin .9s linear infinite, busy-fade 2.4s ease-in-out infinite; }
+.state-label.busy::before { width: 11px; height: 11px; background: transparent; border: 2px solid color-mix(in srgb, var(--ok) 28%, transparent); border-top-color: var(--ok); border-right-color: var(--ok); box-sizing: border-box; animation: busy-spin .9s linear infinite, busy-fade 2.4s ease-in-out infinite; }
 @keyframes busy-spin { to { transform: rotate(360deg); } }
 @keyframes busy-fade { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-.reduced-motion .tab.busy .t-state, .reduced-motion .state-label.busy::before { animation: none; }
-@media (prefers-reduced-motion: reduce) { .tab.busy .t-state, .state-label.busy::before { animation: none; } }
+.reduced-motion .tab.busy .t-state, .reduced-motion .state-label.busy::before, .reduced-motion .ov-card.busy .t-state { animation: none; }
+@media (prefers-reduced-motion: reduce) { .tab.busy .t-state, .state-label.busy::before, .ov-card.busy .t-state { animation: none; } }
 .cm-ghost { color: var(--fg); opacity: .45; font-style: italic; pointer-events: none; white-space: pre-wrap; }
 .cm-ghost-key { font-style: normal; font-size: 10.5px; margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }
 .cm-editor:has(.cm-ghost) .cm-placeholder { display: none; }
@@ -974,11 +974,11 @@ details.tool[hidden] { display: none; }
 .ov-reply { display: flex; gap: 6px; align-items: center; }
 .ov-reply input { flex: 1; min-width: 0; }
 .ov-card .t-state { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-.ov-card.busy .t-state { background: var(--info); }
+.ov-card.busy .t-state { width: 12px; height: 12px; background: transparent; border: 2px solid color-mix(in srgb, var(--ok) 28%, transparent); border-top-color: var(--ok); border-right-color: var(--ok); box-sizing: border-box; animation: busy-spin .9s linear infinite, busy-fade 2.4s ease-in-out infinite; }
 .ov-card.needs .t-state { background: var(--warn); }
 .ship { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 90vw); }
 .ship textarea { width: 100%; box-sizing: border-box; }
-.ship-files { max-height: 200px; overflow: auto; margin: 0; padding-left: 18px; font-family: var(--mono, monospace); font-size: 12px; }
+.ship-files { max-height: 200px; overflow: auto; margin: 0; padding-left: 18px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 .badge.copy { background: color-mix(in srgb, var(--info) 25%, transparent); }
 .code.clip { position: relative; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-left: 4px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, var(--term)); }
 .code.clip pre { padding: 10px 92px 10px 12px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
