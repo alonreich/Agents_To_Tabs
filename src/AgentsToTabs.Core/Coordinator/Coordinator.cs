@@ -537,7 +537,7 @@ public sealed partial class Coordinator : IDisposable
 
     private static readonly Dictionary<string, string[]> Groups = new()
     {
-        ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "ResumeAfterWindowsRestart", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StartWithWindows", "StartMinimized", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery"],
+        ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery"],
         ["Appearance"] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],

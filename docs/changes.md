@@ -3,6 +3,7 @@
 Technical changes only, under `## [Unreleased]`. `build.cmd` stamps that section with the release version. User-facing impact goes to [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
+- Settings audit: `.folders-text` details for the exclusion textarea; Storage drops the Configured/Effective line and adds *Lowered to* when `limit < storageBudgetBytes`; `settings.export`/`settings.import`/`settings.browseNotepad` cancels return `OpResult.Cancelled`; `Groups["General"]` no longer resets StartWithWindows, StartMinimized, ResumeAfterWindowsRestart; Usage: earlyHint90 under the master switch, headings *5-hour limit*/*Weekly limit*, *Skip if reset is within*; `.reset-pref` min-height 24 px. Tests: renderer UI-S1/S2/S3/S6/S7, A6/SET9/SA-4 updated, `GeneralResetKeepsWindowsStartupChoices`.
 - UI audit: `OpResult.Cancelled` (`data.cancelled`) for native-confirm cancels in `Bridge.cs` settings and data cases, handled silently in `dialogs.ts`; snapshot `settingsDefaults` drives `data-reset-for` visibility (`syncResets`); memo Esc calls `stopMemo(true)`; Ctrl+Z on an empty `.finder` search runs `pendingUndo`; `canSend().quiet` and title-row wait reason hidden while queued; model picker roving tabindex; labels *Default permission mode*, *Reset all settings…*, *Reset list*, onboarding *Project is the default permission mode*; Startup h5 sub-headings removed. Tests: renderer UI-1/3/4/5/6/7, N3 updated, `SnapshotCarriesSettingDefaultsAndCancelIsMarked`.
 
 ## [v26.12.1720.0] - 2026-12-17

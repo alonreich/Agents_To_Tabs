@@ -41,6 +41,16 @@ public sealed class PreferencesTests
     }
 
     [Fact]
+    public void GeneralResetKeepsWindowsStartupChoices()
+    {
+        using var f = new CoordinatorFixture();
+        var c = f.C;
+        c.UpdateSettings(s => { s.StartWithWindows = true; s.StartMinimized = true; s.ResumeAfterWindowsRestart = false; s.RestoreTabs = false; });
+        Assert.True(c.ResetGroup("General").Ok);
+        Assert.Equal((true, true, false, true), (c.Settings.StartWithWindows, c.Settings.StartMinimized, c.Settings.ResumeAfterWindowsRestart, c.Settings.RestoreTabs));
+    }
+
+    [Fact]
     public void PortableSettingsRespectConsentAndPreview()
     {
         using var f = new CoordinatorFixture();

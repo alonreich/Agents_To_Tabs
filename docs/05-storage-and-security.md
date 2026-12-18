@@ -68,5 +68,5 @@ The preview lists changes and skipped fields. Shorter history or smaller storage
 ## Settings resets
 
 - `settings.reset` restores one editable preference. Resetting folder exclusions asks before replacing the list.
-- `settings.resetGroup` asks before resetting General, Usage, Appearance, Storage or Components. General includes startup choices. Components includes executable choices, update checks and skipped versions.
+- `settings.resetGroup` asks before resetting General, Usage, Appearance, Storage or Components. General includes startup choices except Start with Windows, Start minimized and Recover interrupted sessions, which neither section reset nor Reset all settings changes. Components includes executable choices, update checks and skipped versions.
 - `settings.resetAll` asks before restoring defaults. It keeps the Claude Code and Notepad++ paths, onboarding state, hidden session IDs, Windows startup, recovery and minimized launch choices. Accounts, tabs, drafts, history and local dialog layout survive. Turbo consent and skipped versions return to their defaults.

@@ -600,7 +600,7 @@ public sealed class Bridge : IDisposable
             case "settings.export":
             {
                 var sd = new Microsoft.Win32.SaveFileDialog { Title = "Export settings", Filter = "Settings file|*.json", FileName = "AgentsToTabs-settings.json", AddExtension = true };
-                if (sd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was exported.");
+                if (sd.ShowDialog(_owner) != true) return OpResult.Cancelled("Nothing was exported.");
                 try { File.WriteAllText(sd.FileName, _c.ExportSettingsJson()); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be written: " + ex.Message); }
                 var token = Guid.NewGuid().ToString("N");
@@ -617,7 +617,7 @@ public sealed class Bridge : IDisposable
             case "settings.import":
             {
                 var od = new Microsoft.Win32.OpenFileDialog { Title = "Import settings", Filter = "Settings file|*.json" };
-                if (od.ShowDialog(_owner) != true) return OpResult.Fail("Nothing was imported.");
+                if (od.ShowDialog(_owner) != true) return OpResult.Cancelled("Nothing was imported.");
                 string text;
                 try
                 {
@@ -654,7 +654,7 @@ public sealed class Bridge : IDisposable
             case "settings.browseNotepad":
             {
                 var nd = new Microsoft.Win32.OpenFileDialog { Filter = "Notepad++|notepad++.exe", Title = "Choose Notepad++" };
-                if (nd.ShowDialog(_owner) != true) return OpResult.Fail("Nothing chosen.");
+                if (nd.ShowDialog(_owner) != true) return OpResult.Cancelled("Nothing chosen.");
                 var chosen = nd.FileName;
                 if (!File.Exists(chosen) || !Path.GetFileName(chosen).Equals("notepad++.exe", StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("Choose notepad++.exe.");
                 _c.UpdateSettings(s => s.NotepadPlusPlusPath = chosen);

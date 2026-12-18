@@ -735,7 +735,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const num = (name: string, label: string, opts: { min?: number; max?: number; step?: number; scale?: number; unit?: string; help?: string; disabled?: boolean } = {}) => {
     const scale = opts.scale ?? 1;
     const shown = () => String(Math.round((Number(s[name]) / scale) * 100) / 100);
-    const scope = name === "weeklyThreshold" ? "Weekly allowance" : name === "fiveHourThreshold" ? "Five-hour allowance" : "";
+    const scope = name === "weeklyThreshold" ? "Weekly limit" : name === "fiveHourThreshold" ? "5-hour limit" : "";
     const iid = nid("n"), uid2 = nid("u"), hid = opts.help ? nid("h") : undefined;
     const inp = h("input", { type: "number", id: iid, "aria-label": scope ? scope + " · " + label : undefined, value: shown(), min: opts.min, max: opts.max, step: opts.step ?? 1, disabled: opts.disabled, dataset: { setting: name },
       "aria-describedby": [opts.unit ? uid2 : "", hid ?? ""].filter(Boolean).join(" ") || undefined }) as HTMLInputElement;
@@ -831,7 +831,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     General: () => {
       const exported = h("div", { role: "status", class: "small" });
       const exportSettings = async () => {
-        const r = await call("settings.export");
+        const r = await call<any>("settings.export");
+        if (!r.ok && r.data?.cancelled) return;
         if (!r.ok || !r.resultId) { toast(r.message ?? r.error ?? "Nothing was exported."); return; }
         clear(exported).append(h("span", { dir: "auto", style: { overflowWrap: "anywhere" } }, r.message), " ",
           h("button", { class: "link", onclick: async () => {
@@ -869,7 +870,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("h3", null, "Settings backup"),
         h("div", null, h("p", { class: "muted small" }, "Export preferences only. Accounts, keys, local app paths and risk approvals stay on this PC."), h("div", { class: "actions start" },
           h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Back up settings…"),
-          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call("settings.import"); toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
+          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
           h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Reset all settings…")), exported),
       ];
     },
@@ -877,13 +878,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const off = !s.usageDecisionsEnabled;
       return [
         check("usageDecisionsEnabled", "Pause near usage limits", "Sessions pause before their next step and the app asks whether to continue, wait or hand over.", { onChange: () => rerender('[data-setting="usageDecisionsEnabled"]') }),
-        h("h4", { class: "settings-group" }, "Five-hour allowance"),
-        num("fiveHourThreshold", "Pause at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
-        num("fiveHourMinRemainingHours", "Only when reset is at least", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "For example, 2 hours skips the pause when reset is less than 2 hours away. Zero removes this condition." }),
-        h("h4", { class: "settings-group" }, "Weekly allowance"),
-        num("weeklyThreshold", "Pause at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
-        h("h4", { class: "settings-group" }, "Warnings"),
         check("earlyHint90", "Warn me at 90%", "Warn at 90% before a higher pause limit. With pauses off, warn until the allowance runs out. Hard limits still apply."),
+        h("h4", { class: "settings-group" }, "5-hour limit"),
+        num("fiveHourThreshold", "Pause at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
+        num("fiveHourMinRemainingHours", "Skip if reset is within", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "No pause if the 5-hour window resets within this many hours. 0 always pauses." }),
+        h("h4", { class: "settings-group" }, "Weekly limit"),
+        num("weeklyThreshold", "Pause at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
         h("p", { class: "muted small" }, "Readings come from Claude Code itself. Subscription percentages appear after the first reply in a session."),
       ];
     },
@@ -904,10 +904,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const dd = ds.data ?? {};
       const foldersId = nid("f");
       const folders = h("textarea", {
-        id: foldersId, class: "mono", rows: 4, "aria-describedby": foldersId + "-h",
+        id: foldersId, class: "mono", rows: 4, "aria-describedby": foldersId + "-h", "aria-label": "Never record these folders, one per line",
       });
       const invalid = h("div", { role: "status", class: "warn-text small" });
       const chips = h("div", { class: "chips" });
+      const asText = h("details", { class: "folders-text" }, h("summary", null, "Edit as text"), folders,
+        h("div", { class: "muted small", id: foldersId + "-h" }, "Paste one per line: a folder name (skipped anywhere) or a path inside the project, like src/generated. Each line applies to all projects. The app also skips recognized secret names and key extensions.")) as HTMLDetailsElement;
       const entry = h("input", { type: "text", "aria-label": "Folder name or path", placeholder: "Folder name or path", maxlength: 255 });
       const drawFolders = () => {
         folders.value = (s.excludePatterns ?? []).join("\n");
@@ -921,6 +923,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         const problem = bad >= 0 ? "Line " + (bad + 1) + " needs a folder name or a path inside the project, like src/generated, without wildcards." : excludePatterns.length > 500 ? "Use up to 500 names." : "";
         invalid.textContent = problem;
         folders.setAttribute("aria-invalid", String(!!problem));
+        if (problem) asText.open = true;
         if (!problem && await patch({ excludePatterns })) { entry.value = ""; drawFolders(); }
       };
       folders.onchange = () => saveFolders(folders.value.split(/\r?\n/));
@@ -949,7 +952,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         num("storageBudgetBytes", "History storage limit", { min: 0.1, max: 200, step: 0.1, scale: gb, unit: "GB", help: "When history reaches this size, the oldest parts are removed first." }),
         check("adaptiveLowSpace", "Use less when the disk is nearly full", "Reduce the history budget to leave 5 GB free when possible. Current work and sign-ins are protected.", { onChange: () => rerender('[data-setting="adaptiveLowSpace"]') }),
         h("div", { class: "field" },
-          h("div", { class: "row" }, h("label", { class: "grow", for: foldersId }, "Never record these folders"),
+          h("div", { class: "row" }, h("span", { class: "grow field-title", id: foldersId + "-t" }, "Never record these folders"),
             h("button", { class: "link", onclick: async () => {
               const r = await reset("excludePatterns");
               if (!r.ok || !Array.isArray(r.data)) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
@@ -962,11 +965,10 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             const f = await call<string>("pickFolder");
             if (f.data) { entry.value = f.data.split(/[\\/]/).filter(Boolean).pop() ?? ""; entry.focus(); }
           } }, "Browse…")),
-          folders,
-          h("div", { class: "muted small", id: foldersId + "-h" }, "Paste one per line: a folder name (skipped anywhere) or a path inside the project, like src/generated. Each line applies to all projects. The app also skips recognized secret names and key extensions."), invalid),
-        h("div", { class: "muted small" }, "Configured " + bytes(s.storageBudgetBytes) + " · Effective " + bytes(d.limit) + " · Protected separately " + bytes(d.protectedBytes)),
+          asText, invalid),
         h("div", { class: "row" }, h("span", { class: "grow", title: `Kept data: ${bytes(d.protectedBytes)} · ${d.root ?? ""}` }, `Using ${bytes(d.used)} of ${bytes(d.limit)}`),
           h("button", { dataset: { fk: "cleanup" }, onclick: async (event: any) => { const b = event.currentTarget; b.disabled = true; const r = await call<any>("cleanupNow"); b.disabled = false; b.textContent = r.ok ? "Clean up now" : "Retry cleanup"; toast(r.ok ? `Cleanup freed ${bytes(r.data?.bytesFreed)}` : r.error ?? "Cleanup failed", r.ok ? "success" : "failure"); if (r.ok) await rerender(); } }, "Clean up now")),
+        d.limit != null && d.limit < s.storageBudgetBytes && h("div", { class: "muted small" }, `Lowered to ${bytes(d.limit)} because the disk is nearly full.`),
         d.captureStopped && h("p", { class: "warn-text" }, "The limit is reached: new file versions are not saved (shown as gaps in history). Drafts, queues and sign-ins are kept."),
         h("details", null, h("summary", null, "What is stored"),
           h("div", { class: "muted small" }, `Kept data: ${bytes(d.protectedBytes)} · in ${d.root ?? ""}`),
@@ -1071,7 +1073,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         about("Draft editor", "Choose Notepad++ to edit drafts outside this app. Automatic detection checks common installation folders."),
         s.notepadPlusPlusPath && s.notepadPlusPlusPath !== c.notepadpp && h("div", { class: "warn-text" }, "Saved editor missing: " + s.notepadPlusPlusPath),
         line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp, h("span", { class: "row" },
-          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call("settings.browseNotepad"); if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "info"); } }, "Choose…"),
+          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call<any>("settings.browseNotepad"); if (!r.ok && r.data?.cancelled) return; if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "info"); } }, "Choose…"),
           s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "info"); } }, "Find automatically"))),
         h("details", { open: !c.node || !c.git || !c.npm || !c.webview2 || !c.supported }, h("summary", null, "Diagnostics"),
         h("h3", null, "Installed"),
