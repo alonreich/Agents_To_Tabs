@@ -62,7 +62,7 @@ Per-user (`Scope="perUser"`), installs to `%LOCALAPPDATA%\Programs\AgentsToTabs`
 
 ## Versioning
 
-Never edit versions by hand. `build.cmd` stamps `version.txt` and `Directory.Build.props` (scheme `short`: `YY.M.DDHH.0`; dev builds `0.YY.N.M`, always lower). `Package.wxs` takes `$(Version)`; MSI allows major/minor ≤ 255, so do not switch to `calver`. Dev builds (`0.*`, `DevChannel=yes`) use `MajorUpgrade AllowDowngrades` so they can replace a release; release builds block downgrades with a message. `UpgradeCode` never changes.
+Never edit versions by hand. `build.cmd` stamps `version.txt` and `Directory.Build.props` (scheme `short`: `YY.M.DDHH.0`; dev builds `0.YY.N.M`, always lower). `Package.wxs` takes `$(Version)`; MSI allows major/minor ≤ 255, so do not switch to `calver`. Dev builds (`0.*`, `DevChannel=yes`) use `MajorUpgrade AllowDowngrades` plus `REINSTALLMODE=amus` so they can replace a release (without `a`, costing keeps the release's higher-versioned files and the old product's removal then deletes them, leaving no `agentstotabs.exe`); release builds block downgrades with a message. `UpgradeCode` never changes.
 
 ## Troubleshooting
 

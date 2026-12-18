@@ -4,6 +4,7 @@
     <SummaryInformation Description="Agents To Tabs — a personal Windows workspace for Claude Code" />
     <?if $(DevChannel) = "yes" ?>
     <MajorUpgrade AllowDowngrades="yes" />
+    <Property Id="REINSTALLMODE" Value="amus" />
     <?else?>
     <MajorUpgrade DowngradeErrorMessage="A newer version of Agents To Tabs is already installed. Uninstall it first if you really want this older version; your data is kept." />
     <?endif?>

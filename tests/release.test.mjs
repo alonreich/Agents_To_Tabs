@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {repositories, trustedRun, distribute, needsRunner, windowsModules, checkTime, checkRegistration, assertionOffset} from '../build/official.mjs'
 
 test('only consistent bounded GitHub time differences can adjust runner authentication', () => {
@@ -117,4 +118,12 @@ test('wrong digest, extra files, unexpected draft and read-only mode cannot publ
     await assert.rejects(distribute(api,'v1','good','notes',!Object.keys(change).length))
   }
   assert.equal(publishes,0)
+})
+
+test('a dev MSI replaces every file of a newer release it downgrades', () => {
+  const wxs = readFileSync(new URL('../installer/Package.wxs', import.meta.url), 'utf8')
+  const dev = wxs.slice(wxs.indexOf('$(DevChannel) = "yes"'), wxs.indexOf('<?else?>'))
+  assert.match(dev, /<MajorUpgrade AllowDowngrades="yes" \/>/)
+  assert.match(dev, /<Property Id="REINSTALLMODE" Value="amus" \/>/)
+  assert.doesNotMatch(wxs.slice(wxs.indexOf('<?else?>')), /REINSTALLMODE/)
 })
