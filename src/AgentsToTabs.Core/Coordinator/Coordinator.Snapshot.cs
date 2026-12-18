@@ -70,6 +70,7 @@ public sealed partial class Coordinator
                     status = m.Status.ToString(), m.Pinned, m.Interrupted, m.InterruptedNote, m.External, m.AutoResumeOnReset, note = m.UserNote, memo = m.NoteMemoSeconds > 0 ? new { seconds = Math.Round(m.NoteMemoSeconds, 1), at = m.NoteMemoAt } : null,
                     pendingQuestion = run?.PendingQuestion, askId = run?.PendingAsk?.RequestId, model = run?.Model ?? m.Model, modelChoice = m.Model, identityProblem = run?.IdentityProblem, hooks = run?.HooksObserved ?? false, protection = ProtectionState(run), identityVerified = run?.IdentityVerified ?? false, stopUnconfirmed = run?.StopUnconfirmed ?? false, stillStopping = StillStopping(run), externalState = m.External && run is null ? ExternalActivityFor(m) : null,
                     terminalDirty = run?.Worker?.TerminalLineDirty ?? false,
+                    git = GitOps.IsRepo(p.Path), worktree = m.WorktreeOf is null ? null : new { of = m.WorktreeOf, branch = m.WorktreeBranch },
                     editorHeight = t.EditorHeight, changesOpen = t.ChangesOpen, changesWidth = t.ChangesWidth, focus = t.Focus,
                     instructions = run?.Instructions.Select(i => new { path = i.Path, scope = i.Scope, reason = i.Reason }).ToList(),
                     context = ctx.Context, cost = ctx.Cost,

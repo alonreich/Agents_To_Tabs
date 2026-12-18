@@ -92,7 +92,7 @@ public sealed partial class Coordinator
             Changed();
             return OpResult.Fail("Could not start Claude Code: " + e.Message);
         }
-        if (m.StartCommit is null && Directory.Exists(Path.Combine(p.Path, ".git")))
+        if (m.StartCommit is null && GitOps.IsRepo(p.Path))
             _ = Task.Run(() =>
             {
                 var (_, commit, _) = GitInfo(p.Path);

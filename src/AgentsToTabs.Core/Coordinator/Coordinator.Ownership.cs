@@ -167,7 +167,7 @@ public sealed partial class Coordinator
             }
             catch { return null; }
         }
-        if (!Directory.Exists(Path.Combine(root, ".git"))) return (null, null, false);
+        if (!GitOps.IsRepo(root)) return (null, null, false);
         var tracked = Run($"ls-files --error-unmatch {HandoverDocument.FileName}") is not null;
         return (Run("rev-parse --abbrev-ref HEAD"), Run("rev-parse --short HEAD"), tracked);
     }
@@ -188,7 +188,7 @@ public sealed partial class Coordinator
                 Missions = missions.Select(m => BuildHandoverMission(m, p, branch, commit)).ToList(),
                 ReadFirst = HandoverDocument.FindReadFirst(p.Path),
                 OwnershipState = "Owned by " + (Accounts.GetValueOrDefault(p.OwnerAccountId ?? "")?.Alias ?? "nobody") + " · checkpoint (ownership does not change)",
-                Verified = false, Branch = branch, Commit = commit, HasGit = Directory.Exists(Path.Combine(p.Path, ".git")),
+                Verified = false, Branch = branch, Commit = commit, HasGit = GitOps.IsRepo(p.Path),
             };
             var (bases, _) = HandoverBases(p, existing);
             var preview = HandoverDocument.BuildCheckpoint(existing, input, id =>
@@ -327,7 +327,7 @@ public sealed partial class Coordinator
             ReadFirst = HandoverDocument.FindReadFirst(p.Path),
             Dependencies = blockedDeps,
             OwnershipState = $"Transfer from {Accounts[src].Alias} to {destLabel}",
-            Verified = false, Branch = branch, Commit = commit, HasGit = Directory.Exists(Path.Combine(p.Path, ".git")),
+            Verified = false, Branch = branch, Commit = commit, HasGit = GitOps.IsRepo(p.Path),
         };
         var (bases, _) = HandoverBases(p, existing);
         var preview = HandoverDocument.BuildTransferEdition(existing, input, userContentReviewed, bases, choices);

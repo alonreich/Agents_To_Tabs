@@ -352,6 +352,16 @@ public sealed class Bridge : IDisposable
                 if (SN(a, "initial") is { } initial && Directory.Exists(initial)) dlg.InitialDirectory = initial;
                 return dlg.ShowDialog(_owner) == true ? dlg.FolderName : null;
             case "newSession":
+                if (_isMain && !B(a, "noCopy") && await Task.Run(() => _c.CopyOffer(Acc, S(a, "folder"))) is { } top)
+                {
+                    var (copyPath, copyBranch) = _c.PlanCopy(top);
+                    var pick = System.Windows.MessageBox.Show(_owner,
+                        $"Another session is already working in this folder.\n\nYes: give this session its own copy. Agents To Tabs runs\n  git worktree add -b {copyBranch} \"{copyPath}\"\nYour folder and branch stay as they are.\n\nNo: work in the same folder.",
+                        "Separate copy for this session?", System.Windows.MessageBoxButton.YesNoCancel, System.Windows.MessageBoxImage.Question, System.Windows.MessageBoxResult.Cancel);
+                    if (pick == System.Windows.MessageBoxResult.Cancel) return OpResult.Cancelled("No session was started.");
+                    if (pick == System.Windows.MessageBoxResult.Yes)
+                        return await Task.Run(() => _c.NewSessionInCopy(Acc, top, copyPath, copyBranch, E(a, "priority", Priority.Normal), null, SN(a, "title")));
+                }
                 return _c.NewSession(Acc, S(a, "folder"), E(a, "priority", Priority.Normal), SN(a, "mode") is { } md && Enum.TryParse<PermissionMode>(md, true, out var pm) && Enum.IsDefined(pm) ? pm : null, SN(a, "title"));
             case "openMission": return _c.OpenMission(S(a, "missionId"), B(a, "mirror"), !(a.TryGetProperty("start", out var startProp) && startProp.ValueKind == JsonValueKind.False));
             case "resumeExternal": return _c.ResumeExternal(Acc, S(a, "sessionId"));
@@ -682,6 +692,25 @@ public sealed class Bridge : IDisposable
             case "phrases.forget":
                 if (!ConfirmNative("Forget learned phrases", "Agents To Tabs will forget the sentences it learned from your messages. Suggestions start again from new messages.")) return OpResult.Cancelled("Nothing was forgotten.");
                 return _c.ForgetPhrases();
+            case "ship.preview": return await Task.Run(() => _c.ShipPreview(S(a, "missionId")));
+            case "ship.run":
+                {
+                    var push = B(a, "push"); var pr = B(a, "pullRequest");
+                    var prev = await Task.Run(() => _c.ShipPreview(S(a, "missionId")));
+                    if (!prev.Ok) return prev;
+                    var d = System.Text.Json.JsonSerializer.SerializeToElement(prev.Data);
+                    var folder = d.GetProperty("Folder").GetString(); var branch = d.GetProperty("Branch").GetString(); var files = d.GetProperty("Files").GetArrayLength() + d.GetProperty("more").GetInt32();
+                    var lines = new List<string>();
+                    if (files > 0) lines.Add($"git add -A and git commit ({files} file(s)) on branch {branch}");
+                    if (push || pr) lines.Add($"git push -u {d.GetProperty("Remote").GetString() ?? "(no remote)"} {branch}");
+                    if (pr) lines.Add("gh pr create --fill");
+                    if (lines.Count == 0) return OpResult.Fail("There is nothing to commit.");
+                    if (!ConfirmNative("Commit and share these changes", $"Agents To Tabs will run in\n{folder}:\n\n  " + string.Join("\n  ", lines) + "\n\nThis changes the project's Git history" + (push || pr ? " and sends the branch to the remote." : "."))) return OpResult.Cancelled("Nothing was committed.");
+                    return await Task.Run(() => _c.Ship(S(a, "missionId"), S(a, "message"), push, pr));
+                }
+            case "worktree.remove":
+                if (!ConfirmNative("Remove this session's copy", "Agents To Tabs will run git worktree remove on this session's separate folder. Git refuses if it has changes that are not committed. The branch is kept.")) return OpResult.Cancelled("The copy was kept.");
+                return await Task.Run(() => _c.RemoveCopy(S(a, "missionId")));
             case "recipes": return _c.Recipes();
             case "recipes.save": return _c.SaveRecipe(SN(a, "label"), S(a, "text"));
             case "recipes.delete": return _c.DeleteRecipe(S(a, "id"));

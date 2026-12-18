@@ -6,7 +6,7 @@ Windows 11 desktop app for multiple Claude Code sessions. Start with the row for
 
 - The in-process Coordinator owns state under `_gate`. The host validates renderer requests, account, ownership generation and controlling lease as applicable.
 - Require hook readiness before dispatch. Never retry unknown delivery automatically.
-- The host leaves `~/.claude` untouched, except that deleting a session removes that session's own Claude Code files after the undo window (`ClaudeSessionFiles`). Project writes require preview and approval for `TASK-IN-PROGRESS.md` or an approved restore. Agent actions follow the permission policy. Project Mode uses blocking PreToolUse hooks and provides no OS sandbox.
+- The host leaves `~/.claude` untouched, except that deleting a session removes that session's own Claude Code files after the undo window (`ClaudeSessionFiles`). Project writes require preview and approval for `TASK-IN-PROGRESS.md` or an approved restore, or a native confirmation for each Git action (`git worktree add`/`remove` for a session's separate copy; `git add -A`, `commit`, `push`, `gh pr create` from *Commit and share*). Agent actions follow the permission policy. Project Mode uses blocking PreToolUse hooks and provides no OS sandbox.
 - Edit `web/src`. `web/build.mjs` generates `src/AgentsToTabs.App/wwwroot`. Keep compiled, artifacts, bin, obj and node_modules outputs untracked.
 - Run `.\test\run-tests.cmd` from the root after each change. Check `logs/<file-stem>/result.log`. Live CLI tests and official releases require separate approval.
 - Update the relevant module and [traceability](TRACEABILITY.md) for behavior changes. Add one line under `## [Unreleased]` in both [user changes](CHANGELOG.md) and [developer changes](changes.md).

@@ -984,3 +984,7 @@ details.tool[hidden] { display: none; }
 .ov-card .t-state { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .ov-card.busy .t-state { background: var(--info); }
 .ov-card.needs .t-state { background: var(--warn); }
+.ship { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 90vw); }
+.ship textarea { width: 100%; box-sizing: border-box; }
+.ship-files { max-height: 200px; overflow: auto; margin: 0; padding-left: 18px; font-family: var(--mono, monospace); font-size: 12px; }
+.badge.copy { background: color-mix(in srgb, var(--info) 25%, transparent); }

@@ -4,7 +4,7 @@ import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { assistConfig, loadPhrases, setPhrases } from "./assist";
-import { openSignIn, signInWarning, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -79,8 +79,8 @@ async function completeMission(t: any) {
 }
 
 async function act(name: string, args: Record<string, unknown> = {}, okText?: string) {
-  const r = await call(name, args);
-  if (!r.ok) toast(r.error ?? "Action failed", "failure");
+  const r = await call<any>(name, args);
+  if (!r.ok) { if (!r.data?.cancelled) toast(r.error ?? "Action failed", "failure"); }
   else if (okText || r.message) toast(okText ?? r.message!, "success");
   return r;
 }
@@ -443,6 +443,7 @@ function renderTabs() {
           : t.memo ? h("span", { class: "t-label t-note" }, `🎙 memo ${clock(t.memo.seconds)}`)
           : h("span", { class: "t-label" }, ltr(t.label))),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
+      t.worktree && h("span", { class: "badge copy", title: `Own copy on branch ${t.worktree.branch}\n${t.fullPath}` }, "copy"),
       t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
@@ -890,6 +891,8 @@ function tabMenuItems(t: any): MenuEntry[] {
     { label: "Model…", detail: t.model ?? "default", onClick: () => openModelPicker(t) },
     t.role !== "Mirror" && { label: "Permission mode ›", detail: t.mode, onClick: () => subMenu([{ heading: "Permission mode" }, ...modeChoices(t)]) },
     { label: `Project access…${t.grants?.length ? ` (${t.grants.length})` : ""}`, onClick: () => openGrants(() => S, t.projectId, toast) },
+    t.git && t.role !== "Mirror" && { label: "Commit and share…", detail: t.worktree ? `branch ${t.worktree.branch}` : "commit, push, pull request", onClick: () => openShip(t, toast) },
+    t.worktree && t.role !== "Mirror" && { label: "Remove this copy…", detail: "keeps the branch", onClick: () => act("worktree.remove", { missionId: t.missionId }) },
     { label: "Save checkpoint…", key: "Ctrl+Shift+S", onClick: () => saveCheckpoint(t.missionId, toast, t.viewId) },
     t.role !== "Mirror" && (t.status === "Open"
       ? { label: "Mark complete", detail: "the work is checked and finished", onClick: () => completeMission(t) }

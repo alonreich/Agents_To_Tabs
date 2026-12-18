@@ -166,6 +166,8 @@ public sealed class Mission
     public List<string> PromptKeywords { get; set; } = [];
     public string? HandoverSectionHash { get; set; }
     public string? StartCommit { get; set; }
+    public string? WorktreeOf { get; set; }
+    public string? WorktreeBranch { get; set; }
     public string? TransferredFromMissionId { get; set; }
     public string? ReceiveText { get; set; }
 }
@@ -334,6 +336,7 @@ public sealed class AppSettings
     public bool ReducedMotion { get; set; }
     public bool LearnPhrases { get; set; } = true;
     public bool WindowsNotifications { get; set; } = true;
+    public bool OfferOwnCopy { get; set; } = true;
     public bool GrammarCheck { get; set; } = true;
     public bool OnboardingComplete { get; set; }
     public bool TurboRiskAccepted { get; set; }

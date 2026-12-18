@@ -27,6 +27,7 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/editor.test.mjs` | Draft switching, closing and flushing during edits, permissions, Sessions without a removed list and session delete with Ctrl+Z undo. |
 | `tests/AssistTests.cs` | Learned sentences (pairs, limits, skipped commands and secrets, encrypted storage, learning off, forget) and recipes. |
 | `tests/NotifierTests.cs` | Attention transitions, toast XML escaping and arguments, jump-list pipe messages, badge image and notification answers. |
+| `tests/WorktreeShipTests.cs` | Real Git in temp folders: separate copy (worktree) add/remove, commit with shell characters, push to a local bare remote, copy offer rules and refusals. |
 | `tests/ForecastTests.cs` | Usage run-out forecast windows and thresholds. |
 | `tests/assist.test.mjs` | Phrase suggestions and the real Harper grammar engine over loopback (spelling, grammar and positions after emoji). |
 | `test/AgentsToTabs.Tests/*.cs` | All offline xUnit cases including domain, lifecycle, transfer, storage, terminal, permissions, request validation, usability and previous audits. |

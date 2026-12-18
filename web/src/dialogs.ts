@@ -242,6 +242,40 @@ function summaryFor(it: any): Promise<string | null> {
   return p;
 }
 
+export async function openShip(t: any, toast: Toast) {
+  const r = await call<any>("ship.preview", { missionId: t.missionId });
+  if (!r.ok) { toast(r.error ?? "Git is not available here", "failure"); return; }
+  const p = r.data;
+  const message = h("textarea", { rows: 3, maxlength: 5000, "aria-label": "Commit message", placeholder: "What changed and why" }) as HTMLTextAreaElement;
+  message.value = p.title ?? "";
+  const push = h("input", { type: "checkbox", disabled: !p.remote, dataset: { fk: "ship-push" } }) as HTMLInputElement;
+  const pr = h("input", { type: "checkbox", disabled: !p.canPullRequest, dataset: { fk: "ship-pr" } }) as HTMLInputElement;
+  push.checked = !!p.remote && !p.onMainBranch;
+  pr.onchange = () => { if (pr.checked) push.checked = true; };
+  const go = h("button", { class: "primary", dataset: { fk: "ship-go" } }, "Commit…") as HTMLButtonElement;
+  const sync = () => { go.textContent = pr.checked ? "Commit and open pull request…" : push.checked ? "Commit and push…" : "Commit…"; go.disabled = !message.value.trim() || (!p.files.length && !push.checked && !pr.checked); };
+  message.oninput = sync; push.onchange = sync; pr.addEventListener("change", sync); sync();
+  const files = p.files.length ? h("ul", { class: "ship-files" }, p.files.map((f: string) => h("li", { dir: "ltr" }, f)), p.more ? h("li", { class: "muted" }, `and ${p.more} more`) : null)
+    : h("p", { class: "muted" }, p.ahead ? `No new changes. ${plural(p.ahead, "commit")} not pushed yet.` : "No changes to commit.");
+  const dlg = modal("Commit and share", h("div", { class: "ship" },
+    h("p", null, `Branch `, h("strong", { dir: "ltr" }, p.branch), p.isCopy ? " · this session's own copy" : "", h("br"), h("span", { class: "muted small", dir: "ltr" }, p.folder)),
+    p.onMainBranch && h("p", { class: "hold needs" }, `You are on ${p.branch}. Pushing sends these changes straight to it.`),
+    files,
+    h("label", null, "Commit message", message),
+    h("label", { class: "check" }, push, ` Push to ${p.remote ?? "a remote (none set up)"}`),
+    h("label", { class: "check" }, pr, p.canPullRequest ? " Open a pull request (GitHub CLI)" : " Open a pull request (needs a remote and the GitHub CLI)"),
+    h("div", { class: "actions" }, h("button", { onclick: () => dlg.remove() }, "Cancel"), go)), { dirty: () => message.value.trim() !== (p.title ?? "") });
+  go.onclick = async () => {
+    go.disabled = true;
+    const res = await call<any>("ship.run", { missionId: t.missionId, message: message.value, push: push.checked, pullRequest: pr.checked });
+    if (res.data?.cancelled) { sync(); return; }
+    if (!res.ok) { toast(res.error ?? "Nothing was committed", "failure"); sync(); return; }
+    dlg.remove();
+    toast(res.message + (res.data?.url ? ` ${res.data.url}` : ""), "success");
+  };
+  message.focus();
+}
+
 let creating = false;
 export async function startSession(S: any, toast: Toast, opened: () => void, folder?: string, initial?: string) {
   if (creating) return;
@@ -252,8 +286,8 @@ export async function startSession(S: any, toast: Toast, opened: () => void, fol
       if (!f.ok || !f.data) { if (f.error) toast(f.error, "failure"); return; }
       folder = f.data;
     }
-    const r = await call("newSession", { folder, priority: "Normal" });
-    if (!r.ok) { toast(r.error ?? "Could not start", "failure"); return; }
+    const r = await call<any>("newSession", { folder, priority: "Normal" });
+    if (!r.ok) { if (!r.data?.cancelled) toast(r.error ?? "Could not start", "failure"); return; }
     if (r.message) toast(r.message, "info");
     opened();
   } finally { creating = false; }
@@ -856,6 +890,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. Choose Never to see a suggestion instead. It never switches while you type or a dialog is open.",
         }),
+        check("offerOwnCopy", "Offer a separate copy for a second session", "When you start another session in a Git folder that already has one, ask whether it should work in its own copy (git worktree) on a new branch, so the two do not edit the same files."),
         check("windowsNotifications", "Windows notifications", "When the app is not in front, show a Windows notification when a session needs you or finishes. Permission requests can be allowed once or denied from the notification."),
         h("h4", { class: "settings-group" }, "Startup and restart"),
         check("startWithWindows", "Start with Windows", "Open every time you sign in, even after choosing Exit. Recovery after a restart is separate.", { checked: startsWithWindows, onChange: () => rerender('[data-setting="startWithWindows"]') }),
