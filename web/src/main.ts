@@ -574,7 +574,7 @@ function renderBanners() {
   if (S.claude && !S.claude.path) banner.append(S.claude.readiness?.state === "broken"
     ? h("div", { class: "banner error" }, h("span", { class: "grow" }, "Claude Code's last update did not finish, so it cannot start. "),
         h("button", { class: "primary", dataset: { fk: "repair-claude" }, disabled: !!updating, onclick: async (e: MouseEvent) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; b.textContent = "Repairing…"; await act("components.repairClaude"); b.disabled = false; b.textContent = "Repair Claude Code"; } }, "Repair Claude Code"))
-    : h("div", { class: "banner error" }, "Claude Code was not found. ", h("button", { onclick: () => openSettings(S, toast, "Components") }, "Check components")));
+    : h("div", { class: "banner error" }, "Claude Code was not found. ", h("button", { onclick: () => openSettings(S, toast, "Components") }, "Open Updates and tools")));
 }
 
 function ensurePane(t: any): Pane {

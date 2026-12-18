@@ -145,8 +145,8 @@ public sealed partial class Coordinator : IDisposable
     public string? UpdatingComponent { get; private set; }
 
     public string ClaudeMissingMessage => ClaudeBroken is not null
-        ? "Claude Code's last update did not finish, so it cannot start. Open Settings › Components and choose Repair Claude Code."
-        : "Claude Code was not found. Open Settings › Components to choose the installation.";
+        ? "Claude Code's last update did not finish, so it cannot start. Open Settings › Updates and tools and choose Repair Claude Code."
+        : "Claude Code was not found. Open Settings › Updates and tools to choose the installation.";
 
     public void DetectClaude()
     {
@@ -476,7 +476,7 @@ public sealed partial class Coordinator : IDisposable
             {
                 AccountId = ActiveAccountId ?? "", Kind = ok ? "update" : "failure", GroupKey = "update-" + name,
                 Headline = ok ? $"{name} updated" : $"{name} update failed", Sentence = sentence,
-                ActionLabel = ok ? null : "Open Components", Action = ok ? null : "settings:components",
+                ActionLabel = ok ? null : "Open Updates and tools", Action = ok ? null : "settings:components",
             });
         }
         Changed();
@@ -493,7 +493,7 @@ public sealed partial class Coordinator : IDisposable
     {
         if (!on && !acceptRisk) return new(false, "Accept the risks of turning off update checks first.", null, new { needsWaiver = true });
         UpdateSettings(s => s.CheckUpdates = on);
-        return OpResult.Success(message: on ? "Update checks are on." : "Update checks are off. Check by hand in Settings › Components.");
+        return OpResult.Success(message: on ? "Update checks are on." : "Update checks are off. Check by hand in Settings › Updates and tools.");
     }
 
     public void ResetAllSettings()
@@ -512,11 +512,17 @@ public sealed partial class Coordinator : IDisposable
     private SettingsLayout? _layout;
     public SettingsLayout ReadLayout()
     {
-        lock (_gate) return _layout ??= Db.Get<SettingsLayout>("ui", "settings-layout") ?? new("General", 0, 0);
+        lock (_gate)
+        {
+            if (_layout is not null) return _layout;
+            var saved = Db.Get<SettingsLayout>("ui", "settings-layout") ?? new("General", 0, 0);
+            return _layout = saved with { Section = SectionName(saved.Section) };
+        }
     }
 
     public void SaveLayout(string section, int width, int height, int? left = null, int? top = null)
     {
+        section = SectionName(section);
         if (!Groups.ContainsKey(section) && section != "Accounts") return;
         lock (_gate)
         {
@@ -533,15 +539,30 @@ public sealed partial class Coordinator : IDisposable
     private static readonly Dictionary<string, string[]> Groups = new()
     {
         ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy"],
-        ["Appearance"] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases", "GrammarCheck"],
+        [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases", "GrammarCheck"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
-        ["Components"] = ["CheckUpdates", "SkippedVersions", "NotepadPlusPlusPath", "ClaudePath"]
+        [ToolsSection] = ["CheckUpdates", "SkippedVersions", "NotepadPlusPlusPath", "ClaudePath"]
+    };
+
+    public const string LookSection = "Look and typing";
+    public const string ToolsSection = "Updates and tools";
+
+    public static string SectionName(string section) => section switch
+    {
+        "Appearance" => LookSection,
+        "Components" => ToolsSection,
+        _ => section,
+    };
+
+    private static readonly HashSet<string> LocalEditable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(AppSettings.StartWithWindows), nameof(AppSettings.StartMinimized), nameof(AppSettings.ResumeAfterWindowsRestart),
     };
 
     public OpResult ResetGroup(string section)
     {
-        if (!Groups.TryGetValue(section, out var names)) return OpResult.Fail("Unknown section.");
+        if (!Groups.TryGetValue(SectionName(section), out var names)) return OpResult.Fail("Unknown section.");
         var defaults = new AppSettings();
         UpdateSettings(s =>
         {
@@ -554,7 +575,7 @@ public sealed partial class Coordinator : IDisposable
         return OpResult.Success();
     }
 
-    private static readonly HashSet<string> Portable = Groups.Where(g => g.Key != "Components").SelectMany(g => g.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Portable = Groups.Where(g => g.Key != ToolsSection).SelectMany(g => g.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool ValidFolders(List<string>? folders) =>
         folders is { Count: <= 500 } && folders.All(f => !string.IsNullOrWhiteSpace(f) && f.Length <= 255 && f == f.Trim()
@@ -569,7 +590,7 @@ public sealed partial class Coordinator : IDisposable
         s.FiveHourThreshold is >= 50 and <= 99 && s.WeeklyThreshold is >= 50 and <= 99.5 &&
         s.FiveHourMinRemainingHours is >= 0 and <= 5;
 
-    public static bool Editable(string name) => Portable.Contains(name);
+    public static bool Editable(string name) => Portable.Contains(name) || LocalEditable.Contains(name);
 
     public string ExportSettingsJson()
     {

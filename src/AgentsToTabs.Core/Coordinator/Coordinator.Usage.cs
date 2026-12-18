@@ -124,7 +124,7 @@ public sealed partial class Coordinator
         {
             if (ShuttingDown || !Accounts.TryGetValue(id, out var a) || a.Kind == AccountKind.ApiKey)
                 return OpResult.Fail("Choose a subscription account.");
-            if (Claude is null) return OpResult.Fail("Check Claude Code in Settings › Components.");
+            if (Claude is null) return OpResult.Fail("Check Claude Code in Settings › Updates and tools.");
             if (_checkingUsage.Contains(id)) return OpResult.Fail("Already checking usage.");
             if (Now - _usageChecks.GetValueOrDefault(id) < TimeSpan.FromSeconds(15)) return OpResult.Fail("Wait a few seconds before checking again.");
             _usageChecks[id] = Now;

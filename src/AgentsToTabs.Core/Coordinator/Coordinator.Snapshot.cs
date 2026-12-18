@@ -146,7 +146,7 @@ public sealed partial class Coordinator
     {
         if (!_claudeDetected) return new("checking", "Looking for Claude Code…");
         if ((Claude is null || Claude.Path is null) && ClaudeBroken is not null) return new("broken", "Claude Code's last update did not finish, so claude.exe cannot start. Press Repair Claude Code.");
-        if (Claude is null || Claude.Path is null) return new("missing", "Claude Code is not installed, or the app cannot find it. Install it, or choose claude.exe in Settings › Components, then press Retry.");
+        if (Claude is null || Claude.Path is null) return new("missing", "Claude Code is not installed, or the app cannot find it. Install it, or choose claude.exe in Settings › Updates and tools, then press Retry.");
         if (Claude.Problem is { Length: > 0 } problem) return new("unverified", $"Claude Code was found but could not be checked: {problem}. Press Retry, or choose another copy.");
         if (Claude.Version is null && _opt.ClaudeExeOverride is null) return new("unverified", "Claude Code was found but did not report its version, so its safety features cannot be confirmed. Press Retry.");
         if (ProtectionProblem(PermissionMode.Project) is { } why) return new("incompatible", $"This Claude Code version cannot be protected by the app: {why} Update Claude Code, then press Retry.");

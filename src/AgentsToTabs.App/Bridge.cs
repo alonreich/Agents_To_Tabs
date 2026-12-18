@@ -585,7 +585,7 @@ public sealed class Bridge : IDisposable
                 var group = S(a, "section");
                 if (!ConfirmNative("Reset section", $"Reset {group} to its defaults? This replaces your choices in this section.")) return OpResult.Cancelled("Nothing changed.");
                 var reset = _c.ResetGroup(group);
-                if (reset.Ok && group == "Components") await Task.Run(_c.DetectClaude);
+                if (reset.Ok && Coordinator.SectionName(group) == Coordinator.ToolsSection) await Task.Run(_c.DetectClaude);
                 return reset;
             }
             case "settings.update":

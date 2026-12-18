@@ -86,7 +86,7 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "launch-" + m.Id,
-                    Headline = "Could not start Claude Code", Sentence = e.Message, ActionLabel = "Components", Action = "settings:components",
+                    Headline = "Could not start Claude Code", Sentence = e.Message, ActionLabel = "Updates and tools", Action = "settings:components",
                 });
             }
             Changed();
@@ -323,7 +323,7 @@ public sealed partial class Coordinator
             return "The protection helper is missing, so this mode cannot be enforced. Reinstall Agents To Tabs, or choose Turbo knowingly.";
         bool Has(string prefix) => Capabilities.Any(c => c.Name.StartsWith(prefix, StringComparison.Ordinal) && c.Available);
         if (!Has("Hooks: PreToolUse"))
-            return "This Claude Code version cannot run the workspace checks. Update Claude Code (Settings › Components).";
+            return "This Claude Code version cannot run the workspace checks. Update Claude Code (Settings › Updates and tools).";
         if (mode == PermissionMode.Project && !Has("Hooks: fail-closed"))
             return "This Claude Code version cannot block a tool when the workspace check fails, so Project Mode is unavailable. Update Claude Code, or use Restricted Mode.";
         return null;

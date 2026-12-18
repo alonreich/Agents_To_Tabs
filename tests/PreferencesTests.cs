@@ -51,6 +51,33 @@ public sealed class PreferencesTests
     }
 
     [Fact]
+    public void StartupSwitchesAreEditableButNotPortable()
+    {
+        using var f = new CoordinatorFixture();
+        var c = f.C;
+        foreach (var name in new[] { "startWithWindows", "StartMinimized", "resumeAfterWindowsRestart" }) Assert.True(Coordinator.Editable(name), name);
+        Assert.False(Coordinator.Editable("ClaudePath"));
+        c.UpdateSettings(s => { s.StartWithWindows = true; s.StartMinimized = true; });
+        var backup = c.ExportSettingsJson();
+        Assert.DoesNotContain("startWithWindows", backup, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("startMinimized", backup, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(false, c.ResetSetting("StartMinimized"));
+        Assert.False(c.Settings.StartMinimized);
+    }
+
+    [Fact]
+    public void RenamedSettingsSectionsAcceptOldNames()
+    {
+        using var f = new CoordinatorFixture();
+        var c = f.C;
+        Assert.True(c.ResetGroup("Look and typing").Ok);
+        Assert.True(c.ResetGroup("Updates and tools").Ok);
+        Assert.True(c.ResetGroup("Components").Ok);
+        c.SaveLayout("Appearance", 700, 500);
+        Assert.Equal("Look and typing", c.ReadLayout().Section);
+    }
+
+    [Fact]
     public void PortableSettingsRespectConsentAndPreview()
     {
         using var f = new CoordinatorFixture();

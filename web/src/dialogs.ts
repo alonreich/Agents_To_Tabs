@@ -631,7 +631,10 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
 
 let lastSettingsSection = "";
 let settingsWindow: { dialog: HTMLElement; navigate: (section?: string) => void } | undefined;
-const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage" };
+const LOOK = "Look and typing", TOOLS = "Updates and tools";
+const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage", Appearance: LOOK, Components: TOOLS };
+export const START_SPEEDS: [string, string, number, number][] = [["gentle", "Gentle (one at a time)", 5, 1], ["normal", "Normal", 3, 3], ["fast", "Fast", 0, 6]];
+export const LAUNCH_CHOICES: [string, string, boolean, boolean][] = [["empty", "Start empty", false, false], ["tabs", "Reopen my tabs", true, false], ["send", "Reopen tabs and send waiting messages", true, true]];
 
 export function revealButton(input: HTMLInputElement): HTMLButtonElement {
   const b = h("button", { type: "button", class: "icon reveal", title: "Show key", "aria-label": "Show key", "aria-pressed": "false", onclick: () => {
@@ -716,7 +719,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     } else {
       closing = false;
       status.textContent = "Could not save";
-      const control = pane.querySelector<HTMLInputElement>('[data-setting="' + CSS.escape(key) + '"]');
+      const control = pane.querySelector<HTMLInputElement>('[data-setting="' + CSS.escape(key) + '"], [data-keys~="' + CSS.escape(key) + '"]');
       const label = control?.labels?.[0]?.textContent ?? "Folder exclusions";
       const message = h("div", { class: "warn-text small", role: "alert" }, label + " · " + (r.error ?? "Could not save."), " ",
         h("button", { class: "link", onclick: async () => { if (await patch(p)) await rerender(); } }, "Retry"),
@@ -733,19 +736,30 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   };
   const syncResets = () => {
     for (const b of pane.querySelectorAll<HTMLElement>("[data-reset-for]")) {
-      const hide = atDefault(b.dataset.resetFor!);
+      const hide = b.dataset.resetFor!.split(" ").every(atDefault);
       if (hide && b === document.activeElement) b.closest(".setting, .row")?.querySelector<HTMLElement>("[data-setting]")?.focus();
       b.hidden = hide;
     }
   };
-  const resetButton = (name: string, label: string) => h("button", { class: "link reset-pref", dataset: { resetFor: name }, hidden: atDefault(name), "aria-label": "Reset " + label + " to default", onclick: async () => {
-    const r = await reset(name);
-    if (!r.ok) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
-    s[name] = r.data;
-    if (name === "startWithWindows" || name === "resumeAfterWindowsRestart") void registration();
-    await rerender('[data-setting="' + name + '"]');
-  } }, "Reset");
+  const resetButton = (names: string | string[], label: string) => {
+    const list = Array.isArray(names) ? names : [names];
+    return h("button", { class: "link reset-pref", dataset: { resetFor: list.join(" ") }, hidden: list.every(atDefault), "aria-label": "Reset " + label + " to default", onclick: async () => {
+      for (const name of list) {
+        const r = await reset(name);
+        if (!r.ok) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
+        s[name] = r.data;
+        if (name === "startWithWindows" || name === "resumeAfterWindowsRestart") void registration();
+      }
+      await rerender('[data-reset-for="' + list.join(" ") + '"]');
+    } }, "Reset");
+  };
   const reset = (name: string) => call<any>("settings.reset", { name });
+  let memo: Map<string, Promise<any>> | null = null;
+  const cached = (name: string): Promise<any> => {
+    if (!memo) return call<any>(name);
+    if (!memo.has(name)) memo.set(name, call<any>(name));
+    return memo.get(name)!;
+  };
   const nav = h("nav", { class: "settings-nav", "aria-label": "Settings sections" });
   const pane = h("div", { class: "settings-pane", "aria-live": "off" });
   const search = h("input", { type: "search", class: "settings-search", placeholder: "Search settings", "aria-label": "Search settings" }) as HTMLInputElement;
@@ -827,24 +841,25 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       helpLine(hid, opts.help), error, name === "editorFontSize" && [slider, preview]);
   };
 
-  const select = (name: string, label: string, values: [string, string][], opts: { help?: string; numeric?: boolean; extra?: (v: string) => string; onPick?: (v: string) => boolean | Promise<boolean> } = {}) => {
+  const select = (name: string, label: string, values: [string, string][], opts: { help?: string; numeric?: boolean; extra?: (v: string) => string; onPick?: (v: string) => boolean | Promise<boolean>; disabled?: boolean; current?: string; patch?: (v: string) => Record<string, unknown>; keys?: string[]; rerender?: boolean } = {}) => {
     const iid = nid("s"), hid = opts.help ? nid("h") : undefined;
-    const cur = String(s[name] ?? S.settingsDefaults?.[name] ?? (name === "defaultMode" ? "Project" : ""));
+    const cur = opts.current ?? String(s[name] ?? S.settingsDefaults?.[name] ?? (name === "defaultMode" ? "Project" : ""));
     const list = values.slice();
     if (opts.extra && cur && !list.some(([v]) => v.toLowerCase() === cur.toLowerCase())) list.push([cur, opts.extra(cur)]);
-    const sel = h("select", { id: iid, "aria-describedby": hid, dataset: { setting: name } },
+    const sel = h("select", { id: iid, "aria-describedby": hid, disabled: opts.disabled, dataset: { setting: name, keys: (opts.keys ?? []).join(" ") || undefined } },
       ...list.map(([v, t]) => h("option", { value: v, selected: cur.toLowerCase() === v.toLowerCase() }, t))) as HTMLSelectElement;
     let prev = sel.value;
     sel.addEventListener("change", async () => {
       const v = sel.value;
       if (opts.onPick && !(await opts.onPick(v))) { sel.value = prev; return; }
       const value = name === "ctrlEnterToSend" ? v === "true" : opts.numeric ? Number(v) : v;
+      const change = opts.patch ? opts.patch(v) : { [name]: value };
       sel.disabled = true;
-      if (await patch({ [name]: value })) { prev = v; s[name] = value; if (["defaultMode", "ctrlEnterToSend"].includes(name)) await rerender('[data-setting="' + name + '"]'); }
+      if (await patch(change)) { prev = v; Object.assign(s, change); if (opts.rerender || ["defaultMode", "ctrlEnterToSend"].includes(name)) await rerender('[data-setting="' + name + '"]'); }
       else sel.value = prev;
       sel.disabled = false;
     });
-    return h("div", { class: "setting" }, h("div", { class: "row" }, h("label", { for: iid }, label), infoBtn(hid, label), h("span", { class: "grow" }), sel, resetButton(name, label)), helpLine(hid, opts.help));
+    return h("div", { class: "setting" + (opts.disabled ? " is-disabled" : "") }, h("div", { class: "row" }, h("label", { for: iid }, label), opts.disabled ? null : infoBtn(hid, label), h("span", { class: "grow" }), sel, !opts.disabled && resetButton(opts.keys ?? name, label)), helpLine(hid, opts.help));
   };
 
   const refresh = async (focus?: string) => {
@@ -854,6 +869,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     await rerender(focus);
   };
   const rerender = async (focus?: string) => {
+    memo = null;
     if (!search.value.trim()) return show(current, focus);
     const scroll = sc()?.scrollTop ?? 0;
     await searchNow();
@@ -885,32 +901,39 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         }),
         h("div", { class: String(s.defaultMode).toLowerCase() === "turbo" ? "banner error" : "muted small" }, ({ turbo: "Turbo skips permission checks for new sessions.", restricted: "New sessions ask before actions.", project: "New sessions can edit files in the project folder." } as Record<string,string>)[String(s.defaultMode ?? "project").toLowerCase()]),
         check("simpleMode", "Show full details", "Off: a calm, clean view. On: also show emails, full folder paths, model, counts, context use, Live changes and extra buttons. Claude's replies are always shown in full.", { checked: s.simpleMode === false, patch: on => ({ simpleMode: !on }), onChange: () => rerender('[data-setting="simpleMode"]') }),
+        check("windowsNotifications", "Windows notifications", "When the app is not in front, show a Windows notification when a session needs you or finishes. Permission requests can be allowed once or denied from the notification."),
         select("noteKind", "Default note type", [["audio", "Voice memo"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line. Existing notes stay unchanged.",
         }),
-        select("idleNavigateSeconds", "Auto-switch to resumed tabs", [["0", "Never"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
+        select("idleNavigateSeconds", "Jump to a session when it resumes", [["0", "Never"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. Choose Never to see a suggestion instead. It never switches while you type or a dialog is open.",
         }),
-        check("offerOwnCopy", "Offer a separate copy for a second session", "When you start another session in a Git folder that already has one, ask whether it should work in its own copy (git worktree) on a new branch, so the two do not edit the same files."),
-        check("windowsNotifications", "Windows notifications", "When the app is not in front, show a Windows notification when a session needs you or finishes. Permission requests can be allowed once or denied from the notification."),
         h("h4", { class: "settings-group" }, "Startup and restart"),
-        check("startWithWindows", "Start with Windows", "Open every time you sign in, even after choosing Exit. Recovery after a restart is separate.", { checked: startsWithWindows, onChange: () => rerender('[data-setting="startWithWindows"]') }),
-        check("startMinimized", "Start minimized", startsWithWindows || s.resumeAfterWindowsRestart ? "Automatic launches open in the system tray. Open the app from its tray icon." : "Enable Start with Windows or Recover interrupted sessions first.", { disabled: !startsWithWindows && !s.resumeAfterWindowsRestart }),
+        select("openOnLaunch", "When the app opens", LAUNCH_CHOICES.map(([v, t]) => [v, t] as [string, string]), {
+          current: s.restoreTabs === false ? "empty" : s.autoResumeAfterRestart ? "send" : "tabs", keys: ["restoreTabs", "autoResumeAfterRestart"], rerender: true,
+          patch: (v) => { const c = LAUNCH_CHOICES.find(([k]) => k === v) ?? LAUNCH_CHOICES[1]; return { restoreTabs: c[2], autoResumeAfterRestart: c[3] }; },
+          help: "After you choose Exit and open the app again. Waiting messages are sent only once safety checks pass. Usage resets have a separate per-session choice.",
+        }),
+        check("resumeAfterWindowsRestart", "Reopen after Windows restarts", "If Windows restarts while the app is running, open it again and continue interrupted work. Choosing Exit stops this.", { onChange: () => rerender('[data-setting="resumeAfterWindowsRestart"]') }),
+        check("startWithWindows", "Start with Windows", "Open every time you sign in, even after choosing Exit.", { checked: startsWithWindows, onChange: () => rerender('[data-setting="startWithWindows"]') }),
+        check("startMinimized", "Start minimized", startsWithWindows || s.resumeAfterWindowsRestart ? "Automatic launches open in the system tray. Open the app from its tray icon." : "Enable Start with Windows or Reopen after Windows restarts first.", { disabled: !startsWithWindows && !s.resumeAfterWindowsRestart }),
         startup,
         check("closeToTray", "Close to system tray", "Closing the window leaves your sessions running in the tray. Use Exit in the tray menu to stop everything."),
-        check("restoreTabs", "Restore previous tabs", "Reopen your tabs at the next launch. Interrupted work can still reopen during Windows recovery."),
-        check("resumeAfterWindowsRestart", "Recover interrupted sessions", "If Windows restarts while the app is running, reopen it and continue interrupted work. Choosing Exit stops recovery.", { onChange: () => rerender('[data-setting="resumeAfterWindowsRestart"]') }),
-        check("autoResumeAfterRestart", "Resume queued messages on launch", "After you choose Exit and reopen the app, send waiting messages once safety checks pass. Usage resets have a separate per-session choice."),
         h("details", { class: "advanced" }, h("summary", null, "Advanced"),
-          check("externalDiscovery", "Show external Claude Code sessions", "Include sessions found in local Claude Code history in Sessions. Turn off to list only sessions managed here."),
-          num("staggerSeconds", "Startup delay", { min: 0, max: 60, unit: "s", help: "Leave this many seconds between session starts. Choose 3 to wait three seconds before starting another session." }),
-          num("maxConcurrentStarts", "Simultaneous starts", { min: 1, max: 10, help: "How many sessions may be starting together. Lower this if opening several tabs slows your PC." })),
+          check("offerOwnCopy", "Offer a separate Git copy", "When you start another session in a Git folder that already has one, ask whether it should work in its own copy (git worktree) on a new branch, so the two do not edit the same files."),
+          check("externalDiscovery", "Show sessions started outside the app", "Include sessions found in local Claude Code history in Sessions. Turn off to list only sessions managed here."),
+          select("startSpeed", "Session start speed", [...START_SPEEDS.map(([v, t]) => [v, t] as [string, string]), ...(START_SPEEDS.some(([, , d, n]) => d === s.staggerSeconds && n === s.maxConcurrentStarts) ? [] : [["custom", `Custom (${s.staggerSeconds} s, ${s.maxConcurrentStarts} at once)`] as [string, string]])], {
+            current: START_SPEEDS.find(([, , d, n]) => d === s.staggerSeconds && n === s.maxConcurrentStarts)?.[0] ?? "custom", keys: ["staggerSeconds", "maxConcurrentStarts"], rerender: true,
+            onPick: (v) => v !== "custom",
+            patch: (v) => { const c = START_SPEEDS.find(([k]) => k === v) ?? START_SPEEDS[1]; return { staggerSeconds: c[2], maxConcurrentStarts: c[3] }; },
+            help: "How quickly several sessions start when the app opens. Choose Gentle if opening many tabs slows your PC.",
+          })),
         h("h3", null, "Settings backup"),
         h("div", null, h("p", { class: "muted small" }, "Export preferences only. Accounts, keys, local app paths and risk approvals stay on this PC."), h("div", { class: "actions start" },
           h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Back up settings…"),
           h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Import settings…"),
-          h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Reset all settings…")), exported),
+          ), exported),
       ];
     },
     Usage: () => {
@@ -920,15 +943,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         check("earlyHint90", "Warn me at 90%", "Warn at 90% before a higher pause limit. With pauses off, warn until the allowance runs out. Hard limits still apply."),
         h("h4", { class: "settings-group" }, "5-hour limit"),
         num("fiveHourThreshold", "Pause at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
-        num("fiveHourMinRemainingHours", "Skip if reset is within", { min: 0, max: 5, step: 0.5, unit: "h", disabled: off, help: "No pause if the 5-hour window resets within this many hours. 0 always pauses." }),
+        select("fiveHourMinRemainingHours", "Skip if reset is within", [["0", "Always pause"], ["0.5", "30 min"], ["1", "1 h"], ["2", "2 h"], ["3", "3 h"], ["5", "5 h"]], { numeric: true, extra: (v) => `${v} h`, disabled: off, help: "No pause if the 5-hour window resets within this time." }),
         h("h4", { class: "settings-group" }, "Weekly limit"),
         num("weeklyThreshold", "Pause at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
         h("p", { class: "muted small" }, "Readings come from Claude Code itself. Subscription percentages appear after the first reply in a session."),
       ];
     },
-    Appearance: () => [
-      select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]], { help: "Choose colors for every window. Match Windows changes with your Windows appearance. High contrast makes borders and text stand out." }),
-      check("amberWorkspace", "Amber workspace", "Use amber text on dark gray in conversations, messages and file changes. High contrast takes priority."),
+    [LOOK]: () => [
+      h("h4", { class: "settings-group" }, "Look"),
+      select("theme", "Theme", [["system", "Match Windows"], ["dark", "Dark"], ["light", "Light"], ["contrast", "High contrast"]], { rerender: true, help: "Choose colors for every window. Match Windows changes with your Windows appearance. High contrast makes borders and text stand out." }),
+      check("amberWorkspace", "Amber workspace", s.theme === "contrast" ? "Not used in High contrast." : "Use amber text on dark gray in conversations, messages and file changes.", { disabled: s.theme === "contrast" }),
       check("reducedMotion", "Reduce motion", "Turns off animations. The Windows setting for this is followed too."),
       h("h4", { class: "settings-group" }, "Message box"),
       select("ctrlEnterToSend", "Send message with", [["false", "Enter"], ["true", "Ctrl+Enter"]], { help: "Choose how to send or queue a message. Use Ctrl+Enter if you often write several lines." }),
@@ -945,7 +969,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       } }, "Forget learned sentences…")),
     ],
     Storage: async () => {
-      const [st, ds] = await Promise.all([call<any>("storage"), call<any>("data.summary")]);
+      const [st, ds] = await Promise.all([cached("storage"), cached("data.summary")]);
       if (!st.ok || !st.data || !ds.ok || !ds.data) return unavailable("Storage", st.error || ds.error || "Storage information is unavailable.");
       const d = st.data ?? {};
       const dd = ds.data ?? {};
@@ -997,9 +1021,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           help: "Older file versions are removed after this time. Undo and checkpoints only reach back this far. History, checkpoints, usage readings and handover backups go first, oldest first when space runs short. Current drafts, queued messages, sign-ins and open handovers are never removed.",
         }),
         num("storageBudgetBytes", "History storage limit", { min: 0.1, max: 200, step: 0.1, scale: gb, unit: "GB", help: "When history reaches this size, the oldest parts are removed first." }),
-        check("adaptiveLowSpace", "Use less when the disk is nearly full", "Reduce the history budget to leave 5 GB free when possible. Current work and sign-ins are protected.", { onChange: () => rerender('[data-setting="adaptiveLowSpace"]') }),
+        check("adaptiveLowSpace", "Save space when the disk is full", "Reduce the history budget to leave 5 GB free when possible. Current work and sign-ins are protected.", { onChange: () => rerender('[data-setting="adaptiveLowSpace"]') }),
         h("div", { class: "field" },
-          h("div", { class: "row" }, h("span", { class: "grow field-title", id: foldersId + "-t" }, "Never record these folders"),
+          h("div", { class: "row" }, h("span", { class: "field-title", id: foldersId + "-t" }, "Never record these folders"), infoBtn(foldersId + "-i", "Never record these folders"), h("span", { class: "grow" }),
             h("button", { class: "link", onclick: async () => {
               const r = await reset("excludePatterns");
               if (!r.ok || !Array.isArray(r.data)) { if (!r.data?.cancelled) toast(r.error ?? "Not reset", "failure"); return; }
@@ -1007,6 +1031,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               drawFolders(); clear(invalid); folders.removeAttribute("aria-invalid");
               toast("The default folder list is back.");
             } }, "Reset list")),
+          helpLine(foldersId + "-i", "Changes inside these folders are not saved in history, for example downloaded packages or build output."),
           chips,
           h("div", { class: "row" }, entry, h("button", { onclick: add }, "Add"), h("button", { onclick: async () => {
             const f = await call<string>("pickFolder");
@@ -1042,6 +1067,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               if (x.ok) await rerender();
             },
           }, "Remove selected")),
+          h("h4", null, "Reset all settings"),
+          h("p", { class: "muted" }, "Put every setting back to its default. Accounts, tabs, drafts, history and Windows startup choices are kept."),
+          h("div", { class: "actions start" }, h("button", { class: "danger", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Reset all settings…")),
           h("h4", null, "Remove everything"),
           h("p", { class: "muted" }, "Deletes all Agents To Tabs data when you choose Exit: settings, tabs, queues, drafts, history, and the separate sign-in profiles of added accounts (you would sign in again). The app itself stays installed; uninstall it from Windows Settings › Apps."),
           dd.fullRemovalScheduled
@@ -1058,14 +1086,15 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               }, "Remove all at exit"))),
       ];
     },
-    Components: async () => {
-      const r = await call<any>("components");
-      if (!r.ok || !r.data) return unavailable("Components", r.error || "Could not check installed components.");
+    [TOOLS]: async () => {
+      const r = await cached("components");
+      if (!r.ok || !r.data) return unavailable(TOOLS, r.error || "Could not check installed components.");
       const c = r.data ?? {};
       const picked = "Claude Code selected. Sessions you start from now on use it.";
       const line = (label: string, value: any, ok: boolean, action?: Node) => h("div", { class: "row" },
         h("span", { class: ok ? "dot ok" : "dot bad", "aria-hidden": "true" }), h("span", { class: "grow" }, h("strong", null, label), " ", h("span", { class: "muted" }, value || "Not found"), h("span", { class: "sr-only" }, ok ? " (found)" : " (missing)")), action);
-      const auto = h("input", { type: "checkbox", id: "set-check-updates", checked: s.checkUpdates !== false, dataset: { setting: "checkUpdates" } }) as HTMLInputElement;
+      const autoId = nid("set-check-updates"), autoHelp = nid("update-about");
+      const auto = h("input", { type: "checkbox", id: autoId, checked: s.checkUpdates !== false, dataset: { setting: "checkUpdates" } }) as HTMLInputElement;
       auto.addEventListener("change", async () => {
         const on = auto.checked;
         if (!on && !(await updatesWaiver())) { auto.checked = true; return; }
@@ -1083,8 +1112,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const pending = (S.updates ?? []) as any[];
       return [
         h("h3", null, "Updates"),
-        h("div", { class: "row check" }, auto, h("div", null, h("label", { for: "set-check-updates" }, "Check for updates at startup"),
-          infoBtn("update-about", "Check for updates at startup"), helpLine("update-about", "Check Claude Code, Node.js and npm when the app opens. Nothing installs without your action. Use Check now at any time."))),
+        h("div", { class: "row check" }, auto, h("div", null, h("label", { for: autoId }, "Check for updates at startup"),
+          infoBtn(autoHelp, "Check for updates at startup"), helpLine(autoHelp, "Check Claude Code, Node.js and npm when the app opens. Nothing installs without your action. Use Check now at any time."))),
         h("div", { class: "row" },
           h("span", { class: "grow muted small" }, pending.length ? pending.map((u) => `${u.name} ${u.latest} is out (you have ${u.installed})`).join(" · ") : S.updateFailures?.length ? "" : S.updatesCheckedAt ? "No updates waiting." : "No check completed yet.",
             !!S.updateFailures?.length && h("div", { class: "warn-text" }, "Could not check " + S.updateFailures.join(", ") + ". Choose Check now to retry.")),
@@ -1251,7 +1280,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     if (name !== "Accounts" && !nodes.some(n => n instanceof HTMLElement && n.getAttribute("role") === "alert")) {
       head.append(h("button", { class: "link", onclick: async () => {
         const result = await call("settings.resetGroup", { section: name });
-        if (result.ok) { failures.clear(); clear(errors); await refresh(); } else if (!(result.data as any)?.cancelled) toast(result.error ?? "Nothing changed.");
+        if (result.ok) { failures.clear(); clear(errors); await refresh(); toast(`${name} is back to its defaults.`, "success"); } else if (!(result.data as any)?.cancelled) toast(result.error ?? "Nothing changed.", "failure");
       } }, "Reset section…"));
     }
     pane.append(...nodes);
@@ -1266,18 +1295,11 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   const shortcuts = () => modal("Keyboard shortcuts", shortcutSheet(s.ctrlEnterToSend));
   const searchNow = async () => {
     const q = search.value.trim().toLowerCase();
-    if (!q) { status.textContent = "Changes save automatically."; await show(current); return; }
+    if (!q) { memo = null; status.textContent = "Changes save automatically."; await show(current); return; }
+    memo ??= new Map();
     const mine = ++seq;
     const found: Node[] = [];
     for (const k of Object.keys(sections)) {
-      if (k === "Components" || k === "Storage") {
-        const keywords = k === "Components" ? "components check for updates at startup installed claude code notepad++ editor git npm node.js diagnostics capabilities windows webview2 skipped versions restore notification install recheck choose another find automatically" : "storage keep change history for retention disk history storage limit never record these folders exclusions clean up now use less when the disk is nearly full what is stored danger zone advanced history limits draft revisions remove selected remove everything remove all at exit cancel removal notifications and activity log diagnostic logs usage reading history";
-        if (!keywords.includes(q)) continue;
-        if (k === "Components") {
-          found.push(h("button", { class: "link", onclick: () => { search.value = ""; show(k); } }, "Open Components · Updates, Claude Code and Notepad++"));
-          continue;
-        }
-      }
       const items: Element[] = [];
       let group = "", subgroup = "";
       for (const n of (await sections[k]()).filter(Boolean) as Element[]) {
@@ -1377,10 +1399,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
   dlg.remove = () => { observer.disconnect(); if (dlg.isConnected) void remember(); remove(); };
   settingsWindow = { dialog: dlg, navigate: requested => {
     if ([...document.querySelectorAll(".modal-backdrop")].pop() !== dlg) return;
+    requested = requested ? SECTION_ALIAS[requested] ?? requested : requested;
     if (requested && sections[requested]) { search.value = ""; void show(requested); }
     search.focus();
   } };
-  const want = section ? SECTION_ALIAS[section] ?? section : lastSettingsSection || layout.section || "General";
+  const saved = lastSettingsSection || layout.section || "General";
+  const want = section ? SECTION_ALIAS[section] ?? section : SECTION_ALIAS[saved] ?? saved;
   await show(sections[want] ? want : "General");
 }
 
