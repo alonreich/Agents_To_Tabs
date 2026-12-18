@@ -38,6 +38,7 @@ python tools/make_icon.py                               # regenerate assets/agen
 ```
 
 `dev.cmd` and `dev_build.cmd` directly invoke `build/Bootstrap.ps1` -> `build/RepoBuild` (shared with the other projects; master copy in `..\Sanitization\build\RepoBuild`), configured by `build/app.json`. Checks: `build/BuildUi.ps1` (TypeScript check, release bundle, maps removed) and the tests. Build: `dotnet publish` App and Hook self-contained `win-x64` into `obj/publish` → sign (skipped with a warning in dev builds without a certificate) → WiX → `compiled/Agents_To_Tabs.msi` → sign → privacy scan. `compiled\` holds only the MSI. Log: `build.log`.
+- `web/build.mjs` copies `harper.js`'s `harper_wasm_slim_bg.wasm` to `wwwroot/harper.wasm` (about 20 MB) and stubs Node's `fs` in the browser bundle. After changing the target framework, restore the test project once with `-p:DirectoryBuildPropsPath=tests\Offline.props`, since the runner builds with `--no-restore`.
 
 ## Tests
 

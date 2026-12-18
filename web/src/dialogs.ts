@@ -1,3 +1,4 @@
+import { setPhrases } from "./assist";
 import { call, on } from "./bridge";
 import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural, changePreview } from "./dom";
 import { modal } from "./editor";
@@ -855,6 +856,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. Choose Never to see a suggestion instead. It never switches while you type or a dialog is open.",
         }),
+        check("windowsNotifications", "Windows notifications", "When the app is not in front, show a Windows notification when a session needs you or finishes. Permission requests can be allowed once or denied from the notification."),
         h("h4", { class: "settings-group" }, "Startup and restart"),
         check("startWithWindows", "Start with Windows", "Open every time you sign in, even after choosing Exit. Recovery after a restart is separate.", { checked: startsWithWindows, onChange: () => rerender('[data-setting="startWithWindows"]') }),
         check("startMinimized", "Start minimized", startsWithWindows || s.resumeAfterWindowsRestart ? "Automatic launches open in the system tray. Open the app from its tray icon." : "Enable Start with Windows or Recover interrupted sessions first.", { disabled: !startsWithWindows && !s.resumeAfterWindowsRestart }),
@@ -896,6 +898,14 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       h("div", { class: "muted small" }, s.ctrlEnterToSend ? "Enter starts a new line." : "Shift+Enter starts a new line."),
       check("wordWrap", "Wrap long lines", "Show long messages on several lines so you can read them without scrolling sideways. The message itself stays unchanged."),
       num("editorFontSize", "Text size", { min: 10, max: 28, unit: "px", help: "Change the text size in the message box. The default is 14 pixels. This does not change the text sent to Claude." }),
+      check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Click an underline, or press Ctrl+. on it, to fix it. Runs on this PC; nothing is sent anywhere."),
+      check("learnPhrases", "Suggest my repeated sentences", "After you send the same sentence twice, typing its first two words shows the rest in gray. Press Tab or → to accept it. Learned only from your sent messages and kept encrypted on this PC."),
+      h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, onclick: async () => {
+        const r = await call<any>("phrases.forget");
+        if (!r.ok && r.data?.cancelled) return;
+        toast(r.ok ? r.message ?? "Forgotten" : r.error ?? "Nothing was forgotten.", r.ok ? "success" : "info");
+        if (r.ok) setPhrases([]);
+      } }, "Forget learned sentences…")),
     ],
     Storage: async () => {
       const [st, ds] = await Promise.all([call<any>("storage"), call<any>("data.summary")]);
@@ -1347,7 +1357,7 @@ export function shortcutSheet(ctrlEnter = false): Node {
   const rows: [string, string][] = [
     [ctrlEnter ? "Ctrl+Enter" : "Enter / Ctrl+Enter", "Send or queue the message"], [ctrlEnter ? "Enter / Shift+Enter" : "Shift+Enter", "New line in the message box"], ["Ctrl+Shift+E", "Expand or collapse the message box"], ["Ctrl+S", "Save the draft (never sends)"],
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here, or choose a project folder if no tab is open"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
-    ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
+    ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Space", "Next session that needs you"], ["Ctrl+Shift+O", "Overview of all sessions"], ["Win+Alt+A (from any app)", "Bring up the next session that needs you"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
     ["Up / Down (empty message box)", "Recall sent messages"], ["Tab / →", "Use the suggested message"], ["Ctrl+End", "Jump to the latest output"],
     ["Ctrl+Shift+S", "Save a checkpoint"], ["Ctrl+Z / Alt+Z", "Undo the last removal, discard or session delete"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Record memo or add note"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
     ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close dialog or Changes panel, or stop Claude"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],

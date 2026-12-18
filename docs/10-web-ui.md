@@ -33,6 +33,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - The conversation list is `role=log` with `aria-live=off`; when a turn ends `onReply` announces "Claude replied: <first sentence>" once through the lasting status region. Messages use `content-visibility: auto`.
 - File paths in code become links → `resolveFileLink`.
 - The [terminal fixture](03-terminal-and-launch.md) is separate from production chat.
+- Message box assists (`assist.ts`): *Recipes ▾* (Ctrl+Shift+R) inserts saved messages without sending; the menu also saves the current message and opens *Manage recipes…* (`recipes`, `recipes.save`, `recipes.delete`). Learned sentences from `phrases` show as an inline gray ghost (`.cm-phrase-ghost`) after two typed words at the end of a line; Tab or → accepts, Esc hides it (`escOwnedByControl` lets Esc reach the editor while a ghost shows). The spelling and grammar check runs Harper (`harper.js`, `harper.wasm`, CPU only, offline) 450 ms after typing; marks are `.cm-issue-spell` / `.cm-issue-grammar`, a click or Ctrl+. opens the fixes menu. With the check on, the native `spellcheck` attribute is `false`; turning it off restores Windows spelling.
 
 ### Commands and questions
 
@@ -69,6 +70,10 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - Double-click a tab, F2 or More › Rename… renames the session (`rename`).
 - The Changes panel starts hidden for new tabs (`View.ChangesOpen` default false).
 - Edit/Write/MultiEdit cards show `+added −removed` (`lineDelta`, common prefix/suffix trimmed).
+- *Overview* (Ctrl+Shift+O, `openOverview` in `main.ts`) is a modal grid with one card per tab: state, path, the last reply (`ChatView.latestReply`) or the open question, and a reply box that sends `submit` with the tab's `leaseGen`. Typed replies survive state refreshes; *Open* closes the grid and activates the tab.
+- The *N need you* chip, Ctrl+Space (only when a session needs you, so the editor keeps it otherwise) and the host command `nextNeeds` (Win+Alt+A, jump list) all call `nextNeeding()`.
+- `paceText` turns `usage.fiveHourRunsOut` / `weeklyRunsOut` into a `⏱ 5h limit in ~40 min` chip (`data-fk=pace`); while it shows, the calm *Usage OK* label is replaced by the bars.
+- A tab that was busy for at least 3 s and becomes idle gets `.just-done` (green glow, `✓ Done in N min`) for 6 s (`trackFinish`); Reduce motion turns off the glow animation.
 
 ## Clipboard
 
@@ -92,6 +97,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 - General includes Show advanced session controls, Default note type (voice or text), a *Startup and restart* group ([restart settings](02-coordinator.md#restart-recovery), Start with Windows) and Advanced (stagger and simultaneous starts). Appearance has Theme and Reduce motion, then a *Message box* group (Send message with, Wrap long lines, Text size).
 - A disabled row fades only its control and label; its reason text stays readable.
 - A row's *Reset* link (`data-reset-for`) shows only when its value differs from the snapshot's `settingsDefaults`. *Reset section…* and *Reset all settings…* stay. Startup and restart is one group without sub-headings. Reset links are at least 24 px tall.
+- Appearance › Message box adds *Check spelling and grammar* (`grammarCheck`), *Suggest my repeated sentences* (`learnPhrases`) and *Forget learned sentences…* (`phrases.forget`, native confirm, cancel returns `OpResult.Cancelled`). General adds *Windows notifications* (`windowsNotifications`).
 - Usage lists *Pause near usage limits*, *Warn me at 90%*, then *5-hour limit* (Pause at, *Skip if reset is within*) and *Weekly limit*. Storage shows one *Using X of Y* line, plus *Lowered to …* when low disk space shrank the limit. Cancelled file pickers (back up, import, Notepad++) return `OpResult.Cancelled` and show nothing.
 - Cancel in a host confirm (shorter history, reset list, reset section, reset all, remove data, remove all) returns `OpResult.Cancelled` (`data.cancelled`): the control reverts with no error row or toast.
 - General contains Settings backup (`settings.export`, `settings.import`, `settings.resetAll` through native dialogs in `Bridge.cs`) and Storage ends with the red Danger zone.
@@ -134,6 +140,7 @@ See [BRIDGE](BRIDGE.md) for host messages, account scope and window permissions.
 - Enter sends or queues by default (`CtrlEnterToSend=false`). Settings › Appearance › Message box › Send with Ctrl+Enter makes Enter insert a line. Ctrl+Enter always sends and Shift+Enter inserts a line. Ctrl+Shift+E expands or collapses the composer, Ctrl+S saves with feedback and F6 switches between composer and conversation.
 - Ctrl+T/Ctrl+K Sessions, + opens the folder picker, Ctrl+N starts here or opens the folder picker without a tab, Ctrl+Plus/Minus/0 zooms or resets
 - Ctrl+W smart close, Ctrl+Shift+T reopen, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9 tabs, Enter/Space on a focused tab opens it, Ctrl+Shift+←/→ on a focused tab moves it
+- Ctrl+Space next session that needs you (Win+Alt+A from any app), Ctrl+Shift+O Overview, Ctrl+Shift+R Recipes, Ctrl+. fixes for the marked word at the cursor, Tab/→ accept a learned sentence, Esc hides it.
 - Esc closes the topmost dialog or menu (dialogs with typed text ask first; a field being typed in is saved first)
 - Ctrl+Shift+S save a checkpoint, Ctrl+Shift+N start/save a memo or edit the text note according to the note setting
 - The tab strip is one `role=tablist` (the + button sits outside it): only the active tab is in the Tab order, Left/Right/Home/End move between tabs, each tab's `aria-label` is its name and state (tabs show no number; Ctrl+1…9 still use the order), and its × is mouse-only (Ctrl+W closes).

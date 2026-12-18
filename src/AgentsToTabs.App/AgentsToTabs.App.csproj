@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>agentstotabs</AssemblyName>
@@ -33,7 +33,6 @@
     <None Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The hook bridge ships next to the app. -->
   <Target Name="CopyHook" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == ''">
     <MSBuild Projects="..\AgentsToTabs.Hook\AgentsToTabs.Hook.csproj" Properties="Configuration=$(Configuration)" Targets="Build" />
     <ItemGroup>

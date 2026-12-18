@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         WindowTheme.Attach(this, () => _c.Settings.Theme);
         RestorePlacement();
         Loaded += async (_, _) => await LoadWeb();
+        SourceInitialized += (_, _) => Hotkeys.Attach(this, NextNeeds);
         Closing += OnClosing;
         StateChanged += (_, _) => SavePlacement();
         LocationChanged += (_, _) => SavePlacement();
@@ -60,6 +61,12 @@ public partial class MainWindow : Window
             else if (!w.IsVisible) w.Show();
         if (_c.ActiveAccountId == _profile) return;
         await Dispatcher.InvokeAsync(async () => await LoadWeb());
+    }
+
+    public void NextNeeds()
+    {
+        App.Current.ShowMain();
+        Send(new { t = "command", name = "nextNeeds" });
     }
 
     public void Send(object message) => Dispatcher.BeginInvoke(() => _bridge?.Post(message));

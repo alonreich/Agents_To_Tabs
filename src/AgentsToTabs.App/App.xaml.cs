@@ -98,7 +98,7 @@ public partial class App : Application
         _single = new Mutex(true, $"Local\\AgentsToTabs-{UserScope}", out var first);
         if (!first)
         {
-            SignalPrimary(startup ? "startup" : "activate");
+            SignalPrimary(JumpArgs.ToPipeMessage(e.Args) ?? (startup ? "startup" : "activate"));
             Shutdown();
             return;
         }
@@ -136,12 +136,15 @@ public partial class App : Application
         var startHidden = (minimized || (startup && Coordinator.Settings.StartMinimized)) && Tray is not null;
         if (!startHidden) MainWin.Show();
         MainWin.TrayAvailable = Tray is not null;
+        Notifier = new Notifier(Coordinator, MainWin);
+        Notifier.Refresh();
         SessionEnding += (_, _) => OnWindowsEnding();
         ApplyRunningRegistration();
         Coordinator.StateChanged += () => Dispatcher.BeginInvoke(() =>
         {
             ApplyRunningRegistration();
             Tray?.Update();
+            try { Notifier?.Refresh(); } catch (Exception ex) { Log("notifier", ex); }
         });
     }
 
@@ -183,6 +186,17 @@ public partial class App : Application
         if (ExitRequested) return;
         SystemEnding = true;
         try { Coordinator.PrepareForSystemShutdown(); } catch (Exception ex) { Log("system-shutdown", ex); }
+    }
+
+    public Notifier? Notifier { get; private set; }
+
+    private void OnActivationMessage(string msg)
+    {
+        if (msg == "startup") return;
+        if (msg == "next-needs") { MainWin?.NextNeeds(); return; }
+        ShowMain();
+        if (msg == "sessions") MainWin?.Send(new { t = "command", name = "finder" });
+        else if (msg.StartsWith("new-in\t", StringComparison.Ordinal)) MainWin?.Send(new { t = "command", name = "newSession", path = msg[7..] });
     }
 
     public void ShowMain()
@@ -268,7 +282,7 @@ public partial class App : Application
                     await s.WaitForConnectionAsync(ct);
                     using var r = new StreamReader(s);
                     var msg = await r.ReadLineAsync(ct);
-                    if (msg == "activate") await Dispatcher.InvokeAsync(ShowMain);
+                    if (msg is not null) await Dispatcher.InvokeAsync(() => OnActivationMessage(msg));
                 }
                 catch (OperationCanceledException) { break; }
                 catch { await Task.Delay(500, CancellationToken.None); }

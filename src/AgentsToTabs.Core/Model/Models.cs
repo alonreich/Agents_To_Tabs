@@ -332,6 +332,9 @@ public sealed class AppSettings
     public bool WordWrap { get; set; } = true;
     public double EditorFontSize { get; set; } = 14;
     public bool ReducedMotion { get; set; }
+    public bool LearnPhrases { get; set; } = true;
+    public bool WindowsNotifications { get; set; } = true;
+    public bool GrammarCheck { get; set; } = true;
     public bool OnboardingComplete { get; set; }
     public bool TurboRiskAccepted { get; set; }
     public bool CheckUpdates { get; set; } = true;

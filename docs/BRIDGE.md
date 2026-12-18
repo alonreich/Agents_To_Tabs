@@ -35,6 +35,8 @@ Batch state at 120 ms and output at 16 ms. See [stream replay](03-terminal-and-l
 
 Names handled in `src/AgentsToTabs.App/Bridge.cs` (`Handle` switch), e.g. `submit`, `input`, `resize`, `activate`, `newSession`, `queryClose`, `close`, `stop`, `mode`, `priority`, `waitFor`, `complete`, `drafts`, `saveDraft`, `changes`, `openChange`, `diff`, `restorePreview`, `restoreApply`, `usage.answer`, `handover.*`, `transfer.*`, `reclaim`, `accounts.*`, `settings.*`, `components*`, `cards.*`, `notices.*`.
 
+Message box assists: `phrases` (repeated learned sentences of the active account, empty when `learnPhrases` is off), `phrases.forget` (native confirm), `recipes`, `recipes.save {text, label?}` (max 50 recipes, 4000 characters) and `recipes.delete {id}`. Host commands to the page: `nextNeeds`, `openMission {missionId}`, `newSession {path}`.
+
 For `usage.answer`, bind the response to the [displayed decision](07-usage-scheduling.md#identity-and-freshness) using `decisionId`.
 
 `usage.refresh` takes an accountId and requests subscription usage. The Coordinator verifies the profile, rejects overlapping checks and publishes the result through state. `accounts.openLogin` accepts only an ExistingLogin account and opens the installed CLI after native confirmation.

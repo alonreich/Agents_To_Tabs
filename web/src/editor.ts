@@ -7,6 +7,7 @@ import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language"
 import { autocompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
+import { phraseField, acceptPhrase, dismissPhrase, issueField, grammarPlugin, issueClicks, fixAtCursor, loadPhrases, refreshIssues } from "./assist";
 
 const setGhost = StateEffect.define<string | null>();
 
@@ -89,6 +90,8 @@ export class PromptEditor {
   private moreBtn: HTMLButtonElement;
   private draftTabs = h("div", { class: "ed-drafts" });
   private wrap = new Compartment();
+  private spell = new Compartment();
+  private recipesBtn: HTMLButtonElement;
   private font = new Compartment();
   private lock = new Compartment();
   private mirror = false;
@@ -117,6 +120,8 @@ export class PromptEditor {
         "sep",
         { label: "Discard draft", danger: true, onClick: () => this.discard() },
       ]) }, "Draft ▾") as HTMLButtonElement;
+    this.recipesBtn = h("button", { class: "compact composer-recipes", dataset: { fk: "recipes" }, title: "Recipes: saved messages you send often (Ctrl+Shift+R)", "aria-label": "Recipes", "aria-haspopup": "menu", "aria-expanded": "false", "aria-keyshortcuts": "Control+Shift+R",
+      onclick: () => void this.openRecipes() }, "Recipes ▾") as HTMLButtonElement;
     this.updateExpand();
     const save = this.saveLater = debounce(() => this.save(false), () => this.checkpointMs);
     this.view = new EditorView({
@@ -126,17 +131,21 @@ export class PromptEditor {
           history(), drawSelection(), highlightSelectionMatches(),
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           this.help.of(this.placeholder()),
-          ghostField,
+          ghostField, phraseField, issueField, grammarPlugin, issueClicks,
+          this.spell.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
+          Prec.highest(keymap.of([{ key: "Escape", run: dismissPhrase }])),
           autocompletion({ override: [(ctx) => this.complete(ctx)], icons: false, activateOnTyping: true }),
-          EditorView.contentAttributes.of({ "aria-label": "Message Claude", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences" }),
+          EditorView.contentAttributes.of({ "aria-label": "Message Claude", autocorrect: "on", autocapitalize: "sentences" }),
           EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
-            { key: "Tab", run: acceptGhost },
+            { key: "Tab", run: (view) => acceptGhost(view) || acceptPhrase(view) },
+            { key: "Mod-.", run: fixAtCursor, preventDefault: true },
+            { key: "Mod-Shift-r", run: () => { void this.openRecipes(); return true; }, preventDefault: true },
             { key: "ArrowUp", run: (view) => this.recallStep(view, -1) },
             { key: "ArrowDown", run: (view) => this.recallStep(view, 1) },
-            { key: "ArrowRight", run: acceptGhost },
+            { key: "ArrowRight", run: (view) => acceptGhost(view) || acceptPhrase(view) },
             { key: "Enter", run: (view) => { if (this.ctrlEnter) return insertNewlineAndIndent(view); this.send(false); return true; }, preventDefault: true },
             { key: "Mod-Enter", run: () => { this.send(false); return true; }, preventDefault: true },
             { key: "Shift-Enter", run: insertNewlineAndIndent },
@@ -161,7 +170,7 @@ export class PromptEditor {
       this.imageRow,
       h("div", { class: "composer-box", onmousedown: (e: MouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); this.focus(); } } },
         h("div", { class: "ed-body" }, this.view.dom),
-        h("div", { class: "composer-actions" }, this.expand, this.attach, this.moreBtn, this.sendBtn)),
+        h("div", { class: "composer-actions" }, this.expand, this.attach, this.recipesBtn, this.moreBtn, this.sendBtn)),
       h("div", { class: "composer-meta" }, this.status, this.count, this.reason, this.hint),
       this.fileInput);
     this.fileInput.addEventListener("change", () => { void this.attachFiles([...(this.fileInput.files ?? [])]); this.fileInput.value = ""; });
@@ -569,6 +578,7 @@ export class PromptEditor {
         if (this.draft?.id === draft.id) { this.images = []; this.renderImages(); }
         this.sentTexts.push(text);
         this.recall = null;
+        void loadPhrases();
       }
       if (ok && this.draft?.id === draft.id) {
         const after = this.view.state.doc.toString();
@@ -737,8 +747,14 @@ export class PromptEditor {
     ];
   }
 
-  applySettings(opts: { wrap: boolean; fontSize: number; checkpointSeconds?: number; ctrlEnter?: boolean }) {
+  applySettings(opts: { wrap: boolean; fontSize: number; checkpointSeconds?: number; ctrlEnter?: boolean; grammar?: boolean }) {
     if (opts.checkpointSeconds && opts.checkpointSeconds > 0) this.checkpointMs = Math.min(60000, Math.max(300, opts.checkpointSeconds * 1000));
+    const grammar = opts.grammar !== false;
+    if (grammar !== this.grammarOn) {
+      this.grammarOn = grammar;
+      this.view.dispatch({ effects: this.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: grammar ? "false" : "true" })) });
+      refreshIssues(this.view);
+    }
     if (opts.wrap === this.applied.wrap && opts.fontSize === this.applied.fontSize && this.ctrlEnter === !!opts.ctrlEnter) return;
     this.ctrlEnter = !!opts.ctrlEnter;
     this.applied = { ...opts };
@@ -746,6 +762,49 @@ export class PromptEditor {
     this.updateSendState();
   }
   focus() { this.view.focus(); }
+  private grammarOn = true;
+
+  private async openRecipes() {
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    const r = await call<{ id: string; label: string; text: string }[]>("recipes");
+    const list = r.ok && Array.isArray(r.data) ? r.data : [];
+    const current = this.view.state.doc.toString().trim();
+    openMenu(this.recipesBtn, [
+      { heading: "Insert a recipe" },
+      ...list.map((x) => ({ label: x.label, detail: x.text.length > 70 ? x.text.slice(0, 67) + "…" : x.text, onClick: () => this.useRecipe(x.text) })),
+      !list.length && { heading: "No recipes yet" },
+      "sep",
+      { label: "Save this message as a recipe", onClick: async () => {
+        if (!current) { this.host.toast("Type the message first, then save it as a recipe.", "info"); return; }
+        const s = await call("recipes.save", { text: current });
+        this.host.toast(s.ok ? s.message ?? "Saved as a recipe." : s.error ?? "Not saved.", s.ok ? "success" : "info");
+      } },
+      list.length > 0 && { label: "Manage recipes…", onClick: () => this.manageRecipes(list) },
+    ]);
+  }
+
+  private useRecipe(text: string) {
+    const doc = this.view.state.doc.toString();
+    if (!doc.trim()) this.view.dispatch({ changes: { from: 0, to: doc.length, insert: text }, selection: { anchor: text.length }, userEvent: "input.recipe" });
+    else this.insert((/\s$/.test(doc.slice(0, this.view.state.selection.main.from)) || !this.view.state.selection.main.from ? "" : " ") + text);
+    this.focus();
+  }
+
+  private manageRecipes(list: { id: string; label: string; text: string }[]) {
+    const rows = h("div", { class: "list recipes-list" });
+    const draw = (items: typeof list) => {
+      clear(rows);
+      if (!items.length) rows.append(h("p", { class: "muted" }, "No recipes. Save one from the Recipes menu."));
+      for (const x of items) rows.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("strong", null, x.label), h("div", { class: "muted small", dir: "auto" }, x.text)),
+        h("button", { class: "danger-text", "aria-label": "Delete recipe " + x.label, onclick: async () => {
+          const d = await call("recipes.delete", { id: x.id });
+          if (!d.ok) { this.host.toast(d.error ?? "Not deleted.", "failure"); return; }
+          draw(items.filter((y) => y.id !== x.id));
+        } }, "Delete")));
+    };
+    draw(list);
+    modal("Recipes", rows);
+  }
   insert(text: string) {
     if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
     const sel = this.view.state.selection.main;

@@ -3,6 +3,7 @@ import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDism
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
+import { assistConfig, loadPhrases, setPhrases } from "./assist";
 import { openSignIn, signInWarning, startSession, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
 
 let S: any = null;
@@ -169,7 +170,7 @@ function accountSwitcher() {
 const USAGE_SHOW_AT = 70;
 
 function usageCalm(u: any) {
-  return u.fiveHourPct != null && u.weeklyPct != null && u.fiveHourPct < USAGE_SHOW_AT && u.weeklyPct < USAGE_SHOW_AT && !oldReading(u.fiveHourAt) && !oldReading(u.weeklyAt) && !u.stale && !u.exhausted && !u.needsDecision?.length;
+  return u.fiveHourPct != null && u.weeklyPct != null && u.fiveHourPct < USAGE_SHOW_AT && u.weeklyPct < USAGE_SHOW_AT && !oldReading(u.fiveHourAt) && !oldReading(u.weeklyAt) && !u.stale && !u.exhausted && !u.needsDecision?.length && !paceText(u);
 }
 
 function renderHeader() {
@@ -193,6 +194,8 @@ function renderHeader() {
     else header.append(
       usageBar("5h", u.fiveHourPct, u.band5, u.fiveHourReset, "Five-hour session window", u.fiveHourAt),
       usageBar("Week", u.weeklyPct, u.bandW, u.weeklyReset, "Weekly allowance", u.weeklyAt));
+    const pace = paceChip(u);
+    if (pace) header.append(pace);
     if (u.providerBlock && (u.kind === "api" || u.providerBlock.kind !== "Authentication")) header.append(h("span", { class: "hold needs", role: "status", title: u.providerBlock.text },
       u.providerBlock.manual ? "Provider refused · paused" : `Provider asked to wait${u.providerBlock.retryAt ? ` · retry ${localTime(u.providerBlock.retryAt)}` : ""}`,
       u.providerBlock.manual && h("button", { class: "link", onclick: () => act("provider.recheck") }, " Recheck")));
@@ -203,8 +206,8 @@ function renderHeader() {
     if (t?.context != null && !simple()) header.append(h("span", { class: "muted small" }, `Context ${Math.round(t.context)}%`));
   }
   const needing = S.tabs.filter((x: any) => stateClass(x) === "needs");
-  if (needing.length) header.append(h("button", { class: "need-chip", dataset: { fk: "need-chip" }, title: needing.map((x: any) => sessionName(x)).join("\n"),
-    onclick: () => { const i = needing.findIndex((x: any) => x.viewId === activeViewId); activate(needing[(i + 1) % needing.length].viewId); } },
+  if (needing.length) header.append(h("button", { class: "need-chip", dataset: { fk: "need-chip" }, title: needing.map((x: any) => sessionName(x)).join("\n") + "\n\nCtrl+Space, or Win+Alt+A from any app", "aria-keyshortcuts": "Control+Space",
+    onclick: () => nextNeeding() },
     `${needing.length} need${needing.length === 1 ? "s" : ""} you`));
   signalAttention(needing.length);
   header.append(h("span", { class: "grow" }));
@@ -218,9 +221,91 @@ function renderHeader() {
   header.append(
     h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
       onclick: () => { act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }); } }, isDark ? "☀" : "☾"),
+    h("button", { class: "head-btn", dataset: { fk: "overview" }, title: "Overview of all sessions (Ctrl+Shift+O)", "aria-keyshortcuts": "Control+Shift+O", onclick: () => openOverview() }, "Overview"),
     h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Sessions"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
+}
+
+function nextNeeding(): boolean {
+  const needing = (S?.tabs ?? []).filter((x: any) => stateClass(x) === "needs");
+  if (!needing.length) return false;
+  const i = needing.findIndex((x: any) => x.viewId === activeViewId);
+  activate(needing[(i + 1) % needing.length].viewId);
+  return true;
+}
+
+export function paceText(u: any, now = Date.now()): { short: string; long: string } | null {
+  const pick = [["5-hour", u?.fiveHourRunsOut, u?.fiveHourReset], ["weekly", u?.weeklyRunsOut, u?.weeklyReset]]
+    .map(([name, at, reset]) => ({ name, at: at ? Date.parse(at) : NaN, reset: reset ? Date.parse(reset) : NaN }))
+    .filter((x) => Number.isFinite(x.at) && x.at > now - 60000).sort((a, b) => a.at - b.at)[0];
+  if (!pick) return null;
+  const mins = Math.max(1, Math.round((pick.at - now) / 60000));
+  const left = mins < 90 ? `~${mins} min` : `~${Math.round(mins / 60)} h`;
+  const short = `${pick.name === "5-hour" ? "5h" : "Week"} limit in ${left}`;
+  const long = `At this pace the ${pick.name} limit runs out in ${left} (about ${localTime(new Date(pick.at).toISOString())})` +
+    (Number.isFinite(pick.reset) ? `, before it resets at ${localTime(new Date(pick.reset).toISOString())}` : "") + ". Pause or finish a session to slow down.";
+  return { short, long };
+}
+
+function paceChip(u: any): HTMLElement | null {
+  const p = paceText(u);
+  if (!p) return null;
+  return h("span", { class: "pace-chip", role: "status", tabindex: 0, dataset: { fk: "pace" }, title: p.long, "aria-label": p.long }, "⏱ ", p.short);
+}
+
+let overview: { grid: HTMLElement; drafts: Map<string, string> } | null = null;
+
+function openOverview() {
+  if (overview || !S?.activeAccountId) return;
+  const grid = h("div", { class: "overview-grid", role: "list", "aria-label": "All sessions" });
+  overview = { grid, drafts: new Map() };
+  drawOverview();
+  modal("Overview", grid, { wide: true, onClose: () => { overview = null; } }).classList.add("overview-modal");
+  grid.querySelector<HTMLElement>(".ov-card")?.focus();
+}
+
+function drawOverview() {
+  if (!overview) return;
+  const { grid, drafts } = overview;
+  const focusedInput = (document.activeElement as HTMLElement | null)?.closest?.(".ov-card")?.getAttribute("data-view");
+  for (const input of grid.querySelectorAll<HTMLInputElement>(".ov-reply input")) drafts.set(input.dataset.view!, input.value);
+  clear(grid);
+  if (!S.tabs.length) { grid.append(h("p", { class: "muted" }, "No open sessions.")); return; }
+  for (const t of S.tabs) {
+    const st = tabStatus(t);
+    const p = panes.get(t.viewId);
+    const last = t.pendingQuestion ? "Needs you: " + t.pendingQuestion : p?.term.latestReply() || "No reply yet.";
+    const mirror = t.role === "Mirror";
+    const input = h("input", { type: "text", placeholder: mirror ? "Live mirror: open it to take control" : "Reply or queue a message…", disabled: mirror, maxlength: 4000, dataset: { view: t.viewId }, "aria-label": "Message to " + sessionName(t) }) as HTMLInputElement;
+    input.value = drafts.get(t.viewId) ?? "";
+    const sendIt = async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      input.disabled = true;
+      const r = await call("submit", { viewId: t.viewId, leaseGen: t.leaseGen ?? 0, text });
+      input.disabled = false;
+      if (r.ok) { input.value = ""; drafts.delete(t.viewId); toast(r.message ?? "Sent", "success"); }
+      else toast(r.error ?? "Not sent", "failure");
+    };
+    input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void sendIt(); } });
+    const card = h("div", { class: `ov-card ${st.cls}`, role: "listitem", tabindex: 0, dataset: { view: t.viewId, fk: "ov-" + t.viewId }, style: { "--proj": projColor(t.projectId) },
+      "aria-label": `${sessionName(t)}, ${st.word ?? "idle"}`,
+      onkeydown: (e: KeyboardEvent) => { if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); openFromOverview(t.viewId); } } },
+      h("div", { class: "ov-head" }, h("span", { class: "t-state", "aria-hidden": true }), h("strong", { class: "grow ov-title" }, sessionName(t)),
+        st.word && h("span", { class: `t-word ${st.cls}` }, st.word), t.queue.length > 0 && h("span", { class: "badge", title: plural(t.queue.length, "waiting message") }, String(t.queue.length))),
+      h("div", { class: "muted small ov-path", dir: "ltr" }, t.fullPath),
+      h("div", { class: "ov-last", dir: "auto" }, last),
+      h("div", { class: "ov-reply" }, input, h("button", { disabled: mirror, onclick: () => void sendIt() }, "Send"), h("button", { class: "link", onclick: () => openFromOverview(t.viewId) }, "Open")));
+    grid.append(card);
+  }
+  if (focusedInput) grid.querySelector<HTMLInputElement>(`.ov-card[data-view="${CSS.escape(focusedInput)}"] .ov-reply input`)?.focus();
+}
+
+function openFromOverview(viewId: string) {
+  [...document.querySelectorAll<HTMLElement>(".overview-modal")].forEach((d) => (d as any).requestClose ? (d as any).requestClose() : d.remove());
+  overview = null;
+  activate(viewId);
 }
 
 let lastNeeding = 0;
@@ -238,6 +323,28 @@ function stateClass(t: any) {
   if (t.holds?.length) return "held";
   if (t.status !== "Open") return "done";
   return "idle";
+}
+
+export const FINISH_SHOW_MS = 6000;
+const busySince = new Map<string, number>();
+const finished = new Map<string, { at: number; text: string }>();
+
+export function finishText(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `Done in ${Math.max(1, s)} s` : s < 3600 ? `Done in ${Math.round(s / 60)} min` : `Done in ${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}
+
+function trackFinish(tabs: any[], now = Date.now()) {
+  for (const t of tabs ?? []) {
+    const cls = stateClass(t);
+    if (cls === "busy") { if (!busySince.has(t.viewId)) busySince.set(t.viewId, now); continue; }
+    const since = busySince.get(t.viewId);
+    busySince.delete(t.viewId);
+    if (since != null && cls === "idle" && now - since >= 3000) {
+      finished.set(t.viewId, { at: now, text: finishText(now - since) });
+      setTimeout(() => { const f = finished.get(t.viewId); if (f && Date.now() - f.at >= FINISH_SHOW_MS - 50) { finished.delete(t.viewId); if (S) renderTabs(); } }, FINISH_SHOW_MS);
+    }
+  }
 }
 
 function isStarting(t: any) { return !!(t.runId && !t.identityVerified && !t.identityProblem); }
@@ -295,7 +402,7 @@ function renderTabs() {
   S.tabs.forEach((t: any, i: number) => {
     const word = tabStatus(t).word;
     const el = h("div", {
-      class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}`, role: "tab", tabindex: t.viewId === activeViewId ? 0 : -1, draggable: true, dataset: { fk: "tab-" + t.viewId },
+      class: `tab ${t.viewId === activeViewId ? "active" : ""} ${stateClass(t)}${finished.has(t.viewId) ? " just-done" : ""}`, role: "tab", tabindex: t.viewId === activeViewId ? 0 : -1, draggable: true, dataset: { fk: "tab-" + t.viewId },
       "aria-label": `${hasTitle(t) ? t.title : ltr(t.label)}${word ? `, ${word}` : ""}${t.queue.length ? `, ${plural(t.queue.length, "waiting message")}` : ""}`,
       style: { "--proj": projColor(t.projectId) },
       "aria-selected": t.viewId === activeViewId, title: `${t.fullPath}\n${t.title}\n${t.state}${t.note ? `\n📝 ${t.note}` : ""}${i < 9 ? `\nCtrl+${i + 1}` : ""}`,
@@ -330,7 +437,8 @@ function renderTabs() {
       h("span", { class: "t-state", "aria-hidden": true }),
       h("span", { class: "t-text" },
         hasTitle(t) && h("span", { class: "t-title" }, t.title),
-        tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word)
+        finished.has(t.viewId) && stateClass(t) === "idle" ? h("span", { class: "t-label t-word t-done", role: "status" }, "✓ ", finished.get(t.viewId)!.text)
+          : tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word)
           : t.note ? h("span", { class: "t-label t-note" }, "📝 ", t.note)
           : t.memo ? h("span", { class: "t-label t-note" }, `🎙 memo ${clock(t.memo.seconds)}`)
           : h("span", { class: "t-label" }, ltr(t.label))),
@@ -1321,7 +1429,7 @@ function renderWork() {
     if (t.viewId === activeViewId) trackReturn(p, t);
     p.term.leaseGen = t.leaseGen;
     p.editor.setMirror(t.role === "Mirror");
-    p.editor.applySettings({ ctrlEnter: S.settings.ctrlEnterToSend, wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5 });
+    p.editor.applySettings({ ctrlEnter: S.settings.ctrlEnterToSend, wrap: !!S.settings.wordWrap, fontSize: Number(S.settings.editorFontSize) || 14, checkpointSeconds: Number(S.settings.draftCheckpointSeconds) || 1.5, grammar: S.settings.grammarCheck !== false });
     p.term.isController = t.role !== "Mirror";
     p.root.classList.toggle("mirror", t.role === "Mirror");
     p.root.classList.toggle("turbo", t.turbo);
@@ -1542,6 +1650,7 @@ function renderAll() {
 
 function renderAllInner() {
   applyTheme();
+  if (overview) drawOverview();
   if (!S.activeAccountId || S.onboarding) {
     header.classList.add("hidden"); tabsBar.classList.add("hidden"); work.classList.add("hidden");
     if (!onboardingRoot) { onboardingRoot = h("div", { class: "onboarding-host" }); app.appendChild(onboardingRoot); }
@@ -1567,7 +1676,10 @@ function renderAllInner() {
 
 on("state", (m) => {
   const prevAccount = S?.activeAccountId;
+  const prevLearn = S?.settings?.learnPhrases;
   S = m.data;
+  trackFinish(S?.tabs);
+  syncAssist(prevAccount, prevLearn);
   if (prevAccount && prevAccount !== S.activeAccountId) {
     for (const p of panes.values()) { p.term.dispose(); p.editor.dispose(); p.root.remove(); }
     panes.clear();
@@ -1643,12 +1755,16 @@ on("command", (m) => {
   if (m.name === "finder") openFinder(S, toast, focusActive, sessionUndo);
   else if (m.name === "settings") openSettings(S, toast);
   else if (m.name === "activity") toggleDrawer();
+  else if (m.name === "nextNeeds") nextNeeding();
+  else if (m.name === "openMission") { const t = (S?.tabs ?? []).find((x: any) => x.missionId === m.missionId); if (t) activate(t.viewId); }
+  else if (m.name === "newSession" && typeof m.path === "string") void startSession(S, toast, focusActive, m.path);
   else if (m.name === "exiting") { document.body.append(h("div", { class: "exiting" }, "Stopping sessions safely…")); }
 });
 
 function escOwnedByControl() {
   const ae = document.activeElement as HTMLElement | null;
   return !!document.querySelector(".cm-tooltip-autocomplete") || !!document.querySelector(".sel-bar:not([hidden])") || !!document.querySelector(".ctx-menu")
+    || !!ae?.closest(".cm-editor")?.querySelector(".cm-phrase-ghost")
     || (!!ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT"));
 }
 
@@ -1677,6 +1793,7 @@ window.addEventListener("keydown", (e) => {
       return;
     }
   }
+  if (ctrl && !e.shiftKey && !e.altKey && e.key === " " && !e.repeat && !document.querySelector(".modal-backdrop") && nextNeeding()) { e.preventDefault(); e.stopPropagation(); return; }
   if (e.altKey && !ctrl && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); return; }
   if (!e.defaultPrevented && (!(e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable=true]") || ((e.target as HTMLInputElement).matches?.(".finder input[type=search]") && !(e.target as HTMLInputElement).value)) && ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && pendingUndo) { const u = pendingUndo; pendingUndo = null; u.fn(); e.preventDefault(); e.stopPropagation(); return; }
   if (document.querySelector(".modal-backdrop")) {
@@ -1689,6 +1806,7 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "t" && e.shiftKey) { act("reopenClosed"); e.preventDefault(); }
   else if (k === "n" && e.shiftKey) { if (activeViewId) noteShortcut(activeViewId); e.preventDefault(); e.stopPropagation(); }
+  else if (k === "o" && e.shiftKey) { openOverview(); e.preventDefault(); e.stopPropagation(); }
   else if (k === "s" && e.shiftKey) { const t = activeTab(); if (t) saveCheckpoint(t.missionId, toast, t.viewId); e.preventDefault(); e.stopPropagation(); }
   else if (k === "n" && !e.altKey) { e.preventDefault(); void startSession(S, toast, focusActive, activeTab()?.fullPath); }
   else if (k === "t" || k === "k") { openFinder(S, toast, focusActive, sessionUndo); e.preventDefault(); }
@@ -1740,5 +1858,12 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme
 
 (async () => {
   const r = await call<any>("state");
-  if (r.ok && r.data) { S = r.data; renderAll(); }
+  if (r.ok && r.data) { S = r.data; syncAssist(undefined, undefined); renderAll(); }
 })();
+
+function syncAssist(prevAccount: string | undefined, prevLearn: boolean | undefined) {
+  assistConfig.phrases = S?.settings?.learnPhrases !== false;
+  assistConfig.grammar = S?.settings?.grammarCheck !== false;
+  if (!assistConfig.phrases) setPhrases([]);
+  else if (prevAccount !== S?.activeAccountId || prevLearn !== S?.settings?.learnPhrases) void loadPhrases();
+}

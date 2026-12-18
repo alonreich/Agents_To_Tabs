@@ -25,6 +25,10 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/SessionDeleteAndUpdatesTests.cs` | Session delete with undo window and Claude Code file wipe, Turbo and update-check waivers, consent settings, update lookups and skipped versions. |
 | `tests/ClaudeUpdateRepairTests.cs` | Placeholder `claude.exe` detection without starting it, the postinstall repair, the npm update command with allowed install scripts, broken-install readiness and update result notices. |
 | `tests/editor.test.mjs` | Draft switching, closing and flushing during edits, permissions, Sessions without a removed list and session delete with Ctrl+Z undo. |
+| `tests/AssistTests.cs` | Learned sentences (pairs, limits, skipped commands and secrets, encrypted storage, learning off, forget) and recipes. |
+| `tests/NotifierTests.cs` | Attention transitions, toast XML escaping and arguments, jump-list pipe messages, badge image and notification answers. |
+| `tests/ForecastTests.cs` | Usage run-out forecast windows and thresholds. |
+| `tests/assist.test.mjs` | Phrase suggestions and the real Harper grammar engine over loopback (spelling, grammar and positions after emoji). |
 | `test/AgentsToTabs.Tests/*.cs` | All offline xUnit cases including domain, lifecycle, transfer, storage, terminal, permissions, request validation, usability and previous audits. |
 | `test/ui/editor_checks.mjs` | Existing Node editor regressions with CodeMirror and a simulated host. |
 | `test/ui/renderer_checks.py` | The local web bundle in headless Edge with a simulated desktop host, offline browser context and local file routing. |

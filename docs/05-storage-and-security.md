@@ -36,6 +36,7 @@ WAL mode, migrations to `PRAGMA user_version = 3`. Tables: `docs` (kind, id, acc
 Run `quick_check` before migration. Failure selects `ReadOnlyRecovery`. Refuse a newer schema to prevent downgrade. Version 0 starts fresh. Back up older nonzero versions with SQLite `BackupDatabase` before migrating. Apply schema changes and set `user_version` in one transaction. Keep five backups. See [recovery](RECOVERY.md).
 
 Append a migration step per version. Keep prior steps intact. `InfraTests.DbMigratesAndStoresDocuments` covers fresh creation and reopening. For upgrades, test copies of older fixtures and verify preserved rows, schema version, integrity and a usable pre-upgrade backup.
+- Learned sentences (`docs` kind `phrases`) and recipes (kind `recipes`) are one document per account, encrypted with the account's draft key (`Coordinator.Assist.cs`). `PhraseBook` keeps up to 400 sentences and sentence pairs with 3+ words, skips slash commands, code fences and token-like words, and only offers entries sent at least twice. Sending never learns while *Suggest my repeated sentences* is off.
 
 ## Encryption (`Protector.cs`)
 

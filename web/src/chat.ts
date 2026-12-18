@@ -281,6 +281,12 @@ export class ChatView {
     this.syncToolsToggle();
   }
 
+  latestReply(): string {
+    const all = this.list.querySelectorAll<HTMLElement>(".msg.assistant:not(.sub)");
+    const text = (all[all.length - 1]?.textContent ?? "").replace(/\s+/g, " ").trim();
+    return text.length > 280 ? "…" + text.slice(-279) : text;
+  }
+
   userPrompts(): string[] {
     return [...this.list.querySelectorAll<HTMLElement>(".msg.user .bubble")].map((b) => (b as any).rawText).filter((x): x is string => typeof x === "string" && !!x.trim());
   }

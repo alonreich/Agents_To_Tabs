@@ -68,6 +68,7 @@ public sealed partial class Coordinator
                 return OpResult.Fail("The message could not be saved. Nothing was sent. Try again.");
             }
             Queue[item.Id] = item;
+            LearnFromSent(m.AccountId, text);
             if (sourceDraft is not null) FreezeDraftAfterSend(sourceDraft);
             if (item.Priority) { m.StopEditDraftId = null; SaveMission(m); }
             if (run is null && m.Started == false && !m.Holds.Any()) {  }

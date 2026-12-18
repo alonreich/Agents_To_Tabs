@@ -18,6 +18,7 @@ Headless sessions can show both subscription meters before the first prompt. [Co
 Among stream events, only account-wide `seven_day` updates weekly usage. Model-specific events cannot replace it. The snapshot hides percentages after their reset until a new reading arrives. Each subscription meter uses its own sample time.
 
 At startup the Coordinator restores unexpired readings for the same verified profile and identity revision for display only. These values never prove a reset or release a hold. Removing usage history clears the saved display. Active and idle subscriptions can refresh through Claude Code’s get_usage control request without a prompt. The host reuses a live worker or starts a nonpersistent one in the app runtime folder without tools, settings sources or external MCP configuration. Checks run after discovery, on switching, and when readings age past five minutes. Results are discarded after an identity change. A reported 0% five-hour window without a reset is cached for at most five minutes.
+- `UsageForecast.RunsOutAt` reads the last 90 minutes of `usage_obs` for the same reset window (at least 10 minutes and a rising percentage) and returns when 100% would be reached at the current pace, only if that is before the reset. The snapshot carries it as `fiveHourRunsOut` / `weeklyRunsOut` (cached 30 s per account; never for API keys).
 
 ## Provider refusals (`Domain/Refusals.cs`)
 

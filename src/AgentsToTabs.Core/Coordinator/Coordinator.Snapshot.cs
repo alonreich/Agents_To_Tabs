@@ -90,6 +90,7 @@ public sealed partial class Coordinator
                 checking = _checkingUsage.Contains(accId), problem = _usageProblems.GetValueOrDefault(accId),
                 costUsd = u?.CostUsd, spendPct = u?.SpendPct, observedAt = u?.ObservedAt, source = u?.Source,
                 fiveHourAt = u?.FiveHourSeenAt, weeklyAt = u?.WeeklySeenAt,
+                fiveHourRunsOut = acc.Kind == AccountKind.ApiKey ? null : ForecastLocked(accId).five, weeklyRunsOut = acc.Kind == AccountKind.ApiKey ? null : ForecastLocked(accId).week,
                 providerBlock = ProviderBlocks.TryGetValue(accId, out var pb) ? new { kind = pb.Kind.ToString(), text = Refusals.Explain(pb.Kind), retryAt = pb.RetryAt, manual = !pb.ClearsByTime } : null,
                 cost = acc.Kind == AccountKind.ApiKey ? CostFor(accId, ActiveProjectLocked(ws), ActiveRunLocked(ws)) : null,
                 stale = uev?.Stale ?? true, band5 = uev?.FiveHourBand ?? "unknown", bandW = uev?.WeeklyBand ?? "unknown", hint90 = uev?.Hint90 ?? false,

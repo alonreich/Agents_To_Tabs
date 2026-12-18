@@ -181,6 +181,26 @@ public class HeadlessTests
     }
 
     [Fact]
+    public async Task NotificationDenyGoesThroughTheControllerAndQuestionsNeedTheApp()
+    {
+        var (f, a, m, run, w, written) = Running();
+        using var _f = f;
+        await SessionStart(f, run, m);
+        w.FeedForTests("""{"type":"control_request","request_id":"perm-9","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"}}}""");
+        var item = f.C.AttentionItems().Single();
+        Assert.True(item.Waiting);
+        Assert.Equal(("perm-9", "Bash"), (item.RequestId, item.Tool));
+        Assert.False(f.C.AnswerFromNotification(m, "perm-other", true).Ok);
+        Assert.True(f.C.AnswerFromNotification(m, "perm-9", false).Ok);
+        var resp = written.Lines.Single(l => l.GetProperty("type").GetString() == "control_response").GetProperty("response");
+        Assert.Equal("deny", resp.GetProperty("response").GetProperty("behavior").GetString());
+        Assert.False(f.C.AnswerFromNotification(m, "perm-9", true).Ok);
+        w.FeedForTests("""{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[{"label":"A"},{"label":"B"}]}]}}}""");
+        Assert.False(f.C.AnswerFromNotification(m, "ask-1", true).Ok);
+        Assert.Equal("ask-1", f.C.Runs[run].PendingAsk?.RequestId);
+    }
+
+    [Fact]
     public async Task AllowForThisSessionSendsOnlySessionScopedAllowRules()
     {
         var (f, a, m, run, w, written) = Running();

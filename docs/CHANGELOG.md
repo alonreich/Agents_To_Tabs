@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- New: spelling and grammar check in the message box, gray suggestions for sentences you repeat (Tab to accept), saved Recipes, an Overview of all sessions, Ctrl+Space and Win+Alt+A to jump to the session that needs you, Windows notifications with Allow/Deny, a taskbar badge and jump list, a "limit in ~40 min" usage forecast and a short "Done" glow on finished tabs.
 - Settings: folders to skip show once as chips (Edit as text for pasting), Storage shows one size line, closing a file picker shows no message, Reset section keeps your Windows startup choices, clearer usage labels and larger Reset links.
 - Esc now saves a voice memo recording instead of throwing it away. Ctrl+Z undoes a session delete from inside Sessions. Cancel in a confirm box no longer shows an error. Settings show Reset only on changed options, and the wait reason shows once.
 

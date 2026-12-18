@@ -678,6 +678,13 @@ public sealed class Bridge : IDisposable
                 };
                 return _c.AddGrant(S(a, "projectId"), g, Acc);
             case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"), Acc);
+            case "phrases": return _c.Phrases();
+            case "phrases.forget":
+                if (!ConfirmNative("Forget learned phrases", "Agents To Tabs will forget the sentences it learned from your messages. Suggestions start again from new messages.")) return OpResult.Cancelled("Nothing was forgotten.");
+                return _c.ForgetPhrases();
+            case "recipes": return _c.Recipes();
+            case "recipes.save": return _c.SaveRecipe(SN(a, "label"), S(a, "text"));
+            case "recipes.delete": return _c.DeleteRecipe(S(a, "id"));
             case "cleanupNow":
                 var report = await Task.Run(_c.RunCleanup);
                 return report.Cause?.StartsWith("Cleanup failed", StringComparison.Ordinal) == true
