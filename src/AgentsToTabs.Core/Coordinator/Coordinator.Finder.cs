@@ -204,11 +204,6 @@ public sealed partial class Coordinator
         Db.Put("settings", "app", null, copy);
     }
 
-    public bool IsDeletePending(string missionId)
-    {
-        lock (_gate) return Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == missionId);
-    }
-
     public int CommitPendingSessionDeletes(bool all)
     {
         List<string> due;

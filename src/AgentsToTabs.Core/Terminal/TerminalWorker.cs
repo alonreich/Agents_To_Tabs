@@ -18,7 +18,6 @@ public sealed class TerminalWorker : ITerminal
 
     public string RunId { get; }
     public int ProcessId => _pty.ProcessId;
-    public long ProcessStartTime => _pty.StartTime;
     public short Cols { get; private set; }
     public short Rows { get; private set; }
     public DateTimeOffset LastOutput { get; private set; } = DateTimeOffset.UtcNow;

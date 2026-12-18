@@ -376,21 +376,6 @@ public sealed partial class Coordinator
         return null;
     }
 
-    public OpResult LocateProject(string projectId, string newFolder)
-    {
-        lock (_gate)
-        {
-            if (!Projects.TryGetValue(projectId, out var p)) return OpResult.Fail("Unknown project.");
-            if (!Directory.Exists(newFolder)) return OpResult.Fail("That folder does not exist.");
-            p.Path = PathPolicy.Normalize(newFolder);
-            p.CanonicalKey = p.Path.ToLowerInvariant();
-            p.FolderIdentity = PathPolicy.Identity(p.Path);
-            SaveProject(p);
-        }
-        Changed();
-        return OpResult.Success(projectId);
-    }
-
     public OpResult NewSession(string accountId, string folder, Priority priority, PermissionMode? mode, string? title = null, bool start = true)
     {
         var claim = ClaimProject(folder, accountId);

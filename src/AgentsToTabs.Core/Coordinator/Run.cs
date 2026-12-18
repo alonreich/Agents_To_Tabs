@@ -39,7 +39,6 @@ public sealed class Run
     public DateTimeOffset? StillStoppingAnnounced { get; set; }
     public bool Retiring { get; set; }
     public string? IdentityProblem { get; set; }
-    public bool SettingsPathCleaned { get; set; }
     public string? SettingsPath { get; set; }
     public List<string> TouchedFiles { get; } = [];
     public PendingAsk? PendingAsk { get; set; }

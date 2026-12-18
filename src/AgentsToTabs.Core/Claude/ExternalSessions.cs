@@ -8,7 +8,6 @@ public sealed record ExternalSession(
 
 public static class ExternalSessions
 {
-    public const int AdapterVersion = 1;
     public static readonly TimeSpan ActiveWindow = TimeSpan.FromMinutes(3);
 
     public static bool Quiet(DateTimeOffset lastWrite, DateTimeOffset now) => now - lastWrite >= ActiveWindow;

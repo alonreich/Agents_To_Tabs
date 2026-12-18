@@ -66,4 +66,4 @@ Sleep (`Coordinator.Resume.cs`): `Tick` compares `Environment.TickCount64` betwe
 3. UI call via `call("name", args)` in `web/src`.
 4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude). For runs and hooks pass a fake `ITerminal` factory (`new CoordinatorFixture((_, _) => new FakeTerminal())`, see `AuditRemainingTests`) and send events with `HookForTests`.
 
-`Coordinator.Access.cs`: `BelongsTo(account, kind, id)`, `ControlProblem(account, mission, viewId)`, `DraftControlProblem`, `QueueControlProblem`, `RunAccount`. See [guard exceptions](BRIDGE.md). `RecoveryFor(accountId)` computes live counts for that account without titles.
+`Coordinator.Access.cs`: `BelongsTo(account, kind, id)`, `ControlProblem(account, mission, viewId)`, `RunAccount`. See [guard exceptions](BRIDGE.md). `RecoveryFor(accountId)` computes live counts for that account without titles.

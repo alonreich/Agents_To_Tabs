@@ -168,8 +168,6 @@ public sealed partial class Coordinator : IDisposable
         Changed();
     }
 
-    public List<ClaudeInstall> ListClaudeInstalls() => ClaudeLocator.FindAll(Settings.ClaudePath).Select(ClaudeLocator.Probe).ToList();
-
     public sealed record RecoverySummary(int Unfinished, int Queued, int Uncertain, bool Unclean);
 
     public RecoverySummary? RecoveryFor(string accountId)
@@ -428,9 +426,6 @@ public sealed partial class Coordinator : IDisposable
 
     public static readonly string[] MachineSettings =
         [nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds)];
-
-    public static readonly string[] ConsentSettings =
-        [nameof(AppSettings.TurboRiskAccepted), nameof(AppSettings.CheckUpdates), nameof(AppSettings.SkippedVersions)];
 
     public OpResult AcceptRisk(string kind)
     {

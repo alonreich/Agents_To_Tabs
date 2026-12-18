@@ -16,7 +16,6 @@ public sealed class AppPaths
     public string Runtime => Path.Combine(Root, "runtime");
     public string Keys => Path.Combine(Root, "keys");
     public string Staging => Path.Combine(Root, "staging");
-    public string Ledger => Path.Combine(Root, "ownership-ledger.json");
 
     public AppPaths(string? root = null)
     {

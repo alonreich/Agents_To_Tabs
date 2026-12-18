@@ -74,15 +74,6 @@ public static partial class HandoverDocument
 
     public static string Sha(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    public static Dictionary<string, string> ParseSections(string existing) =>
-        MissionBlock().Matches(existing).ToDictionary(m => m.Groups[1].Value, m => m.Value);
-
-    public static List<string> UserBlocks(string existing)
-    {
-        var rest = HeaderBlock().Replace(MissionBlock().Replace(existing, "\u0000"), "\u0000");
-        return rest.Split('\u0000').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
-    }
-
     public static string RenderMission(HandoverMission m)
     {
         var sb = new StringBuilder();

@@ -21,8 +21,6 @@ public sealed class Protector
         Directory.CreateDirectory(keysDir);
     }
 
-    public bool HasKey(string scope) => File.Exists(KeyPath(scope));
-
     private string KeyPath(string scope) => Path.Combine(_keysDir, $"{scope}.key");
 
     private byte[] Key(string scope)
@@ -44,16 +42,6 @@ public sealed class Protector
             }
             _keys[scope] = k;
             return k;
-        }
-    }
-
-    public void DeleteKey(string scope)
-    {
-        lock (_lock)
-        {
-            _keys.Remove(scope);
-            var p = KeyPath(scope);
-            if (File.Exists(p)) File.Delete(p);
         }
     }
 

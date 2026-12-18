@@ -69,7 +69,6 @@ button.warn { border-color: var(--warn); color: var(--warn); }
 [data-theme="contrast"] button.primary, [data-theme="contrast"] button.danger, [data-theme="contrast"] button.ok { background: #000; color: var(--accent); border-color: var(--accent); text-shadow: none; }
 button.link, button.link:hover:not(:disabled) { background: none; border: none; box-shadow: none; color: var(--accent); padding: 0 4px; }
 button.icon, button.icon:hover:not(:disabled) { background: none; border: none; box-shadow: none; padding: 0 6px; font-size: 16px; line-height: 1; }
-button.big { padding: 10px 20px; font-size: 15px; }
 kbd { background: var(--bg3); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font-family: inherit; }
 
 .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
@@ -90,8 +89,7 @@ header.top .muted, header.top .u-label, header.top .u-reset { color: color-mix(i
 .u-label { color: var(--muted); }
 .u-bar { width: 90px; height: 8px; background: color-mix(in srgb, var(--term) 70%, transparent); border-radius: 4px; overflow: hidden; border: 1px solid var(--hair); }
 .u-fill { display: block; height: 100%; background: linear-gradient(180deg, #4ade80, #16a34a); border-radius: 4px; }
-.usage.watch .u-fill, .mini.watch .u-fill { background: linear-gradient(180deg, #fcd34d, #d97706); }
-.usage.high .u-fill, .usage.exhausted .u-fill, .mini.high .u-fill, .mini.exhausted .u-fill { background: linear-gradient(180deg, #f87171, #b91c1c); }
+.usage.exhausted .u-fill, .mini.exhausted .u-fill { background: linear-gradient(180deg, #f87171, #b91c1c); }
 .u-val { font-variant-numeric: tabular-nums; font-weight: 600; }
 .u-reset { color: var(--muted); }
 .icon-btn, .icon-btn:hover:not(:disabled) { background: none; border: 1px solid transparent; box-shadow: none; font-size: 15px; position: relative; color: inherit; border-radius: 6px; }
@@ -172,8 +170,6 @@ main.work { flex: 1; min-height: 0; position: relative; display: flex; }
 .btn-short { display: none; }
 .activity { color: var(--muted); font-size: 12px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wait { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-select.prio.critical { border-color: var(--bad); color: var(--bad); font-weight: 600; }
-select.prio.low { color: var(--muted); }
 select.mode.turbo { background: var(--bad); color: #fff; border-color: var(--bad); }
 select.mode.restricted { border-color: var(--info); }
 .holds { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px; }
@@ -316,10 +312,9 @@ header.top { padding: 4px 10px; gap: 8px; min-height: 38px; box-shadow: none; fo
 .logo { width: 20px; height: 20px; filter: none; }
 .usage { font-size: 11.5px; gap: 5px; }
 .u-bar { width: 72px; height: 6px; border: none; }
-.u-fill, .usage.watch .u-fill, .mini.watch .u-fill, .usage.high .u-fill, .usage.exhausted .u-fill, .mini.high .u-fill, .mini.exhausted .u-fill { background-image: none; }
+.u-fill, .usage.exhausted .u-fill, .mini.exhausted .u-fill { background-image: none; }
 .u-fill { background: var(--ok); }
-.usage.watch .u-fill, .mini.watch .u-fill { background: var(--warn); }
-.usage.high .u-fill, .usage.exhausted .u-fill, .mini.high .u-fill, .mini.exhausted .u-fill { background: var(--bad); }
+.usage.exhausted .u-fill, .mini.exhausted .u-fill { background: var(--bad); }
 .icon-btn { font-size: 14px; padding: 2px 7px; }
 .icon-btn:hover:not(:disabled) { background: var(--bg3); }
 button.other { font-size: 11.5px; padding: 2px 8px; height: 26px; }
@@ -362,7 +357,6 @@ body.narrow .tr-title { flex: 0 1 auto; }
 .tr-left .activity { flex: 0 1 auto; min-width: 0; max-width: 40%; }
 .tr-left .wait { flex: 0 1 auto; min-width: 0; max-width: 30%; }
 .state-label { font-size: 11.5px; line-height: 18px; }
-select.prio.critical { background: transparent; }
 select.mode.turbo { background: var(--danger); color: #fff; }
 
 .term-idle { color: var(--muted); }
@@ -655,7 +649,6 @@ button.live-item:focus-visible { outline: 2px solid var(--accent); }
 .settings-main .autosave { margin: 0 0 4px; }
 .settings-pane .setting { margin: 2px 0 8px; }
 .settings-pane .help { margin-top: 2px; max-width: 62ch; }
-.settings-pane .section-reset { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; }
 .settings-pane select { min-width: 12em; max-width: 22em; }
 .settings-pane .unit { min-width: 2.2em; }
 .settings-pane .is-disabled :is(input, select, label, .unit, button:not(.info-btn)) { opacity: .55; }

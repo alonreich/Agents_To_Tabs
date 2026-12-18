@@ -85,10 +85,6 @@ public sealed class HistoryStore
         _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND (path=$p OR old_path=$p) AND attribution='confirmed' AND expires>$now ORDER BY id", Map,
             ("$m", missionId), ("$p", path), ("$now", Now));
 
-    public ChangeRecord? LatestConfirmed(string missionId, string path) =>
-        _db.Query($"SELECT {Cols} FROM changes WHERE mission_id=$m AND path=$p AND attribution='confirmed' AND expires>$now ORDER BY id DESC LIMIT 1", Map,
-            ("$m", missionId), ("$p", path), ("$now", Now)).FirstOrDefault();
-
     public void MarkReviewed(long id) => _db.Exec("UPDATE changes SET reviewed=1 WHERE id=$i", ("$i", id));
 
     public string? Text(string accountId, string? hash) =>

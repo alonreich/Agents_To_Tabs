@@ -8,7 +8,6 @@ internal static class Native
     public const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     public const uint CREATE_SUSPENDED = 0x00000004;
-    public const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
     public static readonly IntPtr PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
     public static readonly IntPtr PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002;
     public const int JobObjectExtendedLimitInformation = 9;

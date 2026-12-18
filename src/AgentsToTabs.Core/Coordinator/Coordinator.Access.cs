@@ -75,26 +75,4 @@ public sealed partial class Coordinator
     }
 
     public string? RunAccount(string runId) => Runs.TryGetValue(runId, out var r) ? r.AccountId : null;
-
-    public string? DraftControlProblem(string accountId, string draftId, string? viewId)
-    {
-        string missionId;
-        lock (_gate)
-        {
-            if (!Drafts.TryGetValue(draftId, out var d) || d.AccountId != accountId) return "This draft belongs to another account.";
-            missionId = d.MissionId;
-        }
-        return ControlProblem(accountId, missionId, viewId);
-    }
-
-    public string? QueueControlProblem(string accountId, string queueId, string? viewId)
-    {
-        string missionId;
-        lock (_gate)
-        {
-            if (!Queue.TryGetValue(queueId, out var q)) return "This queued prompt no longer exists.";
-            missionId = q.MissionId;
-        }
-        return ControlProblem(accountId, missionId, viewId);
-    }
 }

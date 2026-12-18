@@ -541,8 +541,6 @@ export class PromptEditor {
     this.updateSendState();
   }
 
-  hasImages() { return this.images.length > 0; }
-
   async send(correction: boolean) {
     const now = Date.now();
     if (now - this.lastSendKey < 400 || this.sending || this.mirror || this.view.composing) return;
@@ -725,7 +723,6 @@ export class PromptEditor {
     });
   }
 
-  setWrap(on: boolean) { this.view.dispatch({ effects: this.wrap.reconfigure(on ? EditorView.lineWrapping : []) }); }
   setMirror(on: boolean) {
     if (on === this.mirror) return;
     this.mirror = on;
@@ -818,7 +815,6 @@ export class PromptEditor {
     this.focus();
   }
   selectedText() { const s = this.view.state.selection.main; return this.view.state.sliceDoc(s.from, s.to); }
-  replaceSelection(text: string) { this.insert(text); }
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
