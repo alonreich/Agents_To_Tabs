@@ -2,7 +2,7 @@
 
 ## This project
 
-- **Read first:** `project_structure.txt`; its table names the docs for your task.
+- **Read first:** `project_structure.txt`; it routes to `docs\INDEX.md`, whose task table names the docs for your task.
 - **Changelog:** users: `docs/CHANGELOG.md`. Developers: `docs/changes.md`. Both under `## [Unreleased]`.
 - **Required after every change to project files** (code, tests, configuration, build scripts, instructions or docs). From the repository root run `.\test\run-tests.cmd` and check the exit code. This project rule also applies to docs-only changes. The command runs the offline .NET tests, TypeScript, web build, editor tests and headless Edge checks. See `tests/README.md`.
 - Add regression coverage for each fix. A focused run helps diagnose a failure. Always run the full command again after any edit, including fixes during verification. If another agent changes the files under test during your run, rerun against the latest files before reporting success.

@@ -47,4 +47,4 @@ The main window checks startup registration with `settings.startup`. See [reset 
 
 ## Settings layout
 
-`settings.layout` stores section, width, height and optional left and top in viewport pixels. The host returns `settingsLayout` and `settingsDefaults` (a default `AppSettings`) in the snapshot. A missing coordinate pair uses the default placement. Dragging and closing save the layout locally. Reopening clamps the dialog to the available space. See [movement and recentering](10-web-ui.md#settings-navigation).
+`settings.layout` stores section, width, height and optional left and top in viewport pixels. The host returns `settingsLayout` and `settingsDefaults` (a default `AppSettings`) in the snapshot. A missing coordinate pair uses the default placement. Dragging and closing save the layout locally. Reopening clamps the dialog to the available space. See [movement and recentering](UI-SETTINGS.md#settings-navigation).

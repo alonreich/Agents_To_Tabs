@@ -21,10 +21,10 @@ Source roots used below — **Core** `src/AgentsToTabs.Core`, **Coordinator** `s
 | Launch, discovery, profiles, chat replay, questions, process stop | [Launch](03-terminal-and-launch.md), [hooks](04-hooks-and-permissions.md), [UI](10-web-ui.md) | Claude, Terminal, chat.ts |
 | Readiness, paths, grants, permission modes, security review | [Policy](04-hooks-and-permissions.md), [threat model](THREAT-MODEL.md), [storage](05-storage-and-security.md) | Ipc/HookServer.cs, Domain |
 | Usage, billing, thresholds and resets | [Usage](07-usage-scheduling.md), [queue](02-coordinator.md) | Domain, Coordinator.Queue.cs |
-| Data location, encryption, schema, settings export and removal | [Storage](05-storage-and-security.md), [settings](10-web-ui.md) | Storage, Coordinator.Data.cs |
+| Data location, encryption, schema, settings export and removal | [Storage](05-storage-and-security.md), [settings](UI-SETTINGS.md) | Storage, Coordinator.Data.cs |
 | File history, diffs, restore, retention | [History](06-history-and-diff.md), [diff controls](06-history-and-diff.md#diff-windows), [storage](05-storage-and-security.md) | History, Diff |
 | Handover, transfer, reclaim | [Ownership](08-handover-ownership.md), [holds](02-coordinator.md) | Handover, Coordinator.Ownership.cs |
-| Accounts, login, keys, switching | [Accounts](08-handover-ownership.md), [launch](03-terminal-and-launch.md), [bridge](BRIDGE.md) | Coordinator.Workspace.cs, dialogs.ts |
+| Accounts, login, keys, switching | [Account dialogs](UI-SETTINGS.md), [ownership](08-handover-ownership.md), [launch](03-terminal-and-launch.md), [bridge](BRIDGE.md) | Coordinator.Workspace.cs, dialogs.ts |
 | Drafts, send keys, images, Notepad++ | [Editor](09-drafts-editor.md), [UI](10-web-ui.md) | editor.ts, Coordinator.Drafts.cs, Coordinator.Attachments.cs |
 | Layout, shortcuts, gallery, notifications | [UI](10-web-ui.md), [host](11-desktop-host.md) | web/src, Attention.cs |
 | New actions and window access | [UI](10-web-ui.md), [contract](BRIDGE.md), [coordinator](02-coordinator.md) | bridge.ts, Bridge.cs, Domain/RequestSchema.cs |
