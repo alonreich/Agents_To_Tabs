@@ -107,7 +107,7 @@ public sealed partial class Coordinator
                     }).ToList(),
             };
             var others = accounts.Where(a => a.Id != accId).Select(a => new { a.Id, a.Alias, a.Color, a.email, a.running, a.waiting, a.attention, a.weeklyPct, a.fiveHourPct, a.bandW }).ToList();
-            var notices = Notices.Values.Where(n => n.AccountId == accId && !(n.Resolved && Now - n.Created > TimeSpan.FromDays(2)))
+            var notices = Notices.Values.Where(n => !(n.Resolved && Now - n.Created > TimeSpan.FromDays(2)))
                 .OrderByDescending(n => n.Created).Take(150).ToList();
             var cards = Cards.Values.Where(c => c.AccountId == accId && c.State == "proposed").Select(c => new
             {

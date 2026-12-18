@@ -332,6 +332,25 @@ public class FinderTests
     }
 
     [Fact]
+    public void BellListsEveryAccountAndClearAllKeepsOpenDecisions()
+    {
+        using var f = new CoordinatorFixture();
+        var one = f.C.AddAccount(AccountKind.Subscription, "Personal").Id!;
+        var two = f.C.AddAccount(AccountKind.Subscription, "Work").Id!;
+        f.C.AddNotice(new Notice { AccountId = one, Headline = "First" }, toast: false);
+        f.C.AddNotice(new Notice { AccountId = two, Headline = "Second" }, toast: false);
+        f.C.AddNotice(new Notice { AccountId = two, Headline = "Decide", Actionable = true }, toast: false);
+        var json = System.Text.Json.JsonSerializer.Serialize(f.C.Snapshot());
+        Assert.Contains("First", json);
+        Assert.Contains("Second", json);
+        f.C.MarkNoticesRead();
+        Assert.All(f.C.Notices.Values, n => Assert.True(n.Read));
+        var before = f.C.Notices.Count;
+        Assert.Equal(before - 1, f.C.ClearNotices());
+        Assert.Equal("Decide", Assert.Single(f.C.Notices.Values).Headline);
+    }
+
+    [Fact]
     public void ResettingUpdatesAndToolsKeepsTheChosenPrograms()
     {
         using var f = new CoordinatorFixture();

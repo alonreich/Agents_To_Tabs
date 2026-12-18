@@ -235,6 +235,8 @@ span.c-open { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 
 .toast.failure, .toast.denied, .toast.safety { border-left-color: var(--bad); }
 .toast.success { border-left-color: var(--ok); }
 .toast.usage, .toast.partial { border-left-color: var(--warn); }
+.notice-account { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.notice-account .acc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
 .modal-backdrop { position: fixed; inset: 0; background: #0008; display: flex; align-items: flex-start; justify-content: center; z-index: 50; padding-top: 8vh; }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; width: min(560px, 94vw); max-height: 84vh; display: flex; flex-direction: column; box-shadow: var(--shadow); overflow: hidden; }
 .modal.wide { width: min(980px, 96vw); }
@@ -315,6 +317,8 @@ header.top { padding: 4px 10px; gap: 8px; min-height: 38px; box-shadow: none; fo
 .u-fill, .usage.exhausted .u-fill, .mini.exhausted .u-fill { background-image: none; }
 .u-fill { background: var(--ok); }
 .usage.exhausted .u-fill, .mini.exhausted .u-fill { background: var(--bad); }
+.u-fill.light-amber { background: var(--warn); }
+.u-fill.light-red { background: var(--bad); }
 .icon-btn { font-size: 14px; padding: 2px 7px; }
 .icon-btn:hover:not(:disabled) { background: var(--bg3); }
 button.other { font-size: 11.5px; padding: 2px 8px; height: 26px; }

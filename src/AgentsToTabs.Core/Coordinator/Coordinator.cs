@@ -379,11 +379,24 @@ public sealed partial class Coordinator : IDisposable
         return n;
     }
 
-    public void MarkNoticesRead(string accountId)
+    public void MarkNoticesRead()
     {
         lock (_gate)
-            foreach (var n in Notices.Values.Where(n => n.AccountId == accountId && !n.Read)) { n.Read = true; SaveNotice(n); }
+            foreach (var n in Notices.Values.Where(n => !n.Read)) { n.Read = true; SaveNotice(n); }
         Changed();
+    }
+
+    public int ClearNotices()
+    {
+        int removed;
+        lock (_gate)
+        {
+            var gone = Notices.Values.Where(n => !n.Actionable || n.Resolved).ToList();
+            foreach (var n in gone) { Notices.Remove(n.Id); Db.Delete("notice", n.Id); }
+            removed = gone.Count;
+        }
+        Changed();
+        return removed;
     }
 
     public void ResolveNotice(string id)

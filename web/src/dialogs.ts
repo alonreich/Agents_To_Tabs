@@ -179,6 +179,10 @@ export function aliasEditor(a: any, toast: Toast): HTMLElement {
   return wrap;
 }
 
+export function usageLight(pct: number | null | undefined) {
+  return pct == null ? "" : pct > 85 ? "light-red" : pct >= 70 ? "light-amber" : "";
+}
+
 export function usagePercent(value: number) {
   return Math.min(value < 100 ? 99.9 : 100, Math.round(value * 10) / 10);
 }
@@ -203,7 +207,7 @@ export function accountMeters(a: any, detailed = false) {
     box.append(h("div", { class: "row", title },
       h("span", { class: `mini ${v == null ? "" : band ?? ""}`, role: "img", "aria-label": title },
         h("span", { class: "u-label" }, label),
-        h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
+        h("span", { class: "u-bar" }, h("span", { class: `u-fill ${usageLight(v)}`, style: { width: `${Math.min(100, v ?? 0)}%` } })),
         h("span", { class: "u-val" }, v == null && !detailed ? "—" : status)),
       detailed && detail && h("span", { class: "muted small" }, detail)));
   };
@@ -373,7 +377,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const render = () => {
     clear(results);
-    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Select Choose project folder… to start one."));
+    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Select New Session to start one."));
     all.slice(0, shown).forEach((it, i) => results.appendChild(card(it, i)));
     more.hidden = shown >= all.length;
     markSel();
@@ -457,7 +461,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     try { await startSession(S, toast, () => { dlg.remove(); onOpened(); }, folder, recentFolders()[0]); }
     finally { busy(false); }
   };
-  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "Choose project folder…");
+  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "New Session");
   const dlg = modal("Sessions", h("div", { class: "finder" },
     h("div", { class: "finder-bar" }, startBtn, input),
     recent,

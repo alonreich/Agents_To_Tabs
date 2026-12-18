@@ -4,7 +4,7 @@ import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { assistConfig, loadPhrases, setPhrases } from "./assist";
-import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES } from "./dialogs";
+import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -101,7 +101,7 @@ function usageBar(label: string, pct: number | null | undefined, band: string, r
   title = spoken;
   return h("div", { class: `usage ${band}`, title, tabindex: 0, role: "meter", "aria-label": spoken, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": v === null ? undefined : usagePercent(v), "aria-valuetext": spoken },
     h("span", { class: "u-label" }, label),
-    h("span", { class: "u-bar" }, h("span", { class: "u-fill", style: { width: `${Math.min(100, v ?? 0)}%` } })),
+    h("span", { class: "u-bar" }, h("span", { class: `u-fill ${usageLight(v)}`, style: { width: `${Math.min(100, v ?? 0)}%` } })),
     h("span", { class: "u-val" }, v === null ? "—" : `${usagePercent(v)}%${oldReading(seenAt) ? " (old)" : ""}`),
     reset && h("span", { class: "u-reset", title: `Resets ${new Date(reset).toLocaleString()}` }, `resets ${label === "5h" ? until(reset) : localTime(reset)}`));
 }
@@ -465,7 +465,7 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "Choose project folder…", "aria-label": "Choose project folder…", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "New Session", "aria-label": "New Session", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
   const here = activeTab()?.fullPath;
   if (here && !simple()) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
   tabsBar.ondblclick = (e: MouseEvent) => {
@@ -1464,11 +1464,9 @@ function renderWork() {
       h("p", null, "Resume a recent session, or start a new one in a project folder."),
       recent,
       h("div", { class: "row empty-actions" },
-        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "Choose project folder…"),
-        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Open Sessions…")),
+        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "New Session"),
+        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume Session")),
       h("ul", { class: "tips" },
-        h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
-        h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
         h("li", null, audioNotes()
           ? "Record a memo on each session (🎙 Memo or Ctrl+Shift+N) so you know where you were when you come back."
           : "Add a note on each session (+ Note or Ctrl+Shift+N) so you know where you were when you come back.")),
@@ -1642,26 +1640,28 @@ function noticeAction(n: any, anchor?: HTMLElement) {
 
 function renderDrawer() {
   clear(drawer);
-  const dismissable = (S.notices ?? []).filter((n: any) => !n.resolved && !n.actionable);
+  const clearable = (S.notices ?? []).filter((n: any) => n.resolved || !n.actionable);
+  const many = (S.accounts ?? []).length > 1;
   drawer.append(h("div", { class: "drawer-head" }, h("strong", null, "Notifications"), h("span", { class: "grow" }),
-    dismissable.length > 0 && h("button", { class: "link", dataset: { fk: "dismiss-all" }, title: "Dismiss every notification that does not need a decision",
+    clearable.length > 0 && h("button", { class: "link", dataset: { fk: "clear-all" }, title: "Remove every notification and its history, for all accounts. Decisions still waiting stay.",
       onclick: async () => {
-        const results = await Promise.all(dismissable.map((n: any) => call("notices.resolve", { id: n.id })));
-        const failed = results.filter((r) => !r.ok);
-        const done = results.length - failed.length;
-        if (failed.length) toast(`${done ? `Dismissed ${plural(done, "notification")}. ` : ""}${plural(failed.length, "notification")} could not be dismissed. ${failed[0].error ?? "Try again."}`, "failure");
-        else toast(`Dismissed ${plural(done, "notification")}. Ones that need a decision stay.`);
-      } }, "Dismiss all"),
+        const r = await call<any>("notices.clear");
+        toast(r.ok ? r.message ?? "Cleared." : r.error ?? "Notifications could not be cleared. Try again.", r.ok ? "success" : "failure");
+      } }, "Clear all"),
     h("button", { class: "icon", dataset: { fk: "drawer-close" }, "aria-label": "Close notifications", onclick: closeDrawer }, "×")));
   const list = h("div", { class: "notices" });
   if (!S.notices?.length) list.append(h("div", { class: "empty" }, "Nothing needs you."));
   for (const n of S.notices ?? []) {
+    const owner = (S.accounts ?? []).find((a: any) => a.id === n.accountId);
+    const mine = !n.accountId || n.accountId === S.activeAccountId;
     list.append(h("div", { class: `notice ${n.kind} ${n.resolved ? "resolved" : ""}` },
       h("div", { class: "row" }, h("strong", null, n.headline, n.count > 1 ? ` ×${n.count}` : ""), h("span", { class: "grow" }), h("span", { class: "muted small", title: new Date(n.created).toLocaleString() }, relTime(n.created))),
+      many && owner && h("div", { class: "notice-account small", style: { "--acc": owner.color }, title: owner.email ?? "" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), owner.alias),
       h("div", null, n.sentence),
       n.detail && h("details", null, h("summary", null, "Details"), h("pre", { class: "small" }, n.detail)),
       h("div", { class: "actions" },
-        n.actionLabel && !n.resolved && h("button", { class: "primary", dataset: { fk: "n-go-" + n.id }, onclick: (e: MouseEvent) => noticeAction(n, e.currentTarget as HTMLElement) }, n.actionLabel),
+        n.actionLabel && !n.resolved && mine && h("button", { class: "primary", dataset: { fk: "n-go-" + n.id }, onclick: (e: MouseEvent) => noticeAction(n, e.currentTarget as HTMLElement) }, n.actionLabel),
+        n.actionLabel && !n.resolved && !mine && owner && h("span", { class: "muted small" }, `Switch to ${owner.alias} to act on this.`),
         !n.resolved && h("button", { dataset: { fk: "n-x-" + n.id }, onclick: () => act("notices.resolve", { id: n.id }) }, "Dismiss"))));
   }
   drawer.append(list);

@@ -569,7 +569,8 @@ public sealed class Bridge : IDisposable
                     return new { mediaType = "image/png", data = Convert.ToBase64String(ms.ToArray()), width = img.PixelWidth, height = img.PixelHeight };
                 }
                 catch (Exception ex) { return OpResult.Fail("Clipboard unavailable: " + ex.Message); }
-            case "notices.read": _c.MarkNoticesRead(Acc); return null;
+            case "notices.read": _c.MarkNoticesRead(); return null;
+            case "notices.clear": { var removed = _c.ClearNotices(); return OpResult.Success(message: removed == 0 ? "Nothing to clear. Decisions still waiting stay." : $"Cleared {removed} notification{(removed == 1 ? "" : "s")}. Decisions still waiting stay."); }
             case "notices.resolve": _c.ResolveNotice(S(a, "id")); return null;
 
             case "settings.layout":

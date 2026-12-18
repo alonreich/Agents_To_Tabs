@@ -4,6 +4,9 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Usage meters work like a traffic light: yellow from 70%, red above 85%.
+- Simpler start: *New Session* starts one, *Resume Session* picks up an earlier one; the long tips are gone.
+- The bell shows one list for all your accounts, each entry labeled with its account, and *Clear all* empties it in one click (decisions still waiting stay).
 - Fixed: installing a test build over a released version could leave the app without its program file, so shortcuts showed "Missing Shortcut".
 - Settings: *Reset section* on Updates and tools no longer forgets the Claude Code and Notepad++ you chose, and its question says what stays; dropdowns have one width; *When the app opens* reads *Reopen tabs and continue*; more buttons explain themselves when you point at them.
 - Fixed: sessions started outside the app could not be resumed ("Owner unknown"). They now open in a tab and continue; if Claude Code is running in another window, the tab asks you to confirm with *I closed it* first.
