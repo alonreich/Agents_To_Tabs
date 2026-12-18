@@ -1,6 +1,6 @@
 import { call } from "./bridge";
 import { clear, h, uid } from "./dom";
-import { copyButton } from "./copy";
+import { copyButton, codeCopyButton } from "./copy";
 import { modal } from "./editor";
 
 let chatToast: (text: string, kind?: string) => void = () => {};
@@ -84,10 +84,10 @@ export function renderMarkdown(src: string, onPath?: (p: string) => void): HTMLE
       while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i++]);
       i++;
       const text = code.join("\n");
-      root.append(h("div", { class: "code" },
-        h("div", { class: "code-head" }, h("span", null, fence[2] || "text"),
-          h("button", { class: "link", type: "button", onclick: () => void call("clipboard.write", { text }).then((r) => chatToast(r.ok ? "Copied" : "Could not copy", r.ok ? "success" : "failure")) }, "Copy")),
-        h("pre", null, h("code", null, text))));
+      root.append(h("div", { class: "code clip", role: "group", "aria-label": fence[2] ? `Code, ${fence[2]}` : "Code" },
+        fence[2] && h("span", { class: "code-lang", "aria-hidden": "true" }, fence[2]),
+        h("pre", { tabindex: 0 }, h("code", null, text)),
+        codeCopyButton(() => text, (t, k) => chatToast(t, k))));
       continue;
     }
     if (!line.trim()) { flush(); i++; continue; }
@@ -750,20 +750,30 @@ export class ChatView {
     const input = req.input ?? {};
     if (tool === "AskUserQuestion" && Array.isArray(input.questions)) return this.questionForm(requestId, input.questions);
     const summary = toolSummary(tool, input);
-    const note = h("input", { class: "ask-note", type: "text", placeholder: "Optional: tell Claude what to do instead", "aria-label": "Note for Claude" });
+    const note = h("input", { class: "ask-note", type: "text", placeholder: "Why deny? Optional, sent with Deny", "aria-label": "Reason sent with Deny" }) as HTMLInputElement;
     const reason = str(req.decision_reason) || str(req.title) || str(req.description);
     const sessionRule = Array.isArray(req.permission_suggestions) && req.permission_suggestions.some((x: Json) =>
       (x?.type === "addRules" && x.behavior === "allow" && Array.isArray(x.rules) && x.rules.length > 0) || (x?.type === "addDirectories" && Array.isArray(x.directories) && x.directories.length > 0));
+    const allowBtn = h("button", { class: "primary", type: "button", dataset: { fk: "ask-allow" }, onclick: () => this.answer(requestId, true) }, "Allow") as HTMLButtonElement;
+    const sessionBtn = sessionRule ? h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session") as HTMLButtonElement : null;
+    const denyBtn = h("button", { type: "button", dataset: { fk: "ask-deny" }, onclick: () => this.answer(requestId, false, undefined, note.value) }, "Deny") as HTMLButtonElement;
+    const hint = h("div", { class: "ask-hint small", role: "status" });
+    const syncNote = () => {
+      const typed = note.value.trim() !== "";
+      hint.textContent = typed ? "Your note goes with Deny. Clear it to allow." : "";
+      for (const b of [allowBtn, sessionBtn]) if (b) b.dataset.noted = typed ? "1" : "";
+      this.syncAskButtons(allowBtn.closest(".ask") as HTMLElement | null);
+      if (typed) { denyBtn.classList.add("primary"); allowBtn.classList.remove("primary"); } else { allowBtn.classList.add("primary"); denyBtn.classList.remove("primary"); }
+    };
+    note.addEventListener("input", syncNote);
+    note.addEventListener("keydown", (e) => { if (e.key === "Enter" && note.value.trim() && !denyBtn.disabled) { e.preventDefault(); denyBtn.click(); } });
     return h("div", { class: "ask-inner" },
       h("div", { class: "ask-title" }, "Claude wants to ", h("b", null, askVerb(tool))),
       summary && h("div", { class: "ask-summary" }, short(summary, 300)),
       reason && h("div", { class: "ask-reason" }, reason),
       h("details", { class: "ask-detail" }, h("summary", null, "Details"), this.toolDetail(tool, input)),
-      h("div", { class: "ask-actions" },
-        h("button", { class: "primary", type: "button", dataset: { fk: "ask-allow" }, onclick: () => this.answer(requestId, true) }, "Allow"),
-        sessionRule && h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session"),
-        h("button", { type: "button", dataset: { fk: "ask-deny" }, onclick: () => this.answer(requestId, false, undefined, note.value) }, "Deny"),
-        note),
+      h("div", { class: "ask-actions" }, allowBtn, sessionBtn, denyBtn, note),
+      hint,
       h("div", { class: "ask-outcome" }));
   }
 
@@ -812,10 +822,21 @@ export class ChatView {
     }
   }
 
+  private syncAskButtons(card: HTMLElement | null) {
+    if (!card || card.dataset.state !== "open") return;
+    const live = card.querySelector<HTMLButtonElement>("[data-fk=ask-deny]");
+    if (!live || live.disabled) return;
+    card.querySelectorAll<HTMLButtonElement>("button[data-noted]").forEach((b) => {
+      b.disabled = b.dataset.noted === "1";
+      b.title = b.dataset.noted === "1" ? "Clear the note to allow. A note goes only with Deny." : b.dataset.fk === "ask-session" ? "Allow this and similar requests until Claude Code stops" : "";
+    });
+  }
+
   private updateAskCard(requestId: string, card: HTMLElement) {
     const open = card.dataset.state === "open" && requestId === this.askId;
     if (card.dataset.state === "open" && this.askId !== requestId && this.askId !== null) card.dataset.state = "closed";
     card.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button:not(.link), input").forEach((b) => (b.disabled = !open || !this.isController));
+    this.syncAskButtons(card);
     const outcome = card.querySelector(".ask-outcome");
     const question = card.dataset.tool === "AskUserQuestion";
     if (outcome) outcome.textContent = ({ allowed: question ? "Answered" : "Allowed", denied: question ? "Skipped" : "Denied", withdrawn: "Claude withdrew this question", closed: "No longer waiting" } as Record<string, string>)[card.dataset.state ?? ""]

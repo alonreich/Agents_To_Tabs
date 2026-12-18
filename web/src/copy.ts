@@ -12,13 +12,51 @@ export interface Composer {
 
 type Toast = (text: string, kind?: string) => void;
 
-export async function copyText(text: string, toast: Toast, what = "Copied") {
+async function writeClipboard(text: string): Promise<string | null> {
   const r = await call("clipboard.write", { text });
-  if (r.ok) toast(what, "success");
-  else {
-    try { await navigator.clipboard.writeText(text); toast(what, "success"); }
-    catch { toast(r.error ?? "Could not copy", "failure"); }
-  }
+  if (r.ok) return null;
+  try { await navigator.clipboard.writeText(text); return null; }
+  catch { return r.error ?? "Could not copy"; }
+}
+
+export async function copyText(text: string, toast: Toast, what = "Copied") {
+  const error = await writeClipboard(text);
+  if (error) toast(error, "failure"); else toast(what, "success");
+  return !error;
+}
+
+export const COPIED_MS = 2000;
+
+export function flashCopied(btn: HTMLElement, label: string) {
+  const timer = Number(btn.dataset.copiedTimer || 0);
+  if (timer) clearTimeout(timer);
+  btn.classList.add("copied");
+  btn.setAttribute("aria-label", "Copied");
+  btn.title = "Copied";
+  btn.dataset.copiedTimer = String(window.setTimeout(() => {
+    btn.classList.remove("copied");
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    btn.dataset.copiedTimer = "";
+  }, COPIED_MS));
+}
+
+function announceCopied(near: HTMLElement) {
+  const live = h("span", { class: "sr-only", role: "status" }, "Copied");
+  near.after(live);
+  setTimeout(() => live.remove(), COPIED_MS);
+}
+
+export function codeCopyButton(getText: () => string, toast: Toast): HTMLButtonElement {
+  const label = "Copy code";
+  const b = h("button", { class: "code-copy", type: "button", title: label, "aria-label": label, onclick: async (e: Event) => {
+    e.stopPropagation();
+    const error = await writeClipboard(getText());
+    if (error) { toast(error, "failure"); return; }
+    flashCopied(b, label);
+    announceCopied(b);
+  } }, h("span", { class: "cc-icon", "aria-hidden": "true" }), h("span", { class: "cc-word" }, "Copy"), h("span", { class: "cc-done" }, "Copied")) as HTMLButtonElement;
+  return b;
 }
 
 export async function readClipboard(): Promise<string> {
@@ -53,7 +91,7 @@ export function messageText(el: Element): string {
   const pre = bubble.querySelector("pre");
   if (bubble.classList.contains("code") && pre) return pre.textContent ?? "";
   const clone = bubble.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll(".copy-btn, .code-head button").forEach((b) => b.remove());
+  clone.querySelectorAll(".copy-btn, .code-copy, .code-lang").forEach((b) => b.remove());
   return (clone.innerText || clone.textContent || "").trim();
 }
 
@@ -151,5 +189,6 @@ export function conversationText(list: Element): string {
 }
 
 export function copyButton(getText: () => string, toast: Toast, label = "Copy"): HTMLElement {
-  return h("button", { class: "copy-btn", type: "button", title: label, "aria-label": label, onclick: (e: Event) => { e.stopPropagation(); void copyText(getText(), toast); } });
+  const b: HTMLElement = h("button", { class: "copy-btn", type: "button", title: label, "aria-label": label, onclick: async (e: Event) => { e.stopPropagation(); if (await copyText(getText(), toast)) flashCopied(b, label); } });
+  return b;
 }

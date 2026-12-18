@@ -4,7 +4,7 @@ import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { assistConfig, loadPhrases, setPhrases } from "./assist";
-import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP } from "./dialogs";
+import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -162,7 +162,7 @@ function accountSwitcher() {
   },
     h("span", { class: "acc-names" },
       h("span", { class: "acc-alias" }, acc?.alias ?? "No account"),
-      acc && h("span", { class: "acc-email" }, accountWho(acc))),
+      acc && !simple() && h("span", { class: "acc-email" }, accountWho(acc))),
     attention > 0 && h("span", { class: "badge warn", title: "Other accounts need attention" }, String(attention)),
     h("span", { class: "acc-caret" }, "▾"));
 }
@@ -218,10 +218,10 @@ function renderHeader() {
       o.fiveHourPct != null && h("span", { class: "muted" }, `· 5h ${usagePercent(o.fiveHourPct)}%`),
       o.weeklyPct != null && h("span", { class: "muted" }, `· week ${usagePercent(o.weeklyPct)}%`)));
   const isDark = document.documentElement.dataset.theme !== "light";
-  header.append(
-    h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
+  put(header,
+    !simple() && h("button", { class: "icon-btn theme-toggle", dataset: { fk: "theme" }, title: isDark ? "Switch to light theme" : "Switch to dark theme", "aria-label": isDark ? "Switch to light theme" : "Switch to dark theme",
       onclick: () => { act("settings.update", { patch: { theme: isDark ? "light" : "dark" } }); } }, isDark ? "☀" : "☾"),
-    h("button", { class: "head-btn", dataset: { fk: "overview" }, title: "Overview of all sessions (Ctrl+Shift+O)", "aria-keyshortcuts": "Control+Shift+O", onclick: () => openOverview() }, "Overview"),
+    (!simple() || S.tabs.length > 1) && h("button", { class: "head-btn", dataset: { fk: "overview" }, title: "Overview of all sessions (Ctrl+Shift+O)", "aria-keyshortcuts": "Control+Shift+O", onclick: () => openOverview() }, "Overview"),
     h("button", { class: "head-btn", dataset: { fk: "search" }, title: "Sessions (Ctrl+T)", "aria-label": "Sessions", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Sessions"),
     h("button", { class: "icon-btn bell", dataset: { fk: "bell" }, title: "Notifications", "aria-label": `Notifications, ${S.unread} unread`, "aria-expanded": String(!drawer.classList.contains("hidden")), "aria-controls": "notifications-drawer", onclick: toggleDrawer }, "🔔", S.unread > 0 && h("span", { class: "count" }, String(S.unread))),
     h("button", { class: "icon-btn", dataset: { fk: "settings" }, title: "Settings", "aria-label": "Settings", onclick: () => openSettings(S, toast) }, "⚙"));
@@ -255,6 +255,7 @@ function paceChip(u: any): HTMLElement | null {
 }
 
 let overview: { grid: HTMLElement; drafts: Map<string, string> } | null = null;
+const overviewSending = new Set<string>();
 
 function openOverview() {
   if (overview || !S?.activeAccountId) return;
@@ -277,16 +278,26 @@ function drawOverview() {
     const p = panes.get(t.viewId);
     const last = t.pendingQuestion ? "Needs you: " + t.pendingQuestion : p?.term.latestReply() || "No reply yet.";
     const mirror = t.role === "Mirror";
-    const input = h("input", { type: "text", placeholder: mirror ? "Live mirror: open it to take control" : "Reply or queue a message…", disabled: mirror, maxlength: 4000, dataset: { view: t.viewId }, "aria-label": "Message to " + sessionName(t) }) as HTMLInputElement;
+    const input = h("input", { type: "text", placeholder: mirror ? "Live mirror: open it to take control" : "Reply or queue a message…", disabled: mirror || overviewSending.has(t.viewId), maxlength: 4000, dataset: { view: t.viewId }, "aria-label": "Message to " + sessionName(t) }) as HTMLInputElement;
     input.value = drafts.get(t.viewId) ?? "";
     const sendIt = async () => {
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || overviewSending.has(t.viewId)) return;
+      overviewSending.add(t.viewId);
       input.disabled = true;
-      const r = await call("submit", { viewId: t.viewId, leaseGen: t.leaseGen ?? 0, text });
-      input.disabled = false;
-      if (r.ok) { input.value = ""; drafts.delete(t.viewId); toast(r.message ?? "Sent", "success"); }
-      else toast(r.error ?? "Not sent", "failure");
+      grid.querySelectorAll<HTMLButtonElement>(`.ov-card[data-view="${CSS.escape(t.viewId)}"] .ov-send`).forEach((b) => { b.disabled = true; });
+      let sent = false;
+      try {
+        const r = await call("submit", { viewId: t.viewId, leaseGen: t.leaseGen ?? 0, text });
+        sent = r.ok;
+        if (r.ok) { drafts.delete(t.viewId); toast(r.message ?? "Sent", "success"); }
+        else toast(r.error ?? "Not sent", "failure");
+      } finally {
+        overviewSending.delete(t.viewId);
+        const live = grid.querySelector<HTMLElement>(`.ov-card[data-view="${CSS.escape(t.viewId)}"]`);
+        live?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(".ov-reply input, .ov-send").forEach((x) => { x.disabled = mirror; if (sent && x instanceof HTMLInputElement) x.value = ""; });
+        if (sent) input.value = "";
+      }
     };
     input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void sendIt(); } });
     const card = h("div", { class: `ov-card ${st.cls}`, role: "listitem", tabindex: 0, dataset: { view: t.viewId, fk: "ov-" + t.viewId }, style: { "--proj": projColor(t.projectId) },
@@ -296,7 +307,7 @@ function drawOverview() {
         st.word && h("span", { class: `t-word ${st.cls}` }, st.word), t.queue.length > 0 && h("span", { class: "badge", title: plural(t.queue.length, "waiting message") }, String(t.queue.length))),
       h("div", { class: "muted small ov-path", dir: "ltr" }, t.fullPath),
       h("div", { class: "ov-last", dir: "auto" }, last),
-      h("div", { class: "ov-reply" }, input, h("button", { disabled: mirror, onclick: () => void sendIt() }, "Send"), h("button", { class: "link", onclick: () => openFromOverview(t.viewId) }, "Open")));
+      h("div", { class: "ov-reply" }, input, h("button", { class: "ov-send", disabled: mirror || overviewSending.has(t.viewId), onclick: () => void sendIt() }, "Send"), h("button", { class: "link", onclick: () => openFromOverview(t.viewId) }, "Open")));
     grid.append(card);
   }
   if (focusedInput) grid.querySelector<HTMLInputElement>(`.ov-card[data-view="${CSS.escape(focusedInput)}"] .ov-reply input`)?.focus();
@@ -441,16 +452,16 @@ function renderTabs() {
           : tabStatus(t).word ? h("span", { class: `t-label t-word ${tabStatus(t).cls}` }, tabStatus(t).word)
           : t.note ? h("span", { class: "t-label t-note" }, "📝 ", t.note)
           : t.memo ? h("span", { class: "t-label t-note" }, `🎙 memo ${clock(t.memo.seconds)}`)
+          : simple() && hasTitle(t) ? null
           : h("span", { class: "t-label" }, ltr(t.label))),
       t.role === "Mirror" && h("span", { class: "badge", title: "Live mirror (read-only)" }, "mirror"),
       t.worktree && h("span", { class: "badge copy", title: `Own copy on branch ${t.worktree.branch}\n${t.fullPath}` }, "copy"),
-      t.queue.length > 0 && h("span", { class: "badge" }, String(t.queue.length)),
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
   });
   tabsBar.appendChild(h("button", { class: "tab-add", title: "Choose project folder…", "aria-label": "Choose project folder…", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
   const here = activeTab()?.fullPath;
-  if (here) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
+  if (here && !simple()) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
   tabsBar.ondblclick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".tab");
     if (!el || (e.target as HTMLElement).closest(".t-close, input")) return;
@@ -584,7 +595,7 @@ function ensurePane(t: any): Pane {
       if (cur.role === "Mirror") return { ok: false, label: "Mirror", reason: "This view is a live mirror. Take control to write." };
       if (cur.status !== "Open") return { ok: false, label: "Send", reason: "Reopen the session to send." };
       const queueing = cur.runState !== "Ready" || cur.queue.length > 0 || cur.holds.length > 0;
-      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason || cur.holds[0]?.text || (cur.queue.length ? "After earlier messages" : cur.runState === "Busy" ? "After Claude finishes" : "When the session is ready") : undefined, quiet: cur.queue.length > 0 && !!cur.waitReason };
+      return { ok: true, label: queueing ? "Queue" : "Send", reason: queueing ? cur.waitReason || cur.holds[0]?.text || (cur.queue.length ? "After earlier messages" : cur.runState === "Busy" ? "After Claude finishes" : "When the session is ready") : undefined, quiet: (cur.queue.length > 0 && !!cur.waitReason) || (!cur.waitReason && !cur.queue.length && !!cur.holds[0]?.text && !(String(cur.holds[0].kind).startsWith("usage") && !!(S.usage?.needsDecision?.length || S.usage?.exhausted))) };
     },
     focusTerminal: () => term.focus(),
     toast,
@@ -707,22 +718,29 @@ async function loadChanges(p: Pane, older = false) {
   if (!st || st.key !== key) { st = { key, items: [], more: false }; changeCache.set(p.viewId, st); }
   const have = new Set(st.items.map((c: any) => c.id));
   const add = (xs: any[]) => { for (const c of xs) if (!have.has(c.id)) { have.add(c.id); st!.items.push(c); } };
+  let failed: string | null = null;
   if (older && st.items.length) {
     const r = await call<any>("changes", { ...base, before: Math.min(...st.items.map((c: any) => c.id)), limit: CHANGE_PAGE });
-    add(r.data?.items ?? []);
-    st.more = !!r.data?.more;
+    if (!r.ok) failed = r.error ?? "";
+    else { add(r.data?.items ?? []); st.more = !!r.data?.more; }
   } else if (!st.items.length) {
     const r = await call<any>("changes", { ...base, limit: CHANGE_PAGE });
-    add(r.data?.items ?? []);
-    st.more = !!r.data?.more;
+    if (!r.ok) failed = r.error ?? "";
+    else { add(r.data?.items ?? []); st.more = !!r.data?.more; }
   } else {
     for (let i = 0; i < 50; i++) {
       const r = await call<any>("changes", { ...base, after: Math.max(...st.items.map((c: any) => c.id)), limit: CHANGE_PAGE });
+      if (!r.ok) { failed = r.error ?? ""; break; }
       add(r.data?.items ?? []);
       if (!r.data?.more) break;
     }
   }
   if (changeCache.get(p.viewId) !== st) return;
+  p.changes.querySelector(".changes-error")?.remove();
+  const errorRow = failed === null ? null : h("div", { class: "changes-error warn-text small", role: "alert" },
+    `The changed files could not load.${failed ? " " + failed : ""} `,
+    h("button", { class: "link", dataset: { fk: "changes-retry-" + p.viewId }, onclick: () => loadChanges(p, older) }, "Retry"));
+  if (errorRow && !st.items.length) { clear(p.changes).appendChild(errorRow); return; }
   const scroll = p.changes.scrollTop;
   const anchorHeight = p.changes.scrollHeight;
   clear(p.changes);
@@ -755,6 +773,7 @@ async function loadChanges(p: Pane, older = false) {
     }
   }
   if (st.more) p.changes.appendChild(h("button", { class: "link more-changes", onclick: () => loadChanges(p, true) }, "Show older changes"));
+  if (errorRow) p.changes.prepend(errorRow);
   p.changes.scrollTop = scroll > 0 ? scroll + (p.changes.scrollHeight - anchorHeight) : 0;
 }
 
@@ -851,7 +870,7 @@ async function toggleLive(t: any) {
 
 function modeChoices(t: any): MenuEntry[] {
   const isDefault = S.settings?.defaultMode === t.mode;
-  return [...["Restricted", "Project", "Turbo"].map((x) => ({
+  return [...PERMISSION_MODES.map((x) => ({
     label: x, detail: MODE_TIPS[x], checked: x === t.mode,
     onClick: () => setMode(t, x),
   })), "sep", {
@@ -904,7 +923,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       ...waitTargets.map((x: any) => ({ label: `Wait for ${sessionName(x)}`, onClick: () => act("waitFor", { missionId: t.missionId, onMissionId: x.missionId, viewId: t.viewId }) })),
       { detail: "Resume this session when its usage allowance resets. Launch preferences are separate.", label: t.autoResumeOnReset ? "Don't resume after usage reset" : "Resume after usage reset", onClick: () => act("autoResume", { missionId: t.missionId, on: !t.autoResumeOnReset }) }]) },
     { label: "Hand over and share ›", onClick: () => subMenu([{ heading: "Hand over and share" },
-      { label: "Handover…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
+      { label: "Hand over…", detail: "write TASK-IN-PROGRESS.md", onClick: () => openHandover(S, t, toast) },
       { label: "Transfer ownership…", detail: "move this work to another account", onClick: () => openTransfer(S, t, toast) },
       t.transferState !== "None" && { label: "Reclaim project", onClick: () => act("reclaim", { projectId: t.projectId }) }]) },
     { label: "Advanced ›", detail: "details, live changes, pin, delete", onClick: () => subMenu([{ heading: "Advanced" },
@@ -932,6 +951,8 @@ function clock(sec: number) {
 }
 
 function simple() { return S.settings?.simpleMode !== false; }
+
+export function folderName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() ?? path; }
 
 function audioNotes() { return S.settings?.noteKind !== "text"; }
 
@@ -1161,16 +1182,16 @@ function renderTitleRow(p: Pane, t: any) {
   put(p.title,
     h("div", { class: "tr-left" },
       h("span", { class: `state-label ${status.cls}`, title: stateTip }, stateText),
-      h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(t.fullPath)),
-      t.model && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
+      h("button", { class: "link tr-folder", title: `Open the project folder\n${t.fullPath}`, "aria-label": `Open project folder ${t.fullPath}`, onclick: () => act("openFolder", { projectId: t.projectId }) }, ltr(simple() ? folderName(t.fullPath) : t.fullPath)),
+      t.model && !simple() && h("button", { class: "link tr-model", title: "Change the model", "aria-label": `Model: ${t.model}. Change model`, onclick: () => openModelPicker(t) }, t.model),
       t.priority !== "Normal" && h("span", { class: `badge ${t.priority === "Critical" ? "bad" : ""}`, title: t.priorityTip }, t.priority),
-      t.activity && h("span", { class: "activity", title: t.activity }, t.activity),
+      t.activity && !simple() && h("span", { class: "activity", title: t.activity }, t.activity),
       t.waitReason && !t.queue.length && h("span", { class: "muted small wait", title: t.waitReason }, t.waitReason)),
-    h("div", { class: "tr-title", title: hasTitle(t) ? t.title : "", "aria-hidden": "true" }, hasTitle(t) ? t.title : ""),
+    h("div", { class: "tr-title", title: hasTitle(t) ? t.title : "", "aria-hidden": "true" }, hasTitle(t) && !simple() ? t.title : ""),
     h("div", { class: "tr-right" },
     noteChip(t),
     h("button", { class: "changes-peek", dataset: { fk: "peek-" + t.viewId }, "aria-expanded": String(p.side.classList.contains("peek") && !p.side.classList.contains("hidden")), title: "Show or hide this session's changed files",
-      onclick: () => toggleChangesPeek(p, t) }, `Changes${changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
+      onclick: () => toggleChangesPeek(p, t) }, `Changes${!simple() && changeCache.get(p.viewId)?.items.length ? ` (${groupChanges(changeCache.get(p.viewId)!.items).length})` : ""}`),
     !simple() && h("button", { class: "live-btn", dataset: { fk: "live-" + t.viewId }, title: "Watch file changes live in a separate window (F12)", onclick: () => toggleLive(t), "aria-label": "Live changes window" }, "◧", h("span", { class: "btn-word" }, " Live changes"), h("span", { class: "btn-short" }, " Live")),
     !mirror && h("button", {
       class: "mode-cmd", dataset: { fk: "mode-" + t.viewId }, style: { display: "none" }, tabindex: -1, "aria-hidden": "true",
@@ -1368,7 +1389,7 @@ function renderPeers(p: Pane, t: any) {
   clear(p.peers);
   if (!t.peers?.length) return;
   p.peers.append(h("div", { class: "peers-head" }, h("strong", null, "Also in this project"),
-    h("button", { class: "link", onclick: () => proposeCard(t) }, "Message a tab…")));
+    h("button", { class: "link", onclick: () => proposeCard(t) }, "Message a session…")));
   for (const r of t.peers) p.peers.append(h("div", { class: "peer", title: r.files.join("\n") },
     h("span", { class: "grow ellipsis" }, r.title), h("span", { class: "muted small" }, r.state)));
 }
@@ -1378,11 +1399,18 @@ function proposeCard(t: any) {
   const type = h("select", null, ...[["question", "Question"], ["warning", "Warning"], ["constraint", "Constraint"]].map(([v, x]) => h("option", { value: v }, x))) as HTMLSelectElement;
   const ta = h("textarea", { class: "mono", rows: 4, placeholder: "What should the other session know?", "aria-label": "Message" }) as HTMLTextAreaElement;
   target.setAttribute("aria-label", "To"); type.setAttribute("aria-label", "Type");
-  const dlg = modal("Message to another tab", h("div", null, h("div", { class: "row" }, "To ", target, " as ", type), ta,
+  const dlg = modal("Message another session", h("div", null, h("div", { class: "row" }, "To ", target, " as ", type), ta,
     h("p", { class: "muted small" }, "You review the message before it is delivered. Nothing is sent automatically."),
     h("div", { class: "actions" },
       h("button", { onclick: () => (dlg as any).requestClose() }, "Cancel"),
-      h("button", { class: "primary", onclick: async () => { const r = await act("cards.propose", { fromMissionId: t.missionId, toMissionId: target.value, type: type.value, text: ta.value }); if (r.ok) dlg.remove(); } }, "Send for review"))),
+      h("button", { class: "primary", dataset: { fk: "card-propose" }, onclick: async (e: MouseEvent) => {
+        const btn = e.currentTarget as HTMLButtonElement;
+        if (btn.disabled) return;
+        if (!ta.value.trim()) { toast("Write the message first.", "failure"); ta.focus(); return; }
+        btn.disabled = true;
+        try { const r = await act("cards.propose", { fromMissionId: t.missionId, toMissionId: target.value, type: type.value, text: ta.value }); if (r.ok) dlg.remove(); }
+        finally { btn.disabled = false; }
+      } }, "Send for review"))),
     { dirty: () => ta.value.trim() !== "" });
 }
 
@@ -1414,7 +1442,7 @@ function renderWork() {
       recent,
       h("div", { class: "row empty-actions" },
         h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "Choose project folder…"),
-        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume session")),
+        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Open Sessions…")),
       h("ul", { class: "tips" },
         h("li", null, "Each tab is a real Claude Code session in one project folder. Run several at once."),
         h("li", null, "Write while Claude works: your message waits in the queue and is sent when it finishes."),
@@ -1451,7 +1479,7 @@ function renderWork() {
         t.externalState === "uncertain" && h("button", { class: "link", title: "Confirm that this conversation is not open anywhere else. Continuing adds to its original history.", onclick: () => act("external.confirmClosed", { missionId: t.missionId, viewId: t.viewId }) }, " I closed it")));
       idle.append(h("div", null, t.interrupted ? t.interruptedNote ?? "Interrupted" : "Claude Code is not running in this tab."),
         h("div", { class: "small" }, t.queue.length ? `${plural(t.queue.length, "queued message")} will be sent when it starts and nothing holds it.` : "Starting it opens Claude in this project folder. Nothing is sent until you write."),
-        h("button", { class: "primary", disabled: t.role === "Mirror", dataset: { fk: "start-" + t.viewId }, onclick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }, t.interrupted ? "Resume session" : "Start Claude Code"));
+        h("button", { class: "primary", disabled: t.role === "Mirror", dataset: { fk: "start-" + t.viewId }, onclick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) }, t.interrupted ? "Restart Claude Code" : "Start Claude Code"));
     } else idle?.remove();
     if (t.viewId === activeViewId) {
       renderTitle(p, t);
@@ -1543,7 +1571,7 @@ function noticeAction(n: any, anchor?: HTMLElement) {
         { label: `Go to ${otherName} (the first writer)`, onClick: () => goToMission(rest) },
         { label: `Review the changes in ${otherName}`, onClick: () => goToMission(rest).then((t) => { if (t) openChanges(t); }) },
         { label: `Make this session wait for ${otherName}`, onClick: () => act("waitFor", { missionId: arg, onMissionId: rest }) },
-        { label: "Go to the waiting tab", onClick: () => goToMission(arg) },
+        { label: "Go to the waiting session", onClick: () => goToMission(arg) },
       ]);
       return;
     }
@@ -1764,6 +1792,9 @@ on("command", (m) => {
   else if (m.name === "exiting") { document.body.append(h("div", { class: "exiting" }, "Stopping sessions safely…")); }
 });
 
+let overlayClosedAt = 0;
+export const ESC_STOP_GUARD_MS = 800;
+
 function escOwnedByControl() {
   const ae = document.activeElement as HTMLElement | null;
   return !!document.querySelector(".cm-tooltip-autocomplete") || !!document.querySelector(".sel-bar:not([hidden])") || !!document.querySelector(".ctx-menu")
@@ -1775,22 +1806,23 @@ window.addEventListener("keydown", (e) => {
   if (e.isComposing) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === "Escape") {
-    if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) return;
+    if ((document.activeElement as HTMLElement | null)?.closest(".ctx-menu")) { overlayClosedAt = Date.now(); return; }
     const sf = document.activeElement as HTMLInputElement | null;
     if (sf?.matches(".settings-pane input[type=number], .alias-edit input")) return;
     if (sf?.tagName === "INPUT" && sf.type === "search" && sf.value) { sf.value = ""; sf.dispatchEvent(new Event("input", { bubbles: true })); e.preventDefault(); e.stopPropagation(); return; }
     const top = [...document.querySelectorAll<HTMLElement>(".modal-backdrop")].pop();
-    if (top) { (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
-    if (!drawer.classList.contains("hidden")) { closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }
+    if (top) { overlayClosedAt = Date.now(); (top as any).requestClose ? (top as any).requestClose() : top.remove(); e.preventDefault(); e.stopPropagation(); return; }
+    if (!drawer.classList.contains("hidden")) { overlayClosedAt = Date.now(); closeDrawer(); e.preventDefault(); e.stopPropagation(); return; }
     const t = activeTab();
     const p = t ? panes.get(t.viewId) : null;
     if (p && changesOpen(p) && !document.querySelector(".ctx-menu") && (p.side.contains(document.activeElement) || document.activeElement === document.body)) {
-      closeChanges(p, true); e.preventDefault(); e.stopPropagation(); return;
+      overlayClosedAt = Date.now(); closeChanges(p, true); e.preventDefault(); e.stopPropagation(); return;
     }
     if (memoRec && !escOwnedByControl()) { void stopMemo(true); e.preventDefault(); e.stopPropagation(); return; }
     const ownEsc = escOwnedByControl();
     if (!e.defaultPrevented && !ownEsc && t && p && !document.querySelector(".ctx-menu") && t.role !== "Mirror" && (t.runState === "Busy" || t.runState === "AwaitingInput")
-      && (p.root.contains(document.activeElement) || document.activeElement === document.body)) {
+      && Date.now() - overlayClosedAt > ESC_STOP_GUARD_MS
+      && (p.editor.hasFocus() || p.term.el.contains(document.activeElement) || document.activeElement === document.body)) {
       e.preventDefault();
       act("stop", { missionId: t.missionId, edit: false, viewId: t.viewId });
       return;

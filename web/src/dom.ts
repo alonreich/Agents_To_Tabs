@@ -174,8 +174,11 @@ export function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {
   el.addEventListener("focusout", () => setTimeout(resume));
 }
 
+export const LOUD_TOASTS = new Set(["failure", "safety", "denied", "usage"]);
+
 export function showToast(container: HTMLElement, text: string, kind = "info") {
-  const loud = kind === "failure";
+  if (!text.trim()) return;
+  const loud = LOUD_TOASTS.has(kind);
   if (!loud) container.querySelectorAll(".toast.quiet").forEach((x) => x.remove());
   const t = h("div", { class: `toast ${kind}${loud ? "" : " quiet"}`, role: loud ? "alert" : "status" }, text);
   container.appendChild(t);

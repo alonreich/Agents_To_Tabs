@@ -482,6 +482,8 @@ function riskWaiver(title: string, intro: string, risks: string[], agree: string
   });
 }
 
+export const PERMISSION_MODES = ["Restricted", "Project", "Turbo"];
+
 export const TURBO_RISKS = [
   "Claude runs commands, edits and deletes files, installs software and uses the network without asking you first.",
   "Turbo ignores the project folder limit and your folder and website lists. Anything your Windows account can reach can change.",
@@ -827,7 +829,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
 
   const select = (name: string, label: string, values: [string, string][], opts: { help?: string; numeric?: boolean; extra?: (v: string) => string; onPick?: (v: string) => boolean | Promise<boolean> } = {}) => {
     const iid = nid("s"), hid = opts.help ? nid("h") : undefined;
-    const cur = String(s[name] ?? "");
+    const cur = String(s[name] ?? S.settingsDefaults?.[name] ?? (name === "defaultMode" ? "Project" : ""));
     const list = values.slice();
     if (opts.extra && cur && !list.some(([v]) => v.toLowerCase() === cur.toLowerCase())) list.push([cur, opts.extra(cur)]);
     const sel = h("select", { id: iid, "aria-describedby": hid, dataset: { setting: name } },
@@ -868,7 +870,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const exportSettings = async () => {
         const r = await call<any>("settings.export");
         if (!r.ok && r.data?.cancelled) return;
-        if (!r.ok || !r.resultId) { toast(r.message ?? r.error ?? "Nothing was exported."); return; }
+        if (!r.ok || !r.resultId) { toast(r.error ?? r.message ?? "Nothing was exported.", r.ok ? "info" : "failure"); return; }
         clear(exported).append(h("span", { dir: "auto", style: { overflowWrap: "anywhere" } }, r.message), " ",
           h("button", { class: "link", onclick: async () => {
             const opened = await call("settings.openExport", { token: r.resultId });
@@ -877,12 +879,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       };
       const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
       return [
-        select("defaultMode", "Default permission mode", [["Project", "Project"], ["Restricted", "Restricted"], ["Turbo", "Turbo"]], {
+        select("defaultMode", "Default permission mode", PERMISSION_MODES.map((m) => [m, m] as [string, string]), {
           help: "New sessions use this choice. Existing sessions keep their permissions. Project uses rules, not a Windows sandbox. Restricted asks before actions. Turbo skips permission prompts.",
           onPick: (v) => v !== "Turbo" || turboWaiver(S),
         }),
         h("div", { class: String(s.defaultMode).toLowerCase() === "turbo" ? "banner error" : "muted small" }, ({ turbo: "Turbo skips permission checks for new sessions.", restricted: "New sessions ask before actions.", project: "New sessions can edit files in the project folder." } as Record<string,string>)[String(s.defaultMode ?? "project").toLowerCase()]),
-        check("simpleMode", "Show advanced session controls", "Show Live changes and context use. Turn off for a simpler view.", { checked: s.simpleMode === false, patch: on => ({ simpleMode: !on }), onChange: () => rerender('[data-setting="simpleMode"]') }),
+        check("simpleMode", "Show full details", "Off: a calm, clean view. On: also show emails, full folder paths, model, counts, context use, Live changes and extra buttons. Claude's replies are always shown in full.", { checked: s.simpleMode === false, patch: on => ({ simpleMode: !on }), onChange: () => rerender('[data-setting="simpleMode"]') }),
         select("noteKind", "Default note type", [["audio", "Voice memo"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line. Existing notes stay unchanged.",
         }),
@@ -907,8 +909,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         h("h3", null, "Settings backup"),
         h("div", null, h("p", { class: "muted small" }, "Export preferences only. Accounts, keys, local app paths and risk approvals stay on this PC."), h("div", { class: "actions start" },
           h("button", { dataset: { fk: "export" }, title: "A backup holds your settings only: no accounts, keys, sessions or history.", onclick: exportSettings }, "Back up settings…"),
-          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Import settings…"),
-          h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "info"); if (r.ok) await refresh(); } }, "Reset all settings…")), exported),
+          h("button", { dataset: { fk: "import" }, onclick: async () => { const r = await call<any>("settings.import"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Import settings…"),
+          h("button", { class: "danger-text", dataset: { fk: "reset-all" }, onclick: async () => { const r = await call<any>("settings.resetAll"); if (!r.ok && r.data?.cancelled) return; toast(r.ok ? r.message ?? "Settings reset" : r.error ?? "Nothing was changed.", r.ok ? "success" : "failure"); if (r.ok) await refresh(); } }, "Reset all settings…")), exported),
       ];
     },
     Usage: () => {
@@ -938,7 +940,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, onclick: async () => {
         const r = await call<any>("phrases.forget");
         if (!r.ok && r.data?.cancelled) return;
-        toast(r.ok ? r.message ?? "Forgotten" : r.error ?? "Nothing was forgotten.", r.ok ? "success" : "info");
+        toast(r.ok ? r.message ?? "Forgotten" : r.error ?? "Nothing was forgotten.", r.ok ? "success" : "failure");
         if (r.ok) setPhrases([]);
       } }, "Forget learned sentences…")),
     ],
@@ -1118,14 +1120,14 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         about("Draft editor", "Choose Notepad++ to edit drafts outside this app. Automatic detection checks common installation folders."),
         s.notepadPlusPlusPath && s.notepadPlusPlusPath !== c.notepadpp && h("div", { class: "warn-text" }, "Saved editor missing: " + s.notepadPlusPlusPath),
         line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp, h("span", { class: "row" },
-          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call<any>("settings.browseNotepad"); if (!r.ok && r.data?.cancelled) return; if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "info"); } }, "Choose…"),
-          s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "info"); } }, "Find automatically"))),
+          h("button", { dataset: { fk: "npp-choose" }, onclick: async () => { const r = await call<any>("settings.browseNotepad"); if (!r.ok && r.data?.cancelled) return; if (r.ok) { toast(r.message ?? "Selected", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "failure"); } }, "Choose…"),
+          s.notepadPlusPlusPath && h("button", { onclick: async () => { const r = await call("settings.clearNotepad"); if (r.ok) { toast(r.message ?? "Notepad++ is found automatically.", "success"); await refresh(); } else toast(r.error ?? "Editor unchanged.", "failure"); } }, "Find automatically"))),
         h("details", { open: !c.node || !c.git || !c.npm || !c.webview2 || !c.supported }, h("summary", null, "Diagnostics"),
         h("h3", null, "Installed"),
         line("Windows", `${c.os} · ${c.arch}`, !!c.supported),
         line("WebView2", c.webview2, !!c.webview2),
         line("Node.js", c.node, !!c.node, !c.node ? h("span", { class: "row" },
-          h("button", { class: "primary", title: "Runs the official Windows Package Manager in a visible window; Windows may ask for permission", onclick: async () => { const x = await call("components.installNode"); toast(x.ok ? x.message ?? "" : x.error ?? "", x.ok ? "info" : "failure"); } }, "Install Node.js LTS"),
+          h("button", { class: "primary", title: "Runs the official Windows Package Manager in a visible window; Windows may ask for permission", onclick: async () => { const x = await call("components.installNode"); toast(x.ok ? x.message ?? "Installing Node.js LTS" : x.error ?? "Node.js was not installed.", x.ok ? "info" : "failure"); } }, "Install Node.js LTS"),
           h("button", { onclick: () => call("openExternal", { url: "https://nodejs.org/" }) }, "nodejs.org")) : undefined),
         line("npm", c.npm, !!c.npm),
         line("Git", c.git, !!c.git),
