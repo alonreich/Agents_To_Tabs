@@ -78,7 +78,7 @@ public static partial class UpdateCheck
                 installed.ClaudeIsNpm ? ClaudeRepair.NpmInstallCommand : "claude update",
                 "Sessions you start after the update use the new version."));
         if (installed.Node is { } node && await Latest("Node.js", NodeIndexUrl, json => LatestNodeLts(json, node)) is { } nl && IsNewer(nl, node))
-            found.Add(new("node", "Node.js", Clean(node), Clean(nl), "winget upgrade --id OpenJS.NodeJS.LTS --exact --source winget",
+            found.Add(new("node", "Node.js", Clean(node), Clean(nl), NodeInstaller.Command(Clean(nl)),
                 "Needed for the npm version of Claude Code. Restart the app after the update."));
         if (installed.Npm is { } npm && await Latest("npm", NpmLatestUrl, NpmLatest) is { } pl && IsNewer(pl, npm))
             found.Add(new("npm", "npm", Clean(npm), Clean(pl), "npm install -g npm@latest", "Installs and updates the npm version of Claude Code."));
