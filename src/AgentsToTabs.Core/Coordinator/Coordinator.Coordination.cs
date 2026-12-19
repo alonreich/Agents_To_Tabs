@@ -220,6 +220,8 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var acc)) return OpResult.Fail("Unknown account.");
+            if (acc.Provider != Providers.ProviderId.ClaudeCode)
+                return OpResult.Fail($"Sessions found on this PC are {ProviderName(Providers.ProviderId.ClaudeCode)} sessions. Open them with a {ProviderName(Providers.ProviderId.ClaudeCode)} account.");
             configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
         }
         var s = ExternalSessions.Discover(configDir, 500).FirstOrDefault(x => x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase));
@@ -248,7 +250,7 @@ public sealed partial class Coordinator
                 return OpResult.Fail("This conversation is already open in Agents To Tabs.");
             var m = new Mission
             {
-                AccountId = accountId, ProjectId = claim.ProjectId!, ConversationId = asCopy ? Guid.NewGuid().ToString() : s.SessionId, External = !asCopy, Started = !asCopy,
+                AccountId = accountId, Provider = Providers.ProviderId.ClaudeCode, ProjectId = claim.ProjectId!, ConversationId = asCopy ? Guid.NewGuid().ToString() : s.SessionId, External = !asCopy, Started = !asCopy,
                 ExternalTranscript = asCopy ? null : s.TranscriptPath, ForkFromConversationId = asCopy ? s.SessionId : null,
                 Title = (asCopy ? "Copy of " : "") + (s.Title ?? TitleDeriver.Derive(s.FirstPrompt)), TitleManual = s.Title is not null, Mode = PermissionMode.Project,
                 TabNumber = ws.NextTabNumber++,

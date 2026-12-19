@@ -29,6 +29,7 @@ public sealed partial class Coordinator
             if (VerifyProjectIdentity(p) is { } problem) return OpResult.Fail(problem);
             if (p.OwnerAccountId != m.AccountId) return OpResult.Fail("This project is owned by another account.");
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
+            if (ProviderProblem(m, acc) is { } providerProblem) return OpResult.Fail(providerProblem);
             if (Claude is null) return OpResult.Fail(ClaudeMissingMessage);
             if (m.External && ExternalActivityFor(m) is var ext && ext != "closed")
                 return OpResult.Fail(ext == "active"
@@ -42,7 +43,7 @@ public sealed partial class Coordinator
             run = new Run
             {
                 RunId = runId, MissionId = m.Id, AccountId = m.AccountId, ProjectId = p.Id, Nonce = "", Mode = m.Mode,
-                Lease = lease, OwnerGeneration = p.OwnerGeneration, Provider = ProviderFor(acc),
+                Lease = lease, OwnerGeneration = p.OwnerGeneration, Provider = ProviderFor(m)!,
             };
             Runs[runId] = run;
             foreach (var v in Workspace(m.AccountId).Tabs.Where(t => t.MissionId == m.Id).OrderBy(t => t.Role == ViewRole.Controller ? 0 : 1).ToList())
@@ -268,6 +269,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (mode == PermissionMode.Turbo && CapabilityProblem(m, c => c.Turbo, "Turbo") is { } noTurbo) return OpResult.Fail(noTurbo);
             var run = RunFor(missionId);
             if (run is not null && (run.Busy || run.State == RunState.AwaitingInput))
                 return OpResult.Fail("Finish or stop the current turn before changing mode.");
@@ -315,7 +317,17 @@ public sealed partial class Coordinator
         _ => "Protection not confirmed yet · nothing is sent automatically",
     };
 
-    internal static IAgentProvider ProviderFor(Account _) => AgentProviders.ClaudeCode;
+    internal static IAgentProvider? ProviderFor(Mission m) => AgentProviders.TryFor(m.Provider);
+
+    internal static string ProviderName(ProviderId id) => ProviderCatalog.Info(id).DisplayName;
+
+    internal static string? CapabilityProblem(Mission m, Func<ProviderCapabilities, bool> has, string feature) =>
+        has(ProviderCatalog.Info(m.Provider).Capabilities) ? null : $"{feature} is not available for {ProviderName(m.Provider)} sessions.";
+
+    internal static string? ProviderProblem(Mission m, Account acc) =>
+        m.Provider != acc.Provider
+            ? $"This session runs on {ProviderName(m.Provider)}, but its account uses {ProviderName(acc.Provider)}. Open it with a {ProviderName(m.Provider)} account."
+            : ProviderFor(m) is null ? $"{ProviderName(m.Provider)} sessions cannot run in this version yet." : null;
 
     private static string ModeName(PermissionMode m) => m switch { PermissionMode.Turbo => "Turbo", PermissionMode.Restricted => "Restricted Mode", _ => "Project Mode" };
 

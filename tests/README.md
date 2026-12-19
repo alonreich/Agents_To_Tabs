@@ -23,6 +23,7 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/SubmissionReceiptTests.cs` | Duplicate submissions with unchanged, removed or added attachments. |
 | `tests/ProviderGoldenTests.cs` | Golden Claude launch for every account kind and mode: arguments, environment keys and values, sanitized variables, settings file, stream arguments and process environment; the Claude provider builds the same launch. |
 | `tests/ProviderLayerTests.cs` | Provider registry and capabilities, and normalization of Claude lines and control requests into provider-neutral events. |
+| `tests/ProviderBoundaryTests.cs` | Old records load as Claude Code, sessions keep their provider, Codex sessions are refused until supported, capability refusals, transfers and external resume never cross providers, provider fields in the snapshot. |
 | `tests/TransferIdentityTests.cs` | Receiver logout, malformed profiles, changed identities and fresh approval after recovery. |
 | `tests/SessionDeleteAndUpdatesTests.cs` | Session delete with undo window and Claude Code file wipe, Turbo and update-check waivers, consent settings, update lookups and skipped versions. |
 | `tests/ClaudeUpdateRepairTests.cs` | Placeholder `claude.exe` detection without starting it, the postinstall repair, the npm update command with allowed install scripts, broken-install readiness and update result notices. |

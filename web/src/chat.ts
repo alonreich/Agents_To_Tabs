@@ -258,6 +258,7 @@ export class ChatView {
   onFileLink?: (text: string) => void;
   onAccounts?: () => void;
   onSuggestion?: (text: string | null) => void;
+  allowSessionRule: () => boolean = () => true;
   onReply?: (text: string) => void;
   private lastReply = "";
 
@@ -755,7 +756,7 @@ export class ChatView {
     const sessionRule = Array.isArray(req.permission_suggestions) && req.permission_suggestions.some((x: Json) =>
       (x?.type === "addRules" && x.behavior === "allow" && Array.isArray(x.rules) && x.rules.length > 0) || (x?.type === "addDirectories" && Array.isArray(x.directories) && x.directories.length > 0));
     const allowBtn = h("button", { class: "primary", type: "button", dataset: { fk: "ask-allow" }, onclick: () => this.answer(requestId, true) }, "Allow") as HTMLButtonElement;
-    const sessionBtn = sessionRule ? h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session") as HTMLButtonElement : null;
+    const sessionBtn = sessionRule && this.allowSessionRule() ? h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session") as HTMLButtonElement : null;
     const denyBtn = h("button", { type: "button", dataset: { fk: "ask-deny" }, onclick: () => this.answer(requestId, false, undefined, note.value) }, "Deny") as HTMLButtonElement;
     const hint = h("div", { class: "ask-hint small", role: "status" });
     const syncNote = () => {

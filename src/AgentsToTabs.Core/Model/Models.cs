@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AgentsToTabs.Core.Providers;
 
 namespace AgentsToTabs.Core.Model;
 
@@ -58,6 +59,7 @@ public sealed class Account
 {
     public string Id { get; set; } = Ids.New("acc");
     public string Alias { get; set; } = "Personal";
+    public ProviderId Provider { get; set; } = ProviderId.ClaudeCode;
     public AccountKind Kind { get; set; }
     public string Color { get; set; } = "#6366f1";
     public string Icon { get; set; } = "spark";
@@ -124,6 +126,7 @@ public sealed class Mission
     public string Id { get; set; } = Ids.New("msn");
     public string AccountId { get; set; } = "";
     public string ProjectId { get; set; } = "";
+    public ProviderId Provider { get; set; } = ProviderId.ClaudeCode;
     public string ConversationId { get; set; } = Guid.NewGuid().ToString();
     public string Title { get; set; } = "New session";
     public bool TitleManual { get; set; }

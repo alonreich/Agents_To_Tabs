@@ -19,11 +19,12 @@ public class ProviderLayerTests
         Assert.Equal("Claude", Claude.AgentName);
         Assert.Same(Claude, AgentProviders.For(ProviderId.ClaudeCode));
         Assert.Single(AgentProviders.All);
-        Assert.Throws<NotSupportedException>(() => AgentProviders.For(ProviderId.Codex));
+        Assert.Equal("Codex sessions cannot run in this version yet.", Assert.Throws<NotSupportedException>(() => AgentProviders.For(ProviderId.Codex)).Message);
         var caps = Claude.Capabilities;
         Assert.All(typeof(ProviderCapabilities).GetProperties().Where(p => p.PropertyType == typeof(bool)), p => Assert.True((bool)p.GetValue(caps)!, p.Name));
         Assert.Same(AgentsToTabs.Core.Claude.LaunchBuilder.SanitizedVariables, Claude.SanitizedVariables);
-        Assert.Same(Claude, AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Account()));
+        Assert.Same(Claude, AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Mission()));
+        Assert.Null(AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Mission { Provider = ProviderId.Codex }));
     }
 
     [Fact]

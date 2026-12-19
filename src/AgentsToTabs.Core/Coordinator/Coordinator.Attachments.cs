@@ -33,6 +33,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (CapabilityProblem(m, c => c.Images, "Attaching images") is { } noImages) return OpResult.Fail(noImages);
             accountId = m.AccountId;
         }
         var id = Ids.New("img");

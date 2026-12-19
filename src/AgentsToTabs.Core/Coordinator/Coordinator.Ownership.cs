@@ -291,6 +291,8 @@ public sealed partial class Coordinator
             else if (UsageState.TryGetValue(src, out var ev) && ev.Exhausted) block = "The source account has reached its limit. A new transfer waits for reset; Reclaim stays available.";
             else if (destAccountId is not null && !Accounts.ContainsKey(destAccountId)) block = "Unknown destination account.";
             else if (destAccountId == src) block = "Choose a different account.";
+            else if (destAccountId is not null && Accounts[destAccountId].Provider != Accounts[src].Provider)
+                block = $"These sessions run on {ProviderName(Accounts[src].Provider)}. Move them only to another {ProviderName(Accounts[src].Provider)} account, or use Hand over to pass the work on as text.";
             else if (destAccountId is not null && Accounts[destAccountId].VerifiedPrincipal is null)
                 block = $"{Accounts[destAccountId].Alias} is not signed in and verified yet. Open a session in that account and sign in first.";
             else if (destAccountId is not null && Accounts[destAccountId].VerifiedPrincipal == Accounts[src].VerifiedPrincipal)
@@ -394,6 +396,8 @@ public sealed partial class Coordinator
             if (UsageState.TryGetValue(x.SourceAccountId, out var ev) && ev.Exhausted) return OpResult.Fail("The source reached its limit before commit. The transfer was not committed.");
             if (x.DestAccountId is not null && (!Accounts.TryGetValue(x.DestAccountId, out var dest) || dest.VerifiedPrincipal is null || dest.VerifiedPrincipal == Accounts[x.SourceAccountId].VerifiedPrincipal))
                 return OpResult.Fail("The receiving account is no longer verified. Nothing was transferred.");
+            if (x.DestAccountId is not null && x.Selected.Any(id => Missions.TryGetValue(id, out var sm) && sm.Provider != Accounts[x.DestAccountId].Provider))
+                return OpResult.Fail("These sessions run on another provider than the receiving account. Nothing was transferred.");
             if (HandoverPublisher.CurrentHash(p.Path) != x.ExpectedFileHash) return OpResult.Fail("TASK-IN-PROGRESS.md changed during review. Prepare again.");
             if (Runs.Values.Any(r => r.ProjectId == x.ProjectId && r.Busy)) return OpResult.Fail("A session is still writing. Wait for it to settle or stop it, then commit.");
             entry.Committing = true;
@@ -475,7 +479,7 @@ public sealed partial class Coordinator
                     var ws = Workspace(x.DestAccountId);
                     var recv = new Mission
                     {
-                        AccountId = x.DestAccountId, ProjectId = p.Id, Title = src.Title, TitleManual = true, Priority = src.Priority,
+                        AccountId = x.DestAccountId, Provider = src.Provider, ProjectId = p.Id, Title = src.Title, TitleManual = true, Priority = src.Priority,
                         Mode = PermissionMode.Project, TransferredFromMissionId = src.Id, TabNumber = ws.NextTabNumber++,
                         ReceiveText = ContinuationPrompt(src.Id), AutoResumeOnReset = src.AutoResumeOnReset,
                     };

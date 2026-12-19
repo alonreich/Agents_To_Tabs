@@ -20,7 +20,7 @@ public sealed partial class Coordinator
                 UsageState.TryGetValue(a.Id, out var ev);
                 return new
                 {
-                    a.Id, a.Alias, a.Color, kind = a.Kind.ToString(), billing = a.BillingKind, email = a.Email,
+                    a.Id, a.Alias, a.Color, kind = a.Kind.ToString(), provider = a.Provider.ToString(), providerName = ProviderName(a.Provider), billing = a.BillingKind, email = a.Email,
                     running = runs.Count(r => r.Busy), waiting = runs.Count(r => r.State == RunState.AwaitingInput),
                     attention = Notices.Values.Count(n => n.AccountId == a.Id && n.Actionable && !n.Resolved),
                     limitHeld = ev is not null && ev.Holds.Count > 0,
@@ -52,7 +52,7 @@ public sealed partial class Coordinator
                 RunContext.TryGetValue(m.Id, out var ctx);
                 return new
                 {
-                    t.ViewId, missionId = m.Id, number = m.TabNumber, label = labels.GetValueOrDefault(p.Path) ?? p.Path, fullPath = p.Path, projectId = p.Id,
+                    t.ViewId, missionId = m.Id, provider = m.Provider.ToString(), agent = Providers.ProviderCatalog.Info(m.Provider).AgentName, caps = Providers.ProviderCatalog.Info(m.Provider).Capabilities, number = m.TabNumber, label = labels.GetValueOrDefault(p.Path) ?? p.Path, fullPath = p.Path, projectId = p.Id,
                     m.Title, m.TitleManual, m.Activity, role = role.ToString(), runId = run?.RunId, leaseGen = run?.Lease.Generation ?? 0,
                     runState = run?.State.ToString() ?? (m.Interrupted ? "Interrupted" : "Stopped"), state = StateLabel(m, run),
                     mode = (run?.Mode ?? m.Mode).ToString(), turbo = (run?.Mode ?? m.Mode) == PermissionMode.Turbo,

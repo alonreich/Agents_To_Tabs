@@ -7,15 +7,9 @@ namespace AgentsToTabs.Core.Providers;
 public sealed class ClaudeCodeProvider : IAgentProvider
 {
     public ProviderId Id => ProviderId.ClaudeCode;
-    public string DisplayName => "Claude Code";
-    public string AgentName => "Claude";
-
-    public ProviderCapabilities Capabilities { get; } = new()
-    {
-        PromptSuggestions = true, SlashCommandsList = true, ModelList = true, SessionScopedAllow = true, AskUserQuestion = true,
-        StatusLine = true, InstructionsEvidence = true, ExactFileAttribution = true, ProjectModeEnforced = true, Revise = true,
-        Images = true, UsageWindows = true, Resume = true, ExternalDiscovery = true, Turbo = true,
-    };
+    public string DisplayName => ProviderCatalog.ClaudeCode.DisplayName;
+    public string AgentName => ProviderCatalog.ClaudeCode.AgentName;
+    public ProviderCapabilities Capabilities => ProviderCatalog.ClaudeCode.Capabilities;
 
     public IReadOnlyList<string> SanitizedVariables => LaunchBuilder.SanitizedVariables;
 

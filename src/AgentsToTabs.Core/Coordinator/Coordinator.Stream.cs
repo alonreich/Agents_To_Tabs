@@ -85,6 +85,8 @@ public sealed partial class Coordinator
         JsonObject response;
         lock (_gate)
         {
+            if (rememberForSession && Missions.TryGetValue(missionId, out var asked) && CapabilityProblem(asked, c => c.SessionScopedAllow, "Allow for this session") is { } noSession)
+                return OpResult.Fail(noSession);
             run = RunFor(missionId);
             if (run is null) return OpResult.Fail("Claude is not running.");
             if (run.Worker is not IStructuredSession) return OpResult.Fail("This session cannot be answered here.");
@@ -250,6 +252,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
+            if (CapabilityProblem(m, c => c.ModelList, "Choosing a model") is { } noModel) return OpResult.Fail(noModel);
             model = string.IsNullOrWhiteSpace(model) || model == "default" ? null : model.Trim();
             if (model is not null && (model.Length > 100 || !System.Text.RegularExpressions.Regex.IsMatch(model, @"^[A-Za-z0-9._\[\]:-]+$"))) return OpResult.Fail("That is not a model name.");
             m.Model = model;

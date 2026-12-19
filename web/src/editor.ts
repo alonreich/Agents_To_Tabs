@@ -280,6 +280,16 @@ export class PromptEditor {
     finally { this.recalling = false; }
   }
 
+  private reviseAllowed = true;
+  private imagesAllowed = true;
+
+  applyCaps(caps: { revise: boolean; images: boolean }) {
+    this.reviseAllowed = caps.revise;
+    this.imagesAllowed = caps.images;
+    this.reviseBtn.style.display = caps.revise ? "" : "none";
+    this.attach.style.display = caps.images ? "" : "none";
+  }
+
   setSuggestion(text: string | null) {
     const clean = (text ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
     const show = clean && this.view.state.doc.length === 0 && !this.mirror ? clean : null;
@@ -513,6 +523,7 @@ export class PromptEditor {
   }
 
   private async addImage(name: string, read: () => Promise<string>, optional = false) {
+    if (!this.imagesAllowed) { this.host.toast("Images cannot be attached in this session.", "warn"); return true; }
     if (this.mirror || !this.draft || this.sending) { this.host.toast("Wait for an editable draft before attaching images.", "warn"); return true; }
     const images = this.images;
     if (images.length >= 8) { this.host.toast("At most 8 images per message.", "warn"); return true; }
@@ -886,6 +897,7 @@ export class PromptEditor {
   }
   revise() {
     const text = this.view.state.doc.toString();
+    if (!this.reviseAllowed) { this.host.toast("Revise with AI is not available in this session.", "warn"); return; }
     if (!text.trim()) { this.host.toast("Write your message first, then revise it.", "warn"); return; }
     if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "warn"); return; }
     openRevise({
@@ -904,7 +916,7 @@ export class PromptEditor {
       const issue = pos == null ? null : issueAt(this.view, pos);
       if (issue) entries.push(...issueMenuEntries(this.view, issue), "sep");
     }
-    if (this.view.state.doc.toString().trim() && !this.mirror) entries.push({ label: "Revise with AI", icon: "sparkle", detail: "fix wording, ask, improve", key: "Ctrl+Shift+A", onClick: () => this.revise() }, "sep");
+    if (this.view.state.doc.toString().trim() && !this.mirror && this.reviseAllowed) entries.push({ label: "Revise with AI", icon: "sparkle", detail: "fix wording, ask, improve", key: "Ctrl+Shift+A", onClick: () => this.revise() }, "sep");
     return entries;
   }
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }

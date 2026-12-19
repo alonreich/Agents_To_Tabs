@@ -1,6 +1,7 @@
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Storage;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -383,14 +384,16 @@ public sealed partial class Coordinator
         var claim = ClaimProject(folder, accountId);
         if (!claim.Ok) return new(false, claim.Message, claim.ProjectId);
         string missionId;
+        ProviderId provider;
         lock (_gate)
         {
             var acc = Accounts[accountId];
+            provider = acc.Provider;
             var chosen = mode ?? Settings.DefaultMode;
             if (chosen == PermissionMode.Turbo && !Settings.TurboRiskAccepted) chosen = PermissionMode.Project;
             var m = new Mission
             {
-                AccountId = accountId, ProjectId = claim.ProjectId!, Priority = priority,
+                AccountId = accountId, Provider = acc.Provider, ProjectId = claim.ProjectId!, Priority = priority,
                 Mode = chosen, TurboLaunchApproved = chosen == PermissionMode.Turbo, Title = string.IsNullOrWhiteSpace(title) ? TitleDeriver.Neutral : title.Trim(),
                 TitleManual = !string.IsNullOrWhiteSpace(title),
             };
@@ -404,7 +407,7 @@ public sealed partial class Coordinator
         }
         var started = start ? StartRun(missionId, resume: false) : null;
         Changed();
-        return OpResult.Success(missionId, started is { Ok: false } ? $"The tab is open, but Claude Code did not start: {started.Message}" : claim.Message);
+        return OpResult.Success(missionId, started is { Ok: false } ? $"The tab is open, but {ProviderName(provider)} did not start: {started.Message}" : claim.Message);
     }
 
     public OpResult OpenMission(string missionId, bool mirror = false, bool startIfStopped = true)

@@ -1,6 +1,6 @@
 # Providers: Claude Code today, OpenAI Codex planned
 
-Status: **Phase 1 done** (provider layer, Claude only, no visible change; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). The app runs only Claude Code. This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
+Status: **Phase 2 done** (provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Claude only, no visible change; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). The app runs only Claude Code. This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
 
 ## Facts checked locally (2026-12-19)
 

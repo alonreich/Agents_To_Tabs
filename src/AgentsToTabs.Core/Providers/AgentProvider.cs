@@ -49,6 +49,8 @@ public static class AgentProviders
 
     public static IReadOnlyList<IAgentProvider> All { get; } = [ClaudeCode];
 
+    public static IAgentProvider? TryFor(ProviderId id) => All.FirstOrDefault(p => p.Id == id);
+
     public static IAgentProvider For(ProviderId id) =>
-        All.FirstOrDefault(p => p.Id == id) ?? throw new NotSupportedException($"The {id} provider is not available in this version.");
+        TryFor(id) ?? throw new NotSupportedException($"{ProviderCatalog.Info(id).DisplayName} sessions cannot run in this version yet.");
 }

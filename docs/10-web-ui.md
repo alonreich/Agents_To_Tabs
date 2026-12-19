@@ -113,6 +113,9 @@ Project access offers temporary tool access and keeps unfinished entries during 
 
 ## Rendering model
 
+Per-provider features follow `tabs[].caps` (`capsOf` in main.ts): without `sessionScopedAllow` the ask card has no *Allow for this session*, without `promptSuggestions` no suggested-message ghost, without `revise`/`images` the composer hides ✨ and 📎 (`PromptEditor.applyCaps`) and refuses them, without `turbo` the mode menu omits Turbo. Claude Code tabs have every capability, so they look as before.
+
+
 The host pushes `{t:"state", data: Snapshot}`. `renderAll()` re-renders header, tabs, banners and the active pane's dynamic parts; conversations and editors are created once per view (`panes` map) and kept alive while hidden. Switching account disposes all panes; finished image attachments are kept per draft id in `keptImages` (editor.ts) and come back when that draft loads again (cleared on send and discard). Every account switch goes through `switchAccount` (main.ts, also `switchHook.run` for dialogs), which shows a *Switching to …* `role=status` veil and sets `aria-busy` on `#app` until the host answers. Adding an account while one is active never switches; the toast offers *Switch to …* (`switchHook.offer`).
 
 See [BRIDGE](BRIDGE.md) for host messages, account scope and window permissions.

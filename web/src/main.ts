@@ -655,7 +655,9 @@ function ensurePane(t: any): Pane {
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
-  term.onSuggestion = (text) => editor.setSuggestion(text);
+  term.onSuggestion = (text) => editor.setSuggestion(capsOf(t.viewId).promptSuggestions === false ? null : text);
+  term.allowSessionRule = () => capsOf(t.viewId).sessionScopedAllow !== false;
+  editor.applyCaps({ revise: capsOf(t.viewId).revise !== false, images: capsOf(t.viewId).images !== false });
   term.onReply = (text) => { if (t.viewId === activeViewId) announce(text ? `Claude replied: ${text}` : "Claude finished."); };
   term.onAccounts = () => { const a = S.accounts.find((x: any) => x.id === S.activeAccountId); if (a) openSignIn(a, toast); else openSettings(S, toast, "Accounts"); };
   const title = h("div", { class: "titlerow" });
@@ -922,13 +924,17 @@ async function toggleLive(t: any) {
 
 function modeChoices(t: any): MenuEntry[] {
   const isDefault = S.settings?.defaultMode === t.mode;
-  return [...PERMISSION_MODES.map((x) => ({
+  return [...PERMISSION_MODES.filter((x) => x !== "Turbo" || capsOf(t.viewId).turbo !== false).map((x) => ({
     label: x, detail: MODE_TIPS[x], checked: x === t.mode,
     onClick: () => setMode(t, x),
   })), "sep", {
     label: isDefault ? `${t.mode} is the default for new sessions` : `Make ${t.mode} the default`, detail: isDefault ? "change it in Settings › General" : "new sessions start in this mode",
     onClick: () => { if (!isDefault) void makeDefaultMode(t.mode); },
   }];
+}
+
+function capsOf(viewId: string): Record<string, boolean | undefined> {
+  return S.tabs?.find((x: any) => x.viewId === viewId)?.caps ?? {};
 }
 
 async function makeDefaultMode(mode: string) {
@@ -1207,6 +1213,7 @@ function toggleChangesPeek(p: Pane, t: any) {
 }
 
 function renderTitle(p: Pane, t: any) {
+  p.editor.applyCaps({ revise: capsOf(t.viewId).revise !== false, images: capsOf(t.viewId).images !== false });
   if (!(noteEdit && noteEdit.viewId === p.viewId && p.title.contains(noteEdit.el))) renderTitleRow(p, t);
   renderHolds(p, t);
 }
