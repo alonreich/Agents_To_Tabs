@@ -250,7 +250,7 @@ public sealed class Bridge : IDisposable
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "session.undoDelete", "risk.accept", "updates.check", "updates.skip", "updates.dismiss", "updates.install", "updates.setAuto", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed", "spelling.import", "spelling.export"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "session.undoDelete", "risk.accept", "updates.check", "updates.skip", "updates.dismiss", "updates.install", "updates.setAuto", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed", "spelling.import", "spelling.export", "spelling.clear"];
 
     private string? Guard(string name, JsonElement a)
     {
@@ -591,18 +591,25 @@ public sealed class Bridge : IDisposable
                 var trial = Json.Clone(_c.Settings);
                 try { ApplyPatch(trial, patch); }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or NotSupportedException) { return OpResult.Fail("That setting cannot be changed here."); }
-                if (!Coordinator.ValidPreferences(trial)) return OpResult.Fail("Check the allowed values and folder names.");
+                if (Coordinator.PreferenceProblem(trial) is { } problem) return OpResult.Fail(problem);
                 if (trial.RetentionHours < _c.Settings.RetentionHours && !ConfirmNative("Shorten history", $"Cleanup permanently removes versions older than {trial.RetentionHours} hours. Continue?")) return OpResult.Cancelled("History length unchanged.");
                 if (trial.DefaultMode == PermissionMode.Turbo && _c.Settings.DefaultMode != PermissionMode.Turbo && !_c.Settings.TurboRiskAccepted)
                     return new OpResult(false, "Accept the Turbo risks first.", null, new { needsWaiver = true });
                 _c.UpdateSettings(s => ApplyPatch(s, patch));
                 return OpResult.Success();
+            case "spelling.clear":
+                {
+                    var words = _c.Settings.SpellingWords.Count; var ignored = _c.Settings.IgnoredIssues.Count;
+                    if (words + ignored == 0) return OpResult.Success(message: "Nothing to clear.");
+                    if (!ConfirmNative("Clear dictionary", $"Remove {words} word(s) from your dictionary and show {ignored} ignored item(s) again? This cannot be undone. Export words first to keep a copy.")) return OpResult.Cancelled("Nothing was cleared.");
+                    return _c.ClearSpellingLists();
+                }
             case "settings.reset":
                 if (!Coordinator.Editable(S(a, "name")) || HostOnlySettings.Contains(S(a, "name"))) return OpResult.Fail("That setting cannot be changed here.");
                 if (S(a, "name").Equals("excludePatterns", StringComparison.OrdinalIgnoreCase) && !ConfirmNative("Reset exclusions", "Replace the list with the default folders? Custom folders may be recorded again.")) return OpResult.Cancelled("Folder list unchanged.");
                 return OpResult.Success(data: _c.ResetSetting(S(a, "name")));
             case "settings.resetAll":
-                if (!ConfirmNative("Reset all settings", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, and Windows startup and recovery choices.")) return OpResult.Cancelled("Nothing was changed.");
+                if (!ConfirmNative("Reset all settings", "Agents To Tabs will put every setting back to its default.\n\nKept: accounts, tabs, drafts, history, the chosen Claude Code and Notepad++, your dictionary and ignored spelling items, and Windows startup and recovery choices.")) return OpResult.Cancelled("Nothing was changed.");
                 _c.ResetAllSettings();
                 return OpResult.Success(message: "All settings are back to their defaults.");
             case "settings.export":

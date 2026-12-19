@@ -23,6 +23,52 @@ public sealed class SpellingAndReviseTests
     }
 
     [Fact]
+    public void SpellingResetsKeepTheUsersWords()
+    {
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.SpellingWords = ["Zorblax"]; s.IgnoredIssues = ["Rule\u0001x"]; s.DisabledGrammarRules = ["LongSentences"]; s.AutoCorrect = false; s.GrammarCheck = false; });
+        Assert.True(f.C.ResetGroup(Coordinator.SpellingSection).Ok);
+        Assert.Equal(["Zorblax"], f.C.Settings.SpellingWords);
+        Assert.Equal(["Rule\u0001x"], f.C.Settings.IgnoredIssues);
+        Assert.Empty(f.C.Settings.DisabledGrammarRules);
+        Assert.True(f.C.Settings.AutoCorrect && f.C.Settings.GrammarCheck);
+        Assert.Contains("dictionary and ignored items stay", Coordinator.ResetGroupPrompt(Coordinator.SpellingSection));
+        f.C.UpdateSettings(s => s.Theme = "dark");
+        f.C.ResetAllSettings();
+        Assert.Equal("system", f.C.Settings.Theme);
+        Assert.Equal(["Zorblax"], f.C.Settings.SpellingWords);
+        Assert.Equal(["Rule\u0001x"], f.C.Settings.IgnoredIssues);
+        Assert.True(f.C.ClearSpellingLists().Ok);
+        Assert.Empty(f.C.Settings.SpellingWords);
+        Assert.Empty(f.C.Settings.IgnoredIssues);
+    }
+
+    [Fact]
+    public void SaveErrorsSayWhatIsWrong()
+    {
+        Assert.Null(Coordinator.PreferenceProblem(new AppSettings()));
+        Assert.Contains("dictionary is full", Coordinator.PreferenceProblem(new AppSettings { SpellingWords = Enumerable.Range(0, Coordinator.MaxSpellingWords + 1).Select(i => "w" + i).ToList() }));
+        Assert.Contains("up to 64 letters", Coordinator.PreferenceProblem(new AppSettings { SpellingWords = [new string('a', 65)] }));
+        Assert.Contains("without spaces", Coordinator.PreferenceProblem(new AppSettings { SpellingWords = ["two words"] }));
+        Assert.Contains("already in your dictionary", Coordinator.PreferenceProblem(new AppSettings { SpellingWords = ["a", "a"] }));
+        Assert.Contains("Check spelling and grammar", Coordinator.PreferenceProblem(new AppSettings { DisabledGrammarRules = [Coordinator.SpellCheckRule] }));
+        Assert.Contains("folder names", Coordinator.PreferenceProblem(new AppSettings { ExcludePatterns = ["a*b"] }));
+        Assert.Equal("Check the allowed values.", Coordinator.PreferenceProblem(new AppSettings { Theme = "pink" }));
+    }
+
+    [Fact]
+    public void SpellingSwitchBelongsToTheSpellingSection()
+    {
+        Assert.Contains("Reset Spelling", Coordinator.ResetGroupPrompt("Spelling"));
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => { s.GrammarCheck = false; s.Theme = "dark"; });
+        f.C.ResetGroup(Coordinator.LookSection);
+        Assert.False(f.C.Settings.GrammarCheck);
+        f.C.ResetGroup(Coordinator.SpellingSection);
+        Assert.True(f.C.Settings.GrammarCheck);
+    }
+
+    [Fact]
     public void ProjectNamesBecomeKnownWords()
     {
         var words = Coordinator.WordsFromNames(["OrderService.cs", "user-profile_view.tsx", "README.md", "a.b", "src"]).ToList();

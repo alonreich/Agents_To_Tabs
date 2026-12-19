@@ -80,7 +80,8 @@ test("auto-correct fixes known typos, keeps casing and respects the dictionary",
 });
 
 test("rule names read as plain words and signatures ignore case", () => {
-  assert.equal(assist.ruleLabel("SentenceCapitalization"), "Sentence Capitalization");
+  assert.equal(assist.ruleLabel("SentenceCapitalization"), "Capital letter at the start of a sentence");
+  assert.equal(assist.ruleLabel("SomeOtherRule"), "Some Other Rule");
   assert.equal(assist.issueSignature("Rule", " Foo "), assist.issueSignature("Rule", "foo"));
 });
 
@@ -110,5 +111,10 @@ test("dictionary words, project words, ignored issues and turned-off rules hide 
   assert.equal(rules.find((r) => r.name === grammar.rule)?.on, false);
   assist.setSpelling({ disabledRules: [] });
   assert.ok((await assist.findIssues(text)).some((i) => i.rule === grammar.rule));
+  assert.ok(!rules.some((r) => r.name === assist.SPELL_RULE), "spelling is not offered as a rule");
+  assert.ok(rules.some((r) => assist.COMMON_RULES[r.name]), "common rules exist in the engine");
+  assist.setSpelling({ disabledRules: [assist.SPELL_RULE] });
+  assert.ok(words(await assist.findIssues(text)).includes("Zorblax"), "a stored SpellCheck entry never turns spelling off");
+  assist.setSpelling({ disabledRules: [] });
   assert.ok(!(await assist.findIssues("Run `npm tset` in src/foo_bar.ts now.")).some((i) => i.kind === "spell"));
 });

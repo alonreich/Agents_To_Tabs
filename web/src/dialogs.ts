@@ -1,4 +1,4 @@
-import { setPhrases, grammarRules, ruleLabel } from "./assist";
+import { setPhrases, grammarRules, ruleLabel, retryGrammar, COMMON_RULES } from "./assist";
 import { call, on } from "./bridge";
 import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural, changePreview } from "./dom";
 import { modal } from "./editor";
@@ -638,6 +638,7 @@ let lastSettingsSection = "";
 let settingsWindow: { dialog: HTMLElement; navigate: (section?: string) => void } | undefined;
 const LOOK = "Look and typing", TOOLS = "Updates and tools", SPELL = "Spelling";
 const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage", Appearance: LOOK, Components: TOOLS };
+const MODE_CHOICES: Record<string, string> = { Project: "Edit this project (Project)", Restricted: "Ask before each action (Restricted)", Turbo: "Do anything, no prompts (Turbo)" };
 export const START_SPEEDS: [string, string, number, number][] = [["gentle", "Gentle (one at a time)", 5, 1], ["normal", "Normal", 3, 3], ["fast", "Fast", 0, 6]];
 export const LAUNCH_CHOICES: [string, string, boolean, boolean][] = [["empty", "Start empty", false, false], ["tabs", "Reopen my tabs", true, false], ["send", "Reopen tabs and continue", true, true]];
 
@@ -699,6 +700,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     if (!result.ok) startup.append(h("span", { class: "warn-text" }, result.error), h("button", { onclick: registration }, "Retry"));
   };
   let current = "General";
+  let ruleQuery = "";
   let seq = 0;
   let idn = 0;
   const nid = (p: string) => `set-${p}-${++idn}`;
@@ -851,7 +853,8 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     const cur = opts.current ?? String(s[name] ?? S.settingsDefaults?.[name] ?? (name === "defaultMode" ? "Project" : ""));
     const list = values.slice();
     if (opts.extra && cur && !list.some(([v]) => v.toLowerCase() === cur.toLowerCase())) list.push([cur, opts.extra(cur)]);
-    const sel = h("select", { id: iid, "aria-describedby": hid, disabled: opts.disabled, dataset: { setting: name, keys: (opts.keys ?? []).join(" ") || undefined } },
+    const scope = name === "weeklyThreshold" ? "Weekly limit · " : name === "fiveHourThreshold" ? "5-hour limit · " : "";
+    const sel = h("select", { id: iid, "aria-label": scope ? scope + label : undefined, "aria-describedby": hid, disabled: opts.disabled, dataset: { setting: name, keys: (opts.keys ?? []).join(" ") || undefined } },
       ...list.map(([v, t]) => h("option", { value: v, selected: cur.toLowerCase() === v.toLowerCase() }, t))) as HTMLSelectElement;
     let prev = sel.value;
     sel.addEventListener("change", async () => {
@@ -900,14 +903,14 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       };
       const startsWithWindows = !!s.startWithWindows && !s.neverStartAutomatically;
       return [
-        select("defaultMode", "Default permission mode", PERMISSION_MODES.map((m) => [m, m] as [string, string]), {
+        select("defaultMode", "New sessions can", PERMISSION_MODES.map((m) => [m, MODE_CHOICES[m] ?? m] as [string, string]), {
           help: "New sessions use this choice. Existing sessions keep their permissions. Project uses rules, not a Windows sandbox. Restricted asks before actions. Turbo skips permission prompts.",
           onPick: (v) => v !== "Turbo" || turboWaiver(S),
         }),
         h("div", { class: String(s.defaultMode).toLowerCase() === "turbo" ? "banner error" : "muted small" }, ({ turbo: "Turbo skips permission checks for new sessions.", restricted: "New sessions ask before actions.", project: "New sessions can edit files in the project folder." } as Record<string,string>)[String(s.defaultMode ?? "project").toLowerCase()]),
         check("simpleMode", "Show full details", "Off: a calm, clean view. On: also show emails, full folder paths, model, counts, context use, Live changes and extra buttons. Claude's replies are always shown in full.", { checked: s.simpleMode === false, patch: on => ({ simpleMode: !on }), onChange: () => rerender('[data-setting="simpleMode"]') }),
         check("windowsNotifications", "Windows notifications", "When the app is not in front, show a Windows notification when a session needs you or finishes. Permission requests can be allowed once or denied from the notification."),
-        select("noteKind", "Default note type", [["audio", "Voice memo"], ["text", "Text note"]], {
+        select("noteKind", "Note button records", [["audio", "Voice memo"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line. Existing notes stay unchanged.",
         }),
         select("idleNavigateSeconds", "Jump to a session when it resumes", [["0", "Never"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
@@ -943,14 +946,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     },
     Usage: () => {
       const off = !s.usageDecisionsEnabled;
+      const hintUseless = !off && Number(s.fiveHourThreshold) <= 90 && Number(s.weeklyThreshold) <= 90;
+      const pct = (v: string) => v + "%";
+      const steps = (extra: string[] = []) => ["80", "85", "90", "95", "98", "99", ...extra].map((v) => [v, pct(v)] as [string, string]);
       return [
         check("usageDecisionsEnabled", "Pause near usage limits", "Sessions pause before their next step and the app asks whether to continue, wait or hand over.", { onChange: () => rerender('[data-setting="usageDecisionsEnabled"]') }),
-        check("earlyHint90", "Warn me at 90%", "Warn at 90% before a higher pause limit. With pauses off, warn until the allowance runs out. Hard limits still apply."),
+        check("earlyHint90", "Warn me at 90%", hintUseless ? "Your pause limits are already at or below 90%, so the pause comes first." : "Warn at 90% before a higher pause limit. With pauses off, warn until the allowance runs out. Hard limits still apply.", { disabled: hintUseless }),
         h("h4", { class: "settings-group" }, "5-hour limit"),
-        num("fiveHourThreshold", "Pause at", { min: 50, max: 99, unit: "%", disabled: off, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
+        select("fiveHourThreshold", "Pause at", steps(), { numeric: true, extra: pct, disabled: off, rerender: true, help: "When this much of your 5-hour allowance is used, sessions pause and the app asks what to do." }),
         select("fiveHourMinRemainingHours", "Skip if reset is within", [["0", "Always pause"], ["0.5", "30 min"], ["1", "1 h"], ["2", "2 h"], ["3", "3 h"], ["5", "5 h"]], { numeric: true, extra: (v) => `${v} h`, disabled: off, help: "No pause if the 5-hour window resets within this time." }),
         h("h4", { class: "settings-group" }, "Weekly limit"),
-        num("weeklyThreshold", "Pause at", { min: 50, max: 99.5, step: 0.5, unit: "%", disabled: off, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
+        select("weeklyThreshold", "Pause at", steps(["99.5"]), { numeric: true, extra: pct, disabled: off, rerender: true, help: "When this much of your weekly allowance is used, sessions pause and the app asks what to do." }),
         h("p", { class: "muted small" }, "Readings come from Claude Code itself. Subscription percentages appear after the first reply in a session."),
       ];
     },
@@ -964,7 +970,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       h("div", { class: "muted small" }, s.ctrlEnterToSend ? "Enter starts a new line." : "Shift+Enter starts a new line."),
       check("wordWrap", "Wrap long lines", "Show long messages on several lines so you can read them without scrolling sideways. The message itself stays unchanged."),
       num("editorFontSize", "Text size", { min: 10, max: 28, unit: "px", help: "Change the text size in the message box. The default is 14 pixels. This does not change the text sent to Claude." }),
-      check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Right-click an underline, press Tab on a single fix, or Ctrl+. for choices. F8 jumps to the next one. Runs on this PC; nothing is sent anywhere. Dictionary and rules are in Spelling."),
+      h("div", { class: "row muted small" }, "Spelling, grammar and typo options are in ", h("button", { class: "link", dataset: { fk: "goto-spelling" }, onclick: () => { search.value = ""; void show(SPELL); } }, "Spelling"), "."),
       check("learnPhrases", "Suggest my repeated sentences", "After you send the same sentence twice, typing its first two words shows the rest in gray. Press Tab or → to accept it. Learned only from your sent messages and kept encrypted on this PC."),
       h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, title: "Delete every sentence the app learned from your messages. Suggestions start over from nothing.", onclick: async () => {
         const r = await call<any>("phrases.forget");
@@ -973,19 +979,42 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         if (r.ok) setPhrases([]);
       } }, "Forget learned sentences…")),
     ],
-    [SPELL]: async () => {
+    [SPELL]: () => {
       const words: string[] = [...(s.spellingWords ?? [])];
       const ignored: string[] = [...(s.ignoredIssues ?? [])];
       const off: string[] = [...(s.disabledGrammarRules ?? [])];
+      const checking = s.grammarCheck !== false;
       const chips = h("div", { class: "chips spelling-words", "aria-label": "Words in your dictionary" });
+      const wordCount = h("span", { class: "muted small", role: "status", dataset: { fk: "word-count" } });
+      const wordFilter = h("input", { type: "search", "aria-label": "Find a word in your dictionary", placeholder: "Find a word" }) as HTMLInputElement;
+      const exportBtn = h("button", { dataset: { fk: "words-export" }, title: "Save your dictionary as a text file, one word per line.", disabled: !words.length, onclick: async () => {
+        const r = await call<any>("spelling.export");
+        if (!r.ok && r.data?.cancelled) return;
+        toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "failure");
+      } }, "Export words…") as HTMLButtonElement;
+      const clearBtn = h("button", { class: "link danger-text", dataset: { fk: "words-clear" }, title: "Remove every word from your dictionary and show ignored items again. Export first to keep a copy.", disabled: !words.length && !ignored.length, onclick: async () => {
+        const r = await call<any>("spelling.clear");
+        if (!r.ok && r.data?.cancelled) return;
+        toast(r.ok ? r.message ?? "Cleared" : r.error ?? "Nothing was cleared.", r.ok ? "success" : "failure");
+        if (r.ok) await refresh();
+      } }, "Clear dictionary…") as HTMLButtonElement;
       const drawWords = () => {
         clear(chips);
-        if (!words.length) chips.append(h("span", { class: "muted small" }, "No words yet. Right-click an underlined word and choose Add to dictionary."));
-        for (const w of [...words].sort((a, b) => a.localeCompare(b))) chips.append(h("button", { class: "chip", "aria-label": "Remove " + w + " from dictionary", onclick: async () => {
+        exportBtn.disabled = !words.length;
+        clearBtn.disabled = !words.length && !ignored.length;
+        wordCount.textContent = words.length === 1 ? "1 word" : words.length + " words";
+        wordFilter.hidden = words.length < 20;
+        if (!words.length) { chips.append(h("span", { class: "muted small" }, "No words yet. Right-click an underlined word and choose Add to dictionary.")); return; }
+        const q = wordFilter.value.trim().toLowerCase();
+        const match = [...words].sort((x, y) => x.localeCompare(y)).filter((w) => !q || w.toLowerCase().includes(q));
+        for (const w of match.slice(0, 200)) chips.append(h("button", { class: "chip", "aria-label": "Remove " + w + " from dictionary", onclick: async () => {
           const next = words.filter((x) => x !== w);
           if (await patch({ spellingWords: next })) { words.splice(0, words.length, ...next); drawWords(); }
         } }, w + " ×"));
+        if (!match.length) chips.append(h("span", { class: "muted small" }, "No word matches."));
+        if (match.length > 200) chips.append(h("span", { class: "muted small" }, "+" + (match.length - 200) + " more. Type to find a word."));
       };
+      wordFilter.addEventListener("input", drawWords);
       const entry = h("input", { type: "text", "aria-label": "Word to add", placeholder: "Add a word", maxlength: 64 }) as HTMLInputElement;
       const addWord = async () => {
         const w = entry.value.trim();
@@ -1000,6 +1029,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       const ignoredList = h("ul", { class: "ignored-list", "aria-label": "Ignored everywhere" });
       const drawIgnored = () => {
         clear(ignoredList);
+        clearBtn.disabled = !words.length && !ignored.length;
         if (!ignored.length) ignoredList.append(h("li", { class: "muted small" }, "Nothing is ignored everywhere."));
         for (const sig of ignored) {
           const [rule, text] = sig.split("\u0001");
@@ -1010,36 +1040,53 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         }
       };
       drawIgnored();
-      const rules = await grammarRules().catch(() => []);
-      const filter = h("input", { type: "search", "aria-label": "Find a grammar rule", placeholder: "Find a rule" }) as HTMLInputElement;
-      const ruleList = h("div", { class: "rule-list" });
+      const filter = h("input", { type: "search", "aria-label": "Find a grammar rule", placeholder: "Find a rule", value: ruleQuery }) as HTMLInputElement;
+      ruleQuery = "";
+      const ruleList = h("div", { class: "rule-list", "aria-busy": "true" }, h("p", { class: "muted small" }, checking ? "Loading rules…" : "Turn on Check spelling and grammar to see the rules."));
+      let rules: { name: string; description: string }[] = [];
+      const ruleRow = (r: { name: string; description: string }) => {
+        const id = nid("rule");
+        return h("div", { class: "row check rule" },
+          h("input", { type: "checkbox", id, checked: !off.includes(r.name), dataset: { rule: r.name }, onchange: async (e: any) => {
+            const on = e.target.checked;
+            const next = on ? off.filter((x) => x !== r.name) : [...off, r.name];
+            e.target.disabled = true;
+            const ok = await patch({ disabledGrammarRules: next });
+            e.target.disabled = false;
+            if (!ok) { e.target.checked = !on; return; }
+            off.splice(0, off.length, ...next);
+          } }),
+          h("div", null, h("label", { for: id }, ruleLabel(r.name)), h("div", { class: "muted small" }, r.description.replace(/<[^>]*>/g, "").slice(0, 240))));
+      };
       const drawRules = () => {
         clear(ruleList);
+        ruleList.removeAttribute("aria-busy");
         const q = filter.value.trim().toLowerCase();
         const shown = rules.filter((r) => !q || r.name.toLowerCase().includes(q) || ruleLabel(r.name).toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
-        if (!rules.length) ruleList.append(h("p", { class: "muted small" }, "The grammar checker is not loaded yet. Turn on Check spelling and grammar, type in a message box, then come back."));
-        for (const r of shown.slice(0, 300)) {
-          const id = nid("rule");
-          ruleList.append(h("div", { class: "row check rule" },
-            h("input", { type: "checkbox", id, checked: !off.includes(r.name), dataset: { rule: r.name }, onchange: async (e: any) => {
-              const on = e.target.checked;
-              const next = on ? off.filter((x) => x !== r.name) : [...off, r.name];
-              e.target.disabled = true;
-              const ok = await patch({ disabledGrammarRules: next });
-              e.target.disabled = false;
-              if (!ok) { e.target.checked = !on; return; }
-              off.splice(0, off.length, ...next);
-            } }),
-            h("div", null, h("label", { for: id }, ruleLabel(r.name)), h("div", { class: "muted small" }, r.description.replace(/<[^>]*>/g, "").slice(0, 240)))));
-        }
+        const common = shown.filter((r) => COMMON_RULES[r.name]);
+        const rest = shown.filter((r) => !COMMON_RULES[r.name]);
+        if (!shown.length) ruleList.append(h("p", { class: "muted small" }, "No rule matches."));
+        if (q) { for (const r of shown.slice(0, 300)) ruleList.append(ruleRow(r)); return; }
+        for (const r of common) ruleList.append(ruleRow(r));
+        if (rest.length) ruleList.append(h("details", { class: "all-rules" }, h("summary", null, "Show all rules (" + rest.length + ")"), ...rest.slice(0, 300).map(ruleRow)));
+      };
+      const loadRules = async () => {
+        clear(ruleList).append(h("p", { class: "muted small" }, "Loading rules…"));
+        ruleList.setAttribute("aria-busy", "true");
+        rules = await grammarRules().catch(() => []);
+        if (!ruleList.isConnected && !pane.contains(ruleList)) return;
+        if (rules.length) { drawRules(); return; }
+        clear(ruleList).append(h("p", { class: "warn-text small", role: "alert" }, "The grammar checker could not start. ", h("button", { class: "link", onclick: () => { retryGrammar(); void loadRules(); } }, "Retry")));
+        ruleList.removeAttribute("aria-busy");
       };
       filter.addEventListener("input", drawRules);
-      drawRules();
-      return [
-        check("autoCorrect", "Fix common typos as I type", "Corrects obvious slips like “teh” → “the” when you type a space or punctuation. Ctrl+Z undoes a correction. Words in your dictionary and code are never changed."),
+      if (checking) void loadRules();
+      const body = h("div", { class: "spelling-body" + (checking ? "" : " is-disabled"), inert: !checking },
+        check("autoCorrect", "Fix common typos as I type", "Corrects obvious slips like “teh” → “the” when you type a space or punctuation. Ctrl+Z undoes a correction. Words in your dictionary and code are never changed.", { disabled: !checking }),
         h("h4", { class: "settings-group" }, "My dictionary"),
         h("p", { class: "muted small" }, "Words here are never underlined. File and folder names from the open project are known automatically."),
-        h("div", { class: "row" }, entry, h("button", { onclick: () => void addWord() }, "Add")),
+        h("div", { class: "row" }, entry, h("button", { onclick: () => void addWord() }, "Add"), h("span", { class: "grow" }), wordCount),
+        wordFilter,
         chips,
         h("div", { class: "actions start" },
           h("button", { dataset: { fk: "words-import" }, title: "Add words from a text file, one per line.", onclick: async () => {
@@ -1048,17 +1095,17 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
             toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure");
             if (r.ok) await refresh();
           } }, "Import words…"),
-          h("button", { dataset: { fk: "words-export" }, title: "Save your dictionary as a text file, one word per line.", disabled: !words.length, onclick: async () => {
-            const r = await call<any>("spelling.export");
-            if (!r.ok && r.data?.cancelled) return;
-            toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "failure");
-          } }, "Export words…")),
+          exportBtn, clearBtn),
         h("h4", { class: "settings-group" }, "Ignored everywhere"),
         ignoredList,
         h("h4", { class: "settings-group" }, "Grammar rules"),
-        h("p", { class: "muted small" }, "Turn off rules that get in your way. Spelling stays on."),
+        h("p", { class: "muted small" }, "Turn off rules that get in your way. Common ones are first. Spelling itself is turned off with the switch above."),
         filter,
-        ruleList,
+        ruleList);
+      return [
+        check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Right-click an underline, press Tab on a single fix, or Ctrl+. for choices. F8 jumps to the next one. Runs on this PC; nothing is sent anywhere.", { checked: checking, onChange: () => rerender('[data-setting="grammarCheck"]') }),
+        ...(checking ? [] : [h("p", { class: "muted small", role: "note" }, "Turn on Check spelling and grammar to use these.")]),
+        body,
       ];
     },
     Storage: async () => {
@@ -1395,7 +1442,14 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     for (const k of Object.keys(sections)) {
       const items: Element[] = [];
       let group = "", subgroup = "";
-      for (const n of (await sections[k]()).filter(Boolean) as Element[]) {
+      const flat = ((await sections[k]()).filter(Boolean) as Element[]).flatMap((n) => n.classList?.contains("spelling-body") ? [...n.children] : [n]);
+      for (const n of flat) {
+        if (n.matches?.("input[type=search]")) continue;
+        if (n.classList?.contains("rule-list")) {
+          const hits = (await grammarRules().catch(() => [])).filter((r) => r.name.toLowerCase().includes(q) || ruleLabel(r.name).toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+          if (hits.length) items.push(h("button", { class: "link", dataset: { fk: "rules-search" }, onclick: () => { ruleQuery = search.value.trim(); search.value = ""; void show(SPELL); } }, hits.length === 1 ? "1 grammar rule matches" : hits.length + " grammar rules match"));
+          continue;
+        }
         if (n.tagName === "H5") { subgroup = n.textContent ?? ""; continue; }
         if (/^H[1-4]$/.test(n.tagName)) { group = n.textContent ?? ""; subgroup = ""; continue; }
         const heading = n instanceof HTMLDetailsElement ? n.querySelector("summary")?.textContent ?? "" : group + " " + subgroup;

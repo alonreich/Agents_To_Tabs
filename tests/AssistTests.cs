@@ -92,13 +92,16 @@ public sealed class AssistTests : IDisposable
     }
 
     [Fact]
-    public void AssistSettingsAreOnByDefaultAndResetWithAppearance()
+    public void AssistSettingsAreOnByDefaultAndResetWithTheirSections()
     {
         Assert.True(new AppSettings().LearnPhrases);
         Assert.True(new AppSettings().GrammarCheck);
         C.UpdateSettings(s => { s.LearnPhrases = false; s.GrammarCheck = false; });
         Assert.True(C.ResetGroup("Appearance").Ok);
-        Assert.True(C.Settings.LearnPhrases && C.Settings.GrammarCheck);
+        Assert.True(C.Settings.LearnPhrases);
+        Assert.False(C.Settings.GrammarCheck);
+        Assert.True(C.ResetGroup("Spelling").Ok);
+        Assert.True(C.Settings.GrammarCheck);
         Assert.True(Coordinator.Editable("GrammarCheck") && Coordinator.Editable("LearnPhrases"));
     }
 }

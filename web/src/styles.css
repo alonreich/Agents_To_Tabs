@@ -653,7 +653,7 @@ button.live-item:focus-visible { outline: 2px solid var(--accent); }
 .settings-main .autosave { margin: 0 0 4px; }
 .settings-pane .setting { margin: 2px 0 8px; }
 .settings-pane .help { margin-top: 2px; max-width: 62ch; }
-.settings-pane select { width: 13em; max-width: 100%; }
+.settings-pane select { width: 19em; max-width: 100%; }
 .settings-pane .unit { min-width: 2.2em; }
 .settings-pane .is-disabled :is(input, select, label, .unit, button:not(.info-btn)) { opacity: .55; }
 .settings-pane .is-disabled .help { color: var(--muted); }
@@ -1039,3 +1039,6 @@ details.tool[hidden] { display: none; }
 .tab.active .t-title { font-size: 13px; }
 .tab:not(.active) .t-title { color: var(--tab-fg); font-weight: 500; }
 .tab.needs:not(.active) { background: color-mix(in srgb, var(--warn) 22%, var(--tab)); }
+.spelling-words { max-height: 180px; overflow: auto; }
+.spelling-body.is-disabled { opacity: .55; }
+.rule-list details.all-rules > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }

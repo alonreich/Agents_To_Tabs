@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Settings clean-up: the spelling switch now sits on the Spelling page and grays out its options when off; resets keep your dictionary (use the new *Clear dictionary…* to empty it); grammar rules load right away with common ones first; clearer save errors; usage limits are simple dropdowns; plainer labels for new-session permissions and the note button.
 - New *Revise with AI* (✨ button, right-click, or Ctrl+Shift+A): fixes your message's wording, asks a few quick questions with ready answers, and gives you a clearer prompt to use or copy. It runs separately and never touches your session.
 - Spelling and grammar got much better: right-click an underline to fix it, *Add to dictionary*, *Ignore everywhere*, Tab for a single fix, F8 to jump between issues, *Fix all spelling*, common typos fixed as you type (Ctrl+Z undoes), and no more underlines on code, paths or project file names. A new Settings › Spelling page manages your words, ignored items and grammar rules.
 - Smoother with big projects: viewing history, searching Sessions, diffs, restores and checkpoints no longer freeze the window or slow down other sessions, very large files no longer use lots of memory, and a stuck custom status line no longer hangs.

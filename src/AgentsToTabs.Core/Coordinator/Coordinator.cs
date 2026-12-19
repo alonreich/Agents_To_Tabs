@@ -512,7 +512,7 @@ public sealed partial class Coordinator : IDisposable
 
     public void ResetAllSettings()
     {
-        var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically), nameof(AppSettings.ResumeAfterWindowsRestart), nameof(AppSettings.StartMinimized)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var keep = MachineSettings.Concat([nameof(AppSettings.StartWithWindows), nameof(AppSettings.NeverStartAutomatically), nameof(AppSettings.ResumeAfterWindowsRestart), nameof(AppSettings.StartMinimized)]).Concat(UserWordLists).ToHashSet(StringComparer.OrdinalIgnoreCase);
         UpdateSettings(s =>
         {
             var defaults = new AppSettings();
@@ -553,8 +553,8 @@ public sealed partial class Coordinator : IDisposable
     private static readonly Dictionary<string, string[]> Groups = new()
     {
         ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy"],
-        [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases", "GrammarCheck"],
-        [SpellingSection] = ["AutoCorrect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
+        [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases"],
+        [SpellingSection] = ["GrammarCheck", "AutoCorrect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
         [ToolsSection] = ["CheckUpdates", "SkippedVersions"]
@@ -579,6 +579,7 @@ public sealed partial class Coordinator : IDisposable
     public static string ResetGroupPrompt(string section) => SectionName(section) switch
     {
         "General" => "Reset General to its defaults? This replaces your choices in this section. Start with Windows, Reopen after Windows restarts and Start minimized stay as they are.",
+        SpellingSection => "Reset Spelling to its defaults? Spelling and grammar checks and typo fixes turn on, and every grammar rule turns back on. Your dictionary and ignored items stay.",
         ToolsSection => "Reset Updates and tools to its defaults? Update checks turn on and skipped versions are shown again. The chosen Claude Code and Notepad++ stay.",
         var name => $"Reset {name} to its defaults? This replaces your choices in this section.",
     };
@@ -589,7 +590,7 @@ public sealed partial class Coordinator : IDisposable
         var defaults = new AppSettings();
         UpdateSettings(s =>
         {
-            foreach (var name in names)
+            foreach (var name in names.Except(UserWordLists))
             {
                 var property = typeof(AppSettings).GetProperty(name)!;
                 property.SetValue(s, property.GetValue(defaults));
@@ -598,21 +599,45 @@ public sealed partial class Coordinator : IDisposable
         return OpResult.Success();
     }
 
+    public static readonly string[] UserWordLists = [nameof(AppSettings.SpellingWords), nameof(AppSettings.IgnoredIssues)];
+    public const string SpellCheckRule = "SpellCheck";
+
+    public OpResult ClearSpellingLists()
+    {
+        UpdateSettings(s => { s.SpellingWords = []; s.IgnoredIssues = []; });
+        return OpResult.Success(message: "Your dictionary and ignored items are cleared.");
+    }
+
     private static readonly HashSet<string> Portable = Groups.Where(g => g.Key != ToolsSection).SelectMany(g => g.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool ValidFolders(List<string>? folders) =>
         folders is { Count: <= 500 } && folders.All(f => !string.IsNullOrWhiteSpace(f) && f.Length <= 255 && f == f.Trim()
             && AgentsToTabs.Core.History.ChangeCapture.NormalizeExclude(f) is { } n && n.Split('/').All(seg => !seg.EndsWith('.') && seg.IndexOfAny(Path.GetInvalidFileNameChars()) < 0));
 
-    public static bool ValidPreferences(AppSettings s) =>
+    public static bool ValidPreferences(AppSettings s) => PreferenceProblem(s) is null;
+
+    public static string? PreferenceProblem(AppSettings s)
+    {
+        if (s.SpellingWords is null || s.SpellingWords.Count > MaxSpellingWords) return $"Your dictionary is full ({MaxSpellingWords} words). Remove some words first.";
+        if (s.SpellingWords.Any(w => w is null || w.Length > MaxWordChars)) return $"Words can be up to {MaxWordChars} letters.";
+        if (s.SpellingWords.Any(w => w is not null && w.Any(char.IsWhiteSpace))) return "Add one word at a time, without spaces.";
+        if (s.SpellingWords.Distinct(StringComparer.Ordinal).Count() != s.SpellingWords.Count) return "That word is already in your dictionary.";
+        if (!ValidWords(s.SpellingWords, MaxSpellingWords, MaxWordChars, true)) return "A word has characters that are not allowed.";
+        if (!ValidWords(s.IgnoredIssues, MaxIgnoredIssues, 300, false)) return $"Up to {MaxIgnoredIssues} items can be ignored everywhere. Show some again first.";
+        if (!ValidWords(s.DisabledGrammarRules, 500, 100, true)) return "That grammar rule list is not valid.";
+        if (s.DisabledGrammarRules.Contains(SpellCheckRule, StringComparer.OrdinalIgnoreCase)) return "Spelling is turned off with Check spelling and grammar, not as a rule.";
+        if (!ValidFolders(s.ExcludePatterns)) return "Check the folder names: use a name or a path inside the project, without wildcards.";
+        return LegacyValid(s) ? null : "Check the allowed values.";
+    }
+
+    private static bool LegacyValid(AppSettings s) =>
         Enum.IsDefined(s.DefaultMode) && s.Theme is "system" or "light" or "dark" or "contrast" &&
         s.NoteKind is "text" or "audio" && ValidFolders(s.ExcludePatterns) &&
         s.RetentionHours is >= 1 and <= 168 && s.StorageBudgetBytes is >= 107374182 and <= 214748364800 &&
         s.StaggerSeconds is >= 0 and <= 60 && s.MaxConcurrentStarts is >= 1 and <= 10 &&
         s.IdleNavigateSeconds is >= 0 and <= 120 && s.EditorFontSize is >= 10 and <= 28 &&
         s.FiveHourThreshold is >= 50 and <= 99 && s.WeeklyThreshold is >= 50 and <= 99.5 &&
-        s.FiveHourMinRemainingHours is >= 0 and <= 5 &&
-        ValidWords(s.SpellingWords, MaxSpellingWords, MaxWordChars, true) && ValidWords(s.IgnoredIssues, MaxIgnoredIssues, 300, false) && ValidWords(s.DisabledGrammarRules, 500, 100, true);
+        s.FiveHourMinRemainingHours is >= 0 and <= 5;
 
     public const int MaxSpellingWords = 5000, MaxWordChars = 64, MaxIgnoredIssues = 2000;
 

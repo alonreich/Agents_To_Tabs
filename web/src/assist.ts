@@ -174,6 +174,23 @@ async function loadLinter(): Promise<Linter | null> {
 
 function getLinter() { return linter ??= loadLinter(); }
 
+export function retryGrammar() { if (grammarState === "failed") { linter = null; grammarState = "idle"; } }
+
+export const SPELL_RULE = "SpellCheck";
+
+export const COMMON_RULES: Record<string, string> = {
+  SentenceCapitalization: "Capital letter at the start of a sentence",
+  RepeatedWords: "The same word twice in a row",
+  LongSentences: "Very long sentences",
+  Spaces: "Extra spaces between words",
+  AnA: "“a” or “an” before a word",
+  UnclosedQuotes: "Quotes that are never closed",
+  CorrectNumberSuffix: "Number endings like 1st, 2nd, 3rd",
+  ExpandTimeShorthands: "Short time forms like 5hrs",
+  Dashes: "Hyphens used as dashes",
+  EllipsisLength: "Dots that should be an ellipsis (…)",
+};
+
 async function syncLinter(l: Linter) {
   const words = [...new Set([...spelling.words, ...spelling.projectWords])];
   const key = JSON.stringify([words, spelling.disabledRules]);
@@ -182,7 +199,7 @@ async function syncLinter(l: Linter) {
   await l.clearWords();
   if (words.length) await l.importWords(words);
   const config = await l.getLintConfig();
-  const off = new Set(spelling.disabledRules);
+  const off = new Set(spelling.disabledRules.filter((r) => r !== SPELL_RULE));
   const next: Record<string, boolean | null> = {};
   for (const name of Object.keys(config)) next[name] = off.has(name) ? false : null;
   await l.setLintConfig(next);
@@ -197,12 +214,12 @@ export async function grammarRules(): Promise<{ name: string; description: strin
   if (!l) return [];
   const all = await l.getLintDescriptions();
   const off = new Set(spelling.disabledRules);
-  return Object.entries(all).map(([name, description]) => ({ name, description: String(description ?? ""), on: !off.has(name) }))
+  return Object.entries(all).filter(([name]) => name !== SPELL_RULE).map(([name, description]) => ({ name, description: String(description ?? ""), on: !off.has(name) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function ruleLabel(name: string) {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ");
+  return COMMON_RULES[name] ?? name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ");
 }
 
 export async function findIssues(text: string): Promise<Issue[]> {
