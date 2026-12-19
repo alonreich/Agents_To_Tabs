@@ -5,6 +5,7 @@ using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.History;
 using AgentsToTabs.Core.Ipc;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -41,7 +42,7 @@ public sealed partial class Coordinator
             run = new Run
             {
                 RunId = runId, MissionId = m.Id, AccountId = m.AccountId, ProjectId = p.Id, Nonce = "", Mode = m.Mode,
-                Lease = lease, OwnerGeneration = p.OwnerGeneration,
+                Lease = lease, OwnerGeneration = p.OwnerGeneration, Provider = ProviderFor(acc),
             };
             Runs[runId] = run;
             foreach (var v in Workspace(m.AccountId).Tabs.Where(t => t.MissionId == m.Id).OrderBy(t => t.Role == ViewRole.Controller ? 0 : 1).ToList())
@@ -60,11 +61,11 @@ public sealed partial class Coordinator
             SaveProject(p);
             var addDirs = p.Grants.Where(g => g.Kind == "folder" && GrantLifetime.UsableAtLaunch(g, Now, RunLive) && (g.Scope != "session" || g.RunIds.Contains(run.RunId))).Select(g => g.Target).ToList();
             var runtime = Paths.ProfileRuntimeDir(acc.Id);
-            var spec = LaunchBuilder.Build(Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
-                run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir));
+            var spec = run.Provider.BuildLaunch(new LaunchRequest(Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
+                run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir)));
             run.SettingsPath = spec.SettingsPath;
             run.Nonce = spec.Nonce;
-            var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? StreamWorker.Start(run.RunId, spec.Exe, spec.Args, spec.Cwd, spec.Env);
+            var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? run.Provider.Start(run.RunId, spec);
             run.Worker = worker;
             worker.Output += chunk => { try { TerminalOutput?.Invoke(run.RunId, chunk); } catch { } };
             worker.ExitedEvent += code => OnRunExited(run, code);
@@ -313,6 +314,8 @@ public sealed partial class Coordinator
         { HooksObserved: true } => "Protection connected · not yet exercised by a tool",
         _ => "Protection not confirmed yet · nothing is sent automatically",
     };
+
+    internal static IAgentProvider ProviderFor(Account _) => AgentProviders.ClaudeCode;
 
     private static string ModeName(PermissionMode m) => m switch { PermissionMode.Turbo => "Turbo", PermissionMode.Restricted => "Restricted Mode", _ => "Project Mode" };
 

@@ -58,15 +58,21 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
 
     public static StreamWorker Start(string runId, string exe, IReadOnlyList<string> args, string cwd, IDictionary<string, string> env, long maxBufferBytes = 8 * 1024 * 1024)
     {
-        var all = StreamArgs.Concat(args).ToList();
-        var e = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) { ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-ts" };
-        e.Remove("NODE_OPTIONS");
-        var proc = PipeProcess.Start(exe, all, cwd, e);
+        var proc = PipeProcess.Start(exe, ProcessArguments(args), cwd, ProcessEnvironment(env));
         var w = new StreamWorker(runId, proc, null, maxBufferBytes);
         new Thread(w.ReadLoop) { IsBackground = true, Name = $"stream-out-{runId}" }.Start();
         new Thread(w.ErrorLoop) { IsBackground = true, Name = $"stream-err-{runId}" }.Start();
         w.Initialized = w.RequestAsync("initialize", InitializeFields(), TimeSpan.FromSeconds(30));
         return w;
+    }
+
+    public static List<string> ProcessArguments(IReadOnlyList<string> args) => StreamArgs.Concat(args).ToList();
+
+    public static Dictionary<string, string> ProcessEnvironment(IDictionary<string, string> env)
+    {
+        var e = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) { ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-ts" };
+        e.Remove("NODE_OPTIONS");
+        return e;
     }
 
     public static JsonObject InitializeFields() => new() { ["promptSuggestions"] = true };

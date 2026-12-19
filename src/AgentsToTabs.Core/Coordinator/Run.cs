@@ -1,5 +1,6 @@
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -14,6 +15,7 @@ public sealed class Run
     public required PermissionMode Mode { get; init; }
     public required ControlLease Lease { get; init; }
     public required long OwnerGeneration { get; init; }
+    public IAgentProvider Provider { get; init; } = AgentProviders.ClaudeCode;
     public ITerminal? Worker { get; set; }
     public RunState State { get; set; } = RunState.Opening;
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;

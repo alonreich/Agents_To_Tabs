@@ -32,5 +32,5 @@ Source roots used below — **Core** `src/AgentsToTabs.Core`, **Coordinator** `s
 | Failed sign-in, interrupted sends, restores, transfers, DB or uninstall | [Recovery](RECOVERY.md) | Match the symptom first |
 | Build, tests and per-user MSI | [Build](12-build-test-install.md), [runner](../tests/README.md) | build, installer, test, tests |
 | CI, official signing and publication | [Release](RELEASE.md) | build/official.mjs |
-| Second provider (OpenAI Codex): Claude coupling inventory, blockers | [Providers](PROVIDERS.md), [threat model](THREAT-MODEL.md) | Claude, Terminal, Coordinator.Stream.cs, chat.ts |
+| Second provider (OpenAI Codex): Claude coupling inventory, blockers | [Providers](PROVIDERS.md), [launch](03-terminal-and-launch.md), [threat model](THREAT-MODEL.md) | Providers, Claude, Terminal, Coordinator.Stream.cs, chat.ts |
 | Coverage, pending checks and original requirements | [Capabilities](CAPABILITIES.md), [Q/A IDs](TRACEABILITY.md), [evidence](VERIFICATION.md), [design](../01-Design-Plan.md) | Search by decision or acceptance ID |

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -30,14 +31,13 @@ public sealed partial class Coordinator
 
     private void OnControlRequest(Run run, IStructuredSession s, string requestId, JsonElement req)
     {
-        var subtype = Str(req, "subtype");
-        if (subtype != "can_use_tool")
+        if (run.Provider.NormalizeRequest(requestId, req) is not ApprovalRequested ask)
         {
             s.Respond(requestId, null, "Agents To Tabs does not support this request.");
             return;
         }
-        var tool = Str(req, "tool_name") ?? "a tool";
-        var input = req.TryGetProperty("input", out var i) ? i : default;
+        var tool = ask.Tool;
+        var input = ask.Input;
         string? deny = null;
         lock (_gate)
         {
@@ -114,36 +114,39 @@ public sealed partial class Coordinator
 
     private void OnStreamMessage(Run run, JsonElement msg)
     {
+        var events = run.Provider.Normalize(msg);
         var type = Str(msg, "type");
-        var changed = true;
+        var changed = type is "control_cancel_request" or "rate_limit_event" or "result" || type == "system" && Str(msg, "subtype") == "init";
+        var turnEnded = false;
         lock (_gate)
         {
-            switch (type)
+            foreach (var ev in events)
             {
-                case "control_cancel_request":
-                    if (run.PendingAsk?.RequestId == Str(msg, "request_id"))
-                    {
-                        run.PendingAsk = null;
-                        run.PendingQuestion = null;
-                        if (run.State == RunState.AwaitingInput) SetRunState(run, RunState.Busy);
-                    }
-                    break;
-                case "system" when Str(msg, "subtype") == "init":
-                    run.StatusObserved = true;
-                    run.Model = Str(msg, "model");
-                    break;
-                case "rate_limit_event":
-                    if (msg.TryGetProperty("rate_limit_info", out var info) && info.ValueKind == JsonValueKind.Object) RecordRateLimit(run, info);
-                    break;
-                case "result":
-                    OnStreamResult(run, msg);
-                    break;
-                default:
-                    changed = false;
-                    break;
+                switch (ev)
+                {
+                    case ApprovalCancelled cancel:
+                        if (run.PendingAsk?.RequestId == cancel.RequestId)
+                        {
+                            run.PendingAsk = null;
+                            run.PendingQuestion = null;
+                            if (run.State == RunState.AwaitingInput) SetRunState(run, RunState.Busy);
+                        }
+                        break;
+                    case SessionInitialized init:
+                        run.StatusObserved = true;
+                        run.Model = init.Model;
+                        break;
+                    case UsageObserved usage:
+                        RecordRateLimit(run, usage.Info);
+                        break;
+                    case TurnEnded end:
+                        turnEnded = true;
+                        OnStreamResult(run, end);
+                        break;
+                }
             }
         }
-        if (type == "result" && run.Worker is IStructuredSession s) { _ = RefreshContextAsync(run, s); _ = RefreshUsageAsync(run, s); _ = Task.Run(() => SyncTitleFromClaude(run.MissionId)); }
+        if (turnEnded && run.Worker is IStructuredSession s) { _ = RefreshContextAsync(run, s); _ = RefreshUsageAsync(run, s); _ = Task.Run(() => SyncTitleFromClaude(run.MissionId)); }
         if (changed) Changed();
     }
 
@@ -272,10 +275,10 @@ public sealed partial class Coordinator
         RecordUsage(obs);
     }
 
-    private void OnStreamResult(Run run, JsonElement msg)
+    private void OnStreamResult(Run run, TurnEnded end)
     {
         run.ResultsSeen++;
-        if (Num(msg, "total_cost_usd") is { } cost) RecordCostLocked(run, cost, Now);
+        if (end.CostUsd is { } cost) RecordCostLocked(run, cost, Now);
         if (run.ResultsSeen <= run.TurnEndsSeen) return;
         var m = Missions.GetValueOrDefault(run.MissionId);
         if (m is not null && run.OutstandingOpId is { } op && Queue.TryGetValue(op, out var q) && q.State == QueueState.DispatchAttempted && q.RunId == run.RunId)
@@ -285,10 +288,9 @@ public sealed partial class Coordinator
             SaveQueue(q);
             if (!m.Started) { m.Started = true; SaveMission(m); }
         }
-        var error = msg.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
-        var interrupted = run.StopRequested || run.StopUnconfirmed || Str(msg, "subtype") == "error_during_execution";
-        var outcome = interrupted ? "Interrupted" : error ? "Failed" : "Finished";
-        var payload = JsonSerializer.SerializeToElement(new { error = error ? Str(msg, "result") ?? Str(msg, "subtype") : null });
+        var interrupted = run.StopRequested || run.StopUnconfirmed || end.Outcome == TurnOutcome.Interrupted;
+        var outcome = interrupted ? "Interrupted" : end.Error is not null || end.Outcome == TurnOutcome.Failed ? "Failed" : "Finished";
+        var payload = JsonSerializer.SerializeToElement(new { error = end.Error });
         OnTurnEnd(run, payload, outcome);
     }
 }
