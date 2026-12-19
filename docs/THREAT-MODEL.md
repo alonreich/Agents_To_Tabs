@@ -1,5 +1,7 @@
 # Threat model (summary)
 
+Sessions run only on Claude Code today. The planned OpenAI Codex provider and its draft guarantees are in [providers](PROVIDERS.md#draft-threat-model-delta-codex-column).
+
 **Assets:** prompts and drafts, API keys and app-owned sign-in references, project files and their history, usage/billing state, control of live sessions.
 
 | Threat | Mitigation | Residual risk |
