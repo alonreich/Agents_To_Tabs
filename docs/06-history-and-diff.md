@@ -6,7 +6,7 @@ Source: `src/AgentsToTabs.Core/History/`, `src/AgentsToTabs.Core/Diff/`, attribu
 
 One capture per owned project while any session runs in it.
 - `Reconcile(reason)`: compares the folder against the last manifest (baseline hashes) and records net changes as "found by scan".
-- `FileSystemWatcher` events are debounced; `StableRead` waits for writes to settle; `Observe` records create/modify/delete/rename.
+- `FileSystemWatcher` events are debounced; `StableRead(path, maxBytes)` waits for writes to settle and refuses files above `maxBytes` (capture uses `MaxCaptureFileBytes`); `StableHash` hashes a settled file in 80 KB chunks (PostToolUse after-hash, restore hash checks); a checkpoint refuses a file above `MaxCaptureFileBytes` and saves nothing; `Observe` records create/modify/delete/rename.
 - Watcher overflow → `gap` record + reconcile.
 - Storage limit (`Reserve`): observed saves, renames and rescans check it before storing content; when refused they store nothing and record a `gap` for the file (baseline scans just skip it).
 - `IsExcluded`: `AppSettings.ExcludePatterns` (folder names anywhere, such as node_modules, bin, obj, .git, or project-relative path prefixes such as `src/generated`), binary extensions/content, secret files, files above `MaxCaptureFileBytes`, and `.agentstotabs-restore` temp files.

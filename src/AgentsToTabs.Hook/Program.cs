@@ -132,10 +132,23 @@ static string? RunChained(string command, string input)
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         using var p = Process.Start(psi)!;
-        p.StandardInput.Write(input);
-        p.StandardInput.Close();
-        var output = p.StandardOutput.ReadToEnd();
-        if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return null; }
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        _ = Task.Run(async () =>
+        {
+            try { await p.StandardInput.WriteAsync(input.AsMemory(), cts.Token); p.StandardInput.Close(); } catch { }
+        });
+        var read = p.StandardOutput.ReadToEndAsync(cts.Token);
+        try
+        {
+            read.Wait(cts.Token);
+            p.WaitForExitAsync(cts.Token).Wait(cts.Token);
+        }
+        catch (Exception)
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            return null;
+        }
+        var output = read.Result;
         return p.ExitCode == 0 && output.Length > 0 ? output : null;
     }
     catch { return null; }

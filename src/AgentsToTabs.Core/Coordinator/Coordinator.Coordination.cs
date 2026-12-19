@@ -216,18 +216,22 @@ public sealed partial class Coordinator
 
     public OpResult ResumeExternal(string accountId, string sessionId, bool asCopy = false)
     {
-        ExternalSession? s;
+        string? configDir;
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var acc)) return OpResult.Fail("Unknown account.");
-            var configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
-            s = ExternalSessions.Discover(configDir, 500).FirstOrDefault(x => x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase));
-            if (s?.Cwd is null) return OpResult.Fail("That conversation was not found in this profile.");
+            configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
+        }
+        var s = ExternalSessions.Discover(configDir, 500).FirstOrDefault(x => x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase));
+        if (s?.Cwd is null) return OpResult.Fail("That conversation was not found in this profile.");
+        var profileUuid = asCopy ? null : ExternalSessions.ProfileAccountUuid(configDir);
+        lock (_gate)
+        {
             if (!asCopy)
             {
                 if (Missions.Values.Any(m => m.ConversationId.Equals(sessionId, StringComparison.OrdinalIgnoreCase)))
                     return OpResult.Fail("This conversation is already open in Agents To Tabs.");
-                var ownership = ExternalSessions.Ownership(ExternalSessions.ProfileAccountUuid(configDir), s.OwnerAccountUuid);
+                var ownership = ExternalSessions.Ownership(profileUuid, s.OwnerAccountUuid);
                 if (ownership == "different")
                     return OpResult.Fail("This conversation was started by a different sign-in. Open it as a copy instead.");
                 if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow))

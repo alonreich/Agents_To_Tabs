@@ -115,7 +115,7 @@ public sealed class ChangeCapture : IDisposable
             try { fi = new FileInfo(file); } catch { continue; }
             if (fi.Length > Cfg.MaxCaptureFileBytes) { SkippedFiles++; UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks); continue; }
             if (manifest.TryGetValue(rel, out var m) && m.Size == fi.Length && m.MTime == fi.LastWriteTimeUtc.Ticks) continue;
-            var bytes = StableRead(file);
+            var bytes = StableRead(file, Cfg.MaxCaptureFileBytes);
             if (bytes is null || LooksBinary(bytes)) { SkippedFiles++; continue; }
             var now = DateTimeOffset.UtcNow;
             var known = manifest.TryGetValue(rel, out var prev);
@@ -193,22 +193,51 @@ public sealed class ChangeCapture : IDisposable
         }
     }
 
-    public static byte[]? StableRead(string path)
+    public static byte[]? StableRead(string path) => StableRead(path, long.MaxValue);
+
+    public static byte[]? StableRead(string path, long maxBytes)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
                 var before = new FileInfo(path);
-                if (!before.Exists) return null;
+                if (!before.Exists || before.Length > maxBytes || before.Length > Array.MaxLength) return null;
                 byte[] data;
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
+                    if (fs.Length > maxBytes || fs.Length > Array.MaxLength) return null;
                     data = new byte[fs.Length];
                     fs.ReadExactly(data);
                 }
                 var after = new FileInfo(path);
                 if (after.Length == before.Length && after.LastWriteTimeUtc == before.LastWriteTimeUtc) return data;
+            }
+            catch (FileNotFoundException) { return null; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { return null; }
+            Thread.Sleep(80 * (attempt + 1));
+        }
+        return null;
+    }
+
+    public static string? StableHash(string path)
+    {
+        var buf = new byte[81920];
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                var before = new FileInfo(path);
+                if (!before.Exists) return null;
+                using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, buf.Length, FileOptions.SequentialScan))
+                {
+                    int n;
+                    while ((n = fs.Read(buf, 0, buf.Length)) > 0) sha.AppendData(buf, 0, n);
+                }
+                var after = new FileInfo(path);
+                if (after.Length == before.Length && after.LastWriteTimeUtc == before.LastWriteTimeUtc) return Convert.ToHexStringLower(sha.GetHashAndReset());
             }
             catch (FileNotFoundException) { return null; }
             catch (IOException) { }
@@ -293,7 +322,7 @@ public sealed class ChangeCapture : IDisposable
                 UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks);
                 return Record(new ChangeRecord { Path = rel, Kind = "modify", At = now, Size = fi.Length, Evidence = "Metadata only · file exceeds capture size limit" });
             }
-            var bytes = StableRead(fullPath);
+            var bytes = StableRead(fullPath, Cfg.MaxCaptureFileBytes);
             if (bytes is null) { OnOverflow("Could not read a stable version of " + rel); return null; }
             if (LooksBinary(bytes)) { UpsertManifest(rel, null, fi.Length, fi.LastWriteTimeUtc.Ticks); return null; }
             var hash = BlobStore.Hash(bytes);

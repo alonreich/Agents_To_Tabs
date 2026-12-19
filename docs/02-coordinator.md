@@ -61,7 +61,7 @@ Sleep (`Coordinator.Resume.cs`): `Tick` compares `Environment.TickCount64` betwe
 
 ## Adding a new operation
 
-1. Under `_gate`, validate the account and any required ownership generation and control lease. Prepare the change, persist related writes in one transaction, then publish the saved state and call `Changed()`. Return `OpResult`. On failure roll back staged changes and keep the previous state visible. Never dispatch an unsaved queue item.
+1. Under `_gate`, validate the account and any required ownership generation and control lease. Prepare the change, persist related writes in one transaction, then publish the saved state and call `Changed()`. Return `OpResult`. On failure roll back staged changes and keep the previous state visible. Never dispatch an unsaved queue item. Keep file reads, hashing, blob writes and transcript scans outside `_gate`: copy what you need under the lock, do the I/O, then lock again and recheck (see `CreateCheckpoint`, `WrittenFileHash`, `Search`, `ResumeExternal`).
 2. Register the request and enforce [bridge scope](BRIDGE.md) in `RequestSchema` and `Bridge.cs`.
 3. UI call via `call("name", args)` in `web/src`.
 4. Test in `CoordinatorTests.cs` (use `CoordinatorFixture`, `start: false` to avoid launching Claude). For runs and hooks pass a fake `ITerminal` factory (`new CoordinatorFixture((_, _) => new FakeTerminal())`, see `AuditRemainingTests`) and send events with `HookForTests`.

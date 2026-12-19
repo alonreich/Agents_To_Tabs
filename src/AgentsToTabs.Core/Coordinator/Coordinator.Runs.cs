@@ -355,13 +355,14 @@ public sealed partial class Coordinator
         if (name.Length == 0) return HookResponse.Empty;
         run.HooksObserved = true;
         run.LastEventAt = Now;
+        var written = name == "PostToolUse" ? WrittenFileHash(run, req.Payload) : null;
         HookResponse resp;
         lock (_gate)
         {
             resp = name switch
             {
                 "PreToolUse" => OnPreToolUse(run, req.Payload),
-                "PostToolUse" => OnPostToolUse(run, req.Payload, failed: false),
+                "PostToolUse" => OnPostToolUse(run, req.Payload, failed: false, written),
                 "PostToolUseFailure" => OnPostToolUse(run, req.Payload, failed: true),
                 "UserPromptSubmit" => OnUserPromptSubmit(run, req.Payload),
                 "SessionStart" => OnSessionStart(run, req.Payload),
@@ -594,7 +595,25 @@ public sealed partial class Coordinator
             Reservations.Remove(full);
     }
 
-    private HookResponse OnPostToolUse(Run run, JsonElement p, bool failed)
+    private static readonly string[] WriteTools = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+    private (string Path, string? Hash)? WrittenFileHash(Run run, JsonElement p)
+    {
+        if (!WriteTools.Contains(Str(p, "tool_name") ?? "")) return null;
+        var input = p.TryGetProperty("tool_input", out var ti) ? ti : default;
+        var path = input.ValueKind == JsonValueKind.Object ? Str(input, "file_path") ?? Str(input, "notebook_path") : null;
+        if (path is null) return null;
+        string root;
+        lock (_gate)
+        {
+            if (!Projects.TryGetValue(run.ProjectId, out var project)) return null;
+            root = project.Path;
+        }
+        var full = PathPolicy.Normalize(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+        return (full, File.Exists(full) ? ChangeCapture.StableHash(full) : null);
+    }
+
+    private HookResponse OnPostToolUse(Run run, JsonElement p, bool failed, (string Path, string? Hash)? written = null)
     {
         var tool = Str(p, "tool_name") ?? "";
         var input = p.TryGetProperty("tool_input", out var ti) ? ti : default;
@@ -607,7 +626,8 @@ public sealed partial class Coordinator
             var full = PathPolicy.Normalize(Path.IsPathRooted(path) ? path : Path.Combine(Projects[run.ProjectId].Path, path));
             if (!failed && tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit")
             {
-                var afterHash = File.Exists(full) && ChangeCapture.StableRead(full) is { } bytes ? Storage.BlobStore.Hash(bytes) : null;
+                var afterHash = written is { } w && string.Equals(w.Path, full, StringComparison.OrdinalIgnoreCase) ? w.Hash
+                    : File.Exists(full) ? ChangeCapture.StableHash(full) : null;
                 var started = Reservations.TryGetValue(full, out var intent) && intent.RunId == run.RunId && (intent.ToolUseId is null || intent.ToolUseId == toolUseId) ? intent.Started : null;
                 RecentWrites.Add(new WriteEvidence(run.ProjectId, run.RunId, m.Id, run.ActivePromptId, full, Now, tool, true, afterHash, started));
                 var rel = Path.GetRelativePath(Projects[run.ProjectId].Path, full);

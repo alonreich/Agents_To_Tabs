@@ -8,7 +8,7 @@ Invoked by Claude Code as `agentstotabs-hook.exe hook` (all events) or `statusli
 - No pipe env (launched outside the app) → exit 0, no output.
 - PreToolUse unreachable + `AGENTSTOTABS_FAILCLOSED=1` → **exit 2** with a short message (denies the tool).
 - A `hook` event whose stdin cannot be read as JSON (for example cut at the 1 MiB limit) with `AGENTSTOTABS_FAILCLOSED=1` → **exit 2** without contacting the workspace.
-- `statusline`: runs a chained user status line if configured, else prints the workspace's line.
+- `statusline`: runs a chained user status line if configured, else prints the workspace's line. The chained command gets 5 s in total (stdin, stdout and exit, all asynchronous); after that its process tree is killed and the workspace line is printed.
 
 ## Pipe protocol (`HookServer`)
 

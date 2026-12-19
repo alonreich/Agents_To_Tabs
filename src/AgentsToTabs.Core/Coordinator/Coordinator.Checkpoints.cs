@@ -30,27 +30,38 @@ public sealed partial class Coordinator
     public OpResult CreateCheckpoint(string missionId, string name, IReadOnlyList<string>? paths = null)
     {
         Checkpoint cp;
+        string root;
+        List<string> files;
+        long maxBytes;
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m)) return OpResult.Fail("This session no longer exists.");
             var p = Projects[m.ProjectId];
-            var files = (paths is { Count: > 0 } ? paths : m.KnownFiles).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            files = (paths is { Count: > 0 } ? paths : m.KnownFiles).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (files.Count == 0) return OpResult.Fail("This session has not changed any files yet. Choose the files to include.");
+            root = p.Path;
+            maxBytes = Settings.MaxCaptureFileBytes;
             cp = new Checkpoint
             {
                 AccountId = m.AccountId, ProjectId = p.Id, MissionId = m.Id, OwnerGeneration = p.OwnerGeneration,
                 Name = string.IsNullOrWhiteSpace(name) ? $"Checkpoint {Now.ToLocalTime():HH:mm}" : name.Trim()[..Math.Min(name.Trim().Length, 80)],
                 At = Now, Expires = Now.AddHours(Settings.RetentionHours),
             };
-            foreach (var rel in files)
-            {
-                var full = HistoryStore.SafeTarget(p.Path, rel);
-                if (full is null) return OpResult.Fail($"{rel} is outside the project or behind a link. It cannot be part of a checkpoint.");
-                if (!File.Exists(full)) { cp.Files.Add(new CheckpointFile { Path = rel, Hash = null }); continue; }
-                var bytes = ChangeCapture.StableRead(full);
-                if (bytes is null) return OpResult.Fail($"{rel} could not be read. Try again.");
-                cp.Files.Add(new CheckpointFile { Path = rel, Hash = Blobs.Put(m.AccountId, bytes, cp.Expires) });
-            }
+        }
+        foreach (var rel in files)
+        {
+            var full = HistoryStore.SafeTarget(root, rel);
+            if (full is null) return OpResult.Fail($"{rel} is outside the project or behind a link. It cannot be part of a checkpoint.");
+            if (!File.Exists(full)) { cp.Files.Add(new CheckpointFile { Path = rel, Hash = null }); continue; }
+            if (new FileInfo(full).Length > maxBytes) return OpResult.Fail($"{rel} is larger than the history file limit ({maxBytes / (1024 * 1024)} MB). Leave it out of the checkpoint.");
+            var bytes = ChangeCapture.StableRead(full, maxBytes);
+            if (bytes is null) return OpResult.Fail($"{rel} could not be read. Try again.");
+            cp.Files.Add(new CheckpointFile { Path = rel, Hash = Blobs.Put(cp.AccountId, bytes, cp.Expires) });
+        }
+        lock (_gate)
+        {
+            if (!Missions.ContainsKey(missionId) || !Projects.TryGetValue(cp.ProjectId, out var now) || now.OwnerGeneration != cp.OwnerGeneration || now.OwnerAccountId != cp.AccountId)
+                return OpResult.Fail("The session or project ownership changed while saving. No checkpoint was saved.");
             Db.Put("checkpoint", cp.Id, cp.AccountId, cp);
         }
         Changed();

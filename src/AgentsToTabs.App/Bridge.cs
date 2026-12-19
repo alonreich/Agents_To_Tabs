@@ -286,7 +286,7 @@ public sealed class Bridge : IDisposable
             case "input": return _c.TerminalInput(S(a, "viewId"), L(a, "leaseGen"), S(a, "opId"), S(a, "data"));
             case "resize": return _c.TerminalResize(S(a, "viewId"), L(a, "leaseGen"), (short)L(a, "cols"), (short)L(a, "rows"));
             case "answer": return _c.AnswerAsk(S(a, "missionId"), S(a, "viewId"), L(a, "leaseGen"), SN(a, "opId") ?? Guid.NewGuid().ToString("N"), S(a, "requestId"), B(a, "allow"), a.TryGetProperty("answers", out var answers) ? answers : default, SN(a, "message"), B(a, "session"));
-            case "history": return _c.ConversationHistory(S(a, "missionId"));
+            case "history": return await Task.Run(() => _c.ConversationHistory(S(a, "missionId")));
             case "setModel": return await _c.SetModel(S(a, "missionId"), SN(a, "model"));
             case "accounts.rename": return _c.RenameAccount(S(a, "accountId"), S(a, "alias"));
             case "accounts.setKey": return _c.ReplaceApiKey(S(a, "accountId"), S(a, "apiKey"));
@@ -314,8 +314,14 @@ public sealed class Bridge : IDisposable
             case "layout": return _c.UpdateViewLayout(S(a, "viewId"), DN(a, "editorHeight"), BN(a, "changesOpen"), DN(a, "changesWidth"), SN(a, "focus"));
 
             case "finder.search":
-                var results = _c.Search(_c.ActiveAccountId, S(a, "query"), SN(a, "filter") ?? "all", out var unverified);
-                return new { results, unverified };
+            {
+                var activeAccount = _c.ActiveAccountId;
+                return await Task.Run(() =>
+                {
+                    var results = _c.Search(activeAccount, S(a, "query"), SN(a, "filter") ?? "all", out var unverified);
+                    return (object)new { results, unverified };
+                });
+            }
             case "finder.remove": return _c.DeleteSession(S(a, "kind"), S(a, "id"));
             case "session.undoDelete": return _c.UndoSessionDelete(S(a, "token"));
             case "risk.accept": return _c.AcceptRisk(S(a, "kind"));
@@ -458,38 +464,26 @@ public sealed class Bridge : IDisposable
                 OpenDiffWindow(L(a, "changeId"), S(a, "missionId"), SN(a, "viewId"));
                 return null;
             case "resolveFileLink": return ResolveFileLink(S(a, "missionId"), S(a, "text"), SN(a, "viewId"));
-            case "diff": return DiffFor(L(a, "changeId"));
+            case "diff": return await Task.Run(() => DiffFor(L(a, "changeId")));
             case "fileVersions":
-                return _c.History.FileVersions(S(a, "missionId"), S(a, "path")).Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Kind }).ToList();
+                return await Task.Run(() => _c.History.FileVersions(S(a, "missionId"), S(a, "path")).Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Kind }).ToList());
             case "sessionChanges":
-                return _c.History.ForMission(S(a, "missionId"), -1).Where(c => c.Attribution == "confirmed")
-                    .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList();
-            case "restorePreview": return RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole"));
-            case "restoreApply": return _c.RestoreChange(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole"));
-            case "restore.recover": return _c.ResolveInterruptedRestore(S(a, "journalId"), B(a, "finish"), Acc);
-            case "restoreSets": return RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0);
-            case "checkpoint.create": return _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths"));
-            case "checkpoint.list": return _c.ListCheckpoints(S(a, "missionId"));
-            case "checkpoint.preview":
-            {
-                var (cpErr, cpItems) = _c.PreviewCheckpoint(S(a, "checkpointId"));
-                if (cpErr is not null) return new { error = cpErr };
-                return new
-                {
-                    files = cpItems.Select(i => new
-                    {
-                        path = i.Path, i.Preview.CanApply, i.Preview.Reason, i.Preview.CurrentHash, i.Preview.Scope,
-                        lines = i.Preview.Scope is "none" ? [] : LineDiff.Compute(i.Preview.Current, i.Preview.Proposed).Lines.Where(l => l.Op != LineOp.Equal).Select(l => new { op = l.Op.ToString(), l.Text }).ToList(),
-                    }).ToList(),
-                };
-            }
-            case "checkpoint.apply": return _c.ApplyCheckpoint(S(a, "checkpointId"), SD(a, "hashes"));
-            case "restoreSet.preview": return RestoreSetPreview(S(a, "missionId"), SN(a, "promptId"));
+                return await Task.Run(() => _c.History.ForMission(S(a, "missionId"), -1).Where(c => c.Attribution == "confirmed")
+                    .Select(c => new { c.Id, c.Path, c.At, c.Added, c.Removed, c.Kind }).ToList());
+            case "restorePreview": return await Task.Run(() => RestorePreview(L(a, "changeId"), IN(a, "hunk"), IL(a, "lines"), B(a, "whole")));
+            case "restoreApply": return await Task.Run(() => _c.RestoreChange(L(a, "changeId"), IN(a, "hunk"), SN(a, "currentHash"), IL(a, "lines"), B(a, "whole")));
+            case "restore.recover": { var recoverAccount = Acc; return await Task.Run(() => _c.ResolveInterruptedRestore(S(a, "journalId"), B(a, "finish"), recoverAccount)); }
+            case "restoreSets": return await Task.Run(() => RestoreSets(S(a, "missionId"), IN(a, "skip") ?? 0));
+            case "checkpoint.create": return await Task.Run(() => _c.CreateCheckpoint(S(a, "missionId"), SN(a, "name") ?? "", SL(a, "paths")));
+            case "checkpoint.list": return await Task.Run(() => _c.ListCheckpoints(S(a, "missionId")));
+            case "checkpoint.preview": return await Task.Run(() => CheckpointPreview(S(a, "checkpointId")));
+            case "checkpoint.apply": return await Task.Run(() => _c.ApplyCheckpoint(S(a, "checkpointId"), SD(a, "hashes")));
+            case "restoreSet.preview": return await Task.Run(() => RestoreSetPreview(S(a, "missionId"), SN(a, "promptId")));
             case "restoreSet.apply":
                 var hashes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
                 if (a.TryGetProperty("hashes", out var hv) && hv.ValueKind == JsonValueKind.Object)
                     foreach (var kv in hv.EnumerateObject()) hashes[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? kv.Value.GetString() : null;
-                return _c.ApplyRestoreSet(S(a, "missionId"), SN(a, "promptId"), hashes);
+                return await Task.Run(() => _c.ApplyRestoreSet(S(a, "missionId"), SN(a, "promptId"), hashes));
             case "markReviewed": _c.History.MarkReviewed(L(a, "changeId")); return null;
             case "rescan": _c.RescanProject(S(a, "projectId")); return null;
 
@@ -750,9 +744,8 @@ public sealed class Bridge : IDisposable
                 return new { skippedFiles = _c.SkippedHistoryFiles, used = parts.Where(p => !p.Protected).Sum(p => p.Bytes), protectedBytes = parts.Where(p => p.Protected).Sum(p => p.Bytes), parts = parts.Select(p => new { name = p.Name, bytes = p.Bytes, @protected = p.Protected, note = p.Note }).ToList(), captureStopped = _c.Retention.CaptureStopped, limit = _c.Retention.EffectiveLimit(_c.Settings), budget = _c.Settings.StorageBudgetBytes, last = _c.LastCleanup, root = _c.Paths.Root };
             case "openExternal":
                 var url = S(a, "url");
-                if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
-                    (u.Host.EndsWith("claude.com") || u.Host.EndsWith("anthropic.com") || u.Host.EndsWith("notepad-plus-plus.org") || u.Host.EndsWith("nodejs.org") || u.Host.EndsWith("microsoft.com")))
-                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                if (ExternalLinks.Allowed(url) is { } safe)
+                    Process.Start(new ProcessStartInfo(safe) { UseShellExecute = true });
                 return null;
             case "openFolder":
                 var proj = _c.GetProject(S(a, "projectId"));
@@ -820,6 +813,20 @@ public sealed class Bridge : IDisposable
         return new { path = r.Path, choose = r.Choose!.Select(c => new { c.Id, c.At, c.Added, c.Removed, c.Attribution, latest = c.Id == r.Choose![0].Id && (r.NewestInProject is null || r.NewestInProject == c.Id) }).ToList() };
     }
 
+    private object CheckpointPreview(string checkpointId)
+    {
+        var (cpErr, cpItems) = _c.PreviewCheckpoint(checkpointId);
+        if (cpErr is not null) return new { error = cpErr };
+        return new
+        {
+            files = cpItems.Select(i => new
+            {
+                path = i.Path, i.Preview.CanApply, i.Preview.Reason, i.Preview.CurrentHash, i.Preview.Scope,
+                lines = i.Preview.Scope is "none" ? [] : LineDiff.Compute(i.Preview.Current, i.Preview.Proposed).Lines.Where(l => l.Op != LineOp.Equal).Select(l => new { op = l.Op.ToString(), l.Text }).ToList(),
+            }).ToList(),
+        };
+    }
+
     private object DiffFor(long changeId)
     {
         var c = _c.History.Get(changeId);
@@ -832,7 +839,7 @@ public sealed class Bridge : IDisposable
         return new
         {
             change = c, mission = m is null ? null : new { m.Id, m.Title, m.TabNumber }, account = _c.GetAccount(c.AccountId)?.Alias,
-            lines = diff.Lines.Select(l => new { op = l.Op.ToString(), l.Text, l.OldNo, l.NewNo, em = l.Emphasis is { } e ? new[] { e.Start, e.End } : null }),
+            lines = diff.Lines.Select(l => new { op = l.Op.ToString(), l.Text, l.OldNo, l.NewNo, em = l.Emphasis is { } e ? new[] { e.Start, e.End } : null }).ToList(),
             truncated = diff.Truncated, reason = diff.Reason, missing, added = diff.Added, removed = diff.Removed,
             index = idx, total = versions.Count, prev = idx > 0 ? versions[idx - 1].Id : (long?)null, next = idx >= 0 && idx < versions.Count - 1 ? versions[idx + 1].Id : (long?)null,
             hunks = diff.Hunks(0).Count,
@@ -851,7 +858,7 @@ public sealed class Bridge : IDisposable
         return new
         {
             pv.CanApply, pv.Reason, pv.CurrentHash, pv.Scope, pv.Conflicts, pv.Path,
-            lines = d.Lines.Select(l => new { op = l.Op.ToString(), l.Text, l.OldNo, l.NewNo }),
+            lines = d.Lines.Select(l => new { op = l.Op.ToString(), l.Text, l.OldNo, l.NewNo }).ToList(),
         };
     }
 

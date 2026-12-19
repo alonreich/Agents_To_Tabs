@@ -18,9 +18,10 @@ public sealed partial class Coordinator
     private List<ExternalSession> DiscoverCached(string? configDir)
     {
         var key = configDir ?? "";
-        if (_externalCache.TryGetValue(key, out var c) && DateTimeOffset.UtcNow - c.At < TimeSpan.FromSeconds(15)) return c.Sessions;
+        lock (_gate)
+            if (_externalCache.TryGetValue(key, out var c) && DateTimeOffset.UtcNow - c.At < TimeSpan.FromSeconds(15)) return c.Sessions;
         var list = ExternalSessions.Discover(configDir, 500);
-        _externalCache[key] = (DateTimeOffset.UtcNow, list);
+        lock (_gate) _externalCache[key] = (DateTimeOffset.UtcNow, list);
         return list;
     }
 
@@ -29,9 +30,12 @@ public sealed partial class Coordinator
         unverifiedExternal = 0;
         var results = new List<FinderResult>();
         var q = (query ?? "").Trim().ToLowerInvariant();
+        HashSet<string> hidden;
+        HashSet<string> known = [];
+        List<(string Id, string Alias, string Color, string? Email, string? ConfigDir)> profiles = [];
         lock (_gate)
         {
-            var hidden = Settings.HiddenSessionIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            hidden = Settings.HiddenSessionIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var labels = TabLabels.Compute(Projects.Values.Select(p => p.Path).Distinct().ToList());
             var archivedOnly = filter == "archived";
             foreach (var m in Missions.Values.Where(m => archivedOnly
@@ -54,29 +58,30 @@ public sealed partial class Coordinator
             }
             if (Settings.ExternalDiscovery && filter is "all" or "external" or "recent")
             {
-                var known = Missions.Values.Select(m => m.ConversationId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var acc in Accounts.Values.OrderBy(a => a.Id == activeAccountId ? 0 : 1)
-                             .GroupBy(a => a.Kind == AccountKind.ExistingLogin ? "" : a.ConfigDir ?? "").Select(g => g.First()))
-                {
-                    var configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
-                    var profileUuid = ExternalSessions.ProfileAccountUuid(configDir);
-                    foreach (var s in DiscoverCached(configDir))
-                    {
-                        if (s.Cwd is null || known.Contains(s.SessionId) || hidden.Contains(s.SessionId)) continue;
-                        var ownership = ExternalSessions.Ownership(profileUuid, s.OwnerAccountUuid);
-                        var mismatch = ownership != "verified";
-                        var quiet = ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow);
-                        if (mismatch) unverifiedExternal++;
-                        var title = s.Title ?? TitleDeriver.Derive(s.FirstPrompt);
-                        var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
-                        if (q.Length > 0 && score <= 0) continue;
-                        var note = ownership == "different" ? "Started by a different sign-in · can only be opened as a copy"
-                            : !quiet ? "May be open in another terminal · can only be opened as a copy" : null;
-                        results.Add(new("external", s.SessionId, title, TabLabels.Compute([s.Cwd]).Values.First(), s.Cwd,
-                            "Started outside", s.LastWrite, false, 0, s.FirstPrompt is null ? null : Bound(s.FirstPrompt, 160), score, null, null,
-                            acc.Id, acc.Alias, acc.Color, acc.Email, ownership != "different" && quiet, note));
-                    }
-                }
+                known = Missions.Values.Select(m => m.ConversationId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                profiles = Accounts.Values.OrderBy(a => a.Id == activeAccountId ? 0 : 1)
+                    .GroupBy(a => a.Kind == AccountKind.ExistingLogin ? "" : a.ConfigDir ?? "").Select(g => g.First())
+                    .Select(acc => (acc.Id, acc.Alias, acc.Color, acc.Email, ConfigDir: acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir)).ToList();
+            }
+        }
+        foreach (var acc in profiles)
+        {
+            var profileUuid = ExternalSessions.ProfileAccountUuid(acc.ConfigDir);
+            foreach (var s in DiscoverCached(acc.ConfigDir))
+            {
+                if (s.Cwd is null || known.Contains(s.SessionId) || hidden.Contains(s.SessionId)) continue;
+                var ownership = ExternalSessions.Ownership(profileUuid, s.OwnerAccountUuid);
+                var mismatch = ownership != "verified";
+                var quiet = ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow);
+                if (mismatch) unverifiedExternal++;
+                var title = s.Title ?? TitleDeriver.Derive(s.FirstPrompt);
+                var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
+                if (q.Length > 0 && score <= 0) continue;
+                var note = ownership == "different" ? "Started by a different sign-in · can only be opened as a copy"
+                    : !quiet ? "May be open in another terminal · can only be opened as a copy" : null;
+                results.Add(new("external", s.SessionId, title, TabLabels.Compute([s.Cwd]).Values.First(), s.Cwd,
+                    "Started outside", s.LastWrite, false, 0, s.FirstPrompt is null ? null : Bound(s.FirstPrompt, 160), score, null, null,
+                    acc.Id, acc.Alias, acc.Color, acc.Email, ownership != "different" && quiet, note));
             }
         }
         return results

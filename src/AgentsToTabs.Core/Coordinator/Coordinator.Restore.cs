@@ -166,7 +166,7 @@ public sealed partial class Coordinator
     private string? FileHash(Project p, string rel)
     {
         var full = HistoryStore.SafeTarget(p.Path, rel);
-        return full is not null && File.Exists(full) && ChangeCapture.StableRead(full) is { } b ? Storage.BlobStore.Hash(b) : null;
+        return full is not null && File.Exists(full) ? ChangeCapture.StableHash(full) : null;
     }
 
     internal void ReconcileRestores()

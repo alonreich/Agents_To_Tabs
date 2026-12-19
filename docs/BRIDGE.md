@@ -6,6 +6,8 @@
 
 - `call(name, args)` posts `{id,name,args}`. `send` uses ID 0 for fire-and-forget. Register events with `on(type, fn)`.
 - Validate the virtual host origin and required fields before dispatch. A reply uses `{t:"res", id, ok, error, message, data, resultId}`. When the account changes during a call, discard its data (`stale: true`) except for intentional switches identified by `RequestSchema.SwitchesAccount`.
+- Requests that read transcripts, scan sessions, diff or restore files (`history`, `finder.search`, `diff`, `fileVersions`, `sessionChanges`, restore and checkpoint requests) run on a background thread (`await Task.Run`); the reply is posted from the UI thread. Native dialogs stay on the UI thread.
+- `openExternal` opens only https links on the default port, without user info, whose host is one of `ExternalLinks.Domains` or a subdomain of one.
 - Before switching, `flushDrafts` requests saves from every pane. Reply with `drafts.flushed` and `ok`. A failed save or three-second timeout vetoes the switch.
 
 ## Window scope

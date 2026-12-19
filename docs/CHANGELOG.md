@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Smoother with big projects: viewing history, searching Sessions, diffs, restores and checkpoints no longer freeze the window or slow down other sessions, very large files no longer use lots of memory, and a stuck custom status line no longer hangs.
 - Usage meters work like a traffic light: yellow from 70%, red above 85%.
 - Simpler start: *New Session* starts one, *Resume Session* picks up an earlier one; the long tips are gone.
 - The bell shows one list for all your accounts, each entry labeled with its account, and *Clear all* empties it in one click (decisions still waiting stay).
