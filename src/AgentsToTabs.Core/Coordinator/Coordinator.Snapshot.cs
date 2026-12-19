@@ -34,7 +34,7 @@ public sealed partial class Coordinator
                     billingScope = a.VerifiedPrincipal is null ? "unverified" : SameIdentity(a.Id).Any() ? "shared" : "verified", signIn = SignInState(a), sharesWith = SameIdentity(a.Id).Select(id => Accounts[id].Alias).ToList(),
                 };
             }).ToList();
-            if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, settingsDefaults = SettingsDefaults, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto() };
+            if (accId is null) return new { accounts, activeAccountId = (string?)null, onboarding = !Settings.OnboardingComplete, settings = Settings, settingsDefaults = SettingsDefaults, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto(), codex = CodexDto() };
 
             var ws = Workspace(accId);
             var tabMissions = ws.Tabs.Select(t => Missions.GetValueOrDefault(t.MissionId)).Where(m => m is not null).ToList();
@@ -117,13 +117,19 @@ public sealed partial class Coordinator
             return new
             {
                 accounts, activeAccountId = accId, tabs, activeViewId = ws.ActiveViewId, closedCount = ws.ClosedStack.Count, usage, others,
-                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, settingsDefaults = SettingsDefaults, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto(), updates = _updates.ToList(), updating = UpdatingComponent,
+                notices, unread = notices.Count(n => !n.Read), cards, settings = Settings, settingsDefaults = SettingsDefaults, settingsLayout = ReadLayout(), updatesCheckedAt = UpdatesCheckedAt, updateFailures = UpdateFailures, claude = ClaudeDto(), codex = CodexDto(), updates = _updates.ToList(), updating = UpdatingComponent,
                 onboarding = !Settings.OnboardingComplete, recovery = RecoveryFor(accId),
                 storage = LastCleanup is null ? null : new { used = LastCleanup.BytesAfter, limit = LastCleanup.EffectiveLimit, oldest = LastCleanup.OldestRemaining },
                 version = StateVersion,
             };
         }
     }
+
+    private object CodexDto() => new
+    {
+        path = Codex?.Path, version = Codex?.Version, source = Codex?.Source, problem = Codex?.Problem, readiness = CodexReadiness(),
+        testedFrom = Providers.CodexLocator.TestedFrom, testedBefore = Providers.CodexLocator.TestedBefore,
+    };
 
     private object ClaudeDto() => new
     {
@@ -141,6 +147,33 @@ public sealed partial class Coordinator
     public sealed record Readiness(string State, string Message);
 
     public Readiness ClaudeReadinessFor() { lock (_gate) return ClaudeReadiness(); }
+
+    public Readiness CodexReadinessFor() { lock (_gate) return CodexReadiness(); }
+
+    internal Readiness CodexReadiness()
+    {
+        if (!_codexDetected) return new("checking", "Looking for Codex…");
+        if (Codex is null) return new("missing", "Codex is not installed, or the app cannot find it. Install it from OpenAI, or choose codex.exe in Settings › Updates and tools, then press Recheck.");
+        if (Codex.Problem is { Length: > 0 } problem) return new("unverified", $"Codex was found but could not be checked: {problem}. Press Recheck, or choose another copy.");
+        return Providers.CodexLocator.Support(Codex.Version) switch
+        {
+            "too-old" => new("incompatible", $"Codex {Codex.Version} is too old. Agents To Tabs is tested with {Providers.CodexLocator.TestedFrom} and later. Update Codex, then press Recheck."),
+            "too-new" => new("unsupported", $"Codex {Codex.Version} is newer than the versions Agents To Tabs is tested with (before {Providers.CodexLocator.TestedBefore}). It is not supported yet."),
+            "unknown" => new("unverified", "Codex was found but did not report its version. Press Recheck."),
+            _ => new("ready", $"Codex {Codex.Version} is ready."),
+        };
+    }
+
+    public string? OnboardingProblem()
+    {
+        lock (_gate)
+        {
+            var claude = ClaudeReadiness();
+            if (claude.State == "ready") return null;
+            if (Accounts.Values.Any(a => a.Provider == Providers.ProviderId.Codex) && CodexReadiness().State == "ready") return null;
+            return claude.Message;
+        }
+    }
 
     internal Readiness ClaudeReadiness()
     {

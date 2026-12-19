@@ -327,6 +327,7 @@ public sealed class AppSettings
     public double DraftCheckpointSeconds { get; set; } = 1.5;
     public string? NotepadPlusPlusPath { get; set; }
     public string? ClaudePath { get; set; }
+    public string? CodexPath { get; set; }
     public bool ExternalDiscovery { get; set; } = true;
     public List<string> HiddenSessionIds { get; set; } = [];
     public string Theme { get; set; } = "system";

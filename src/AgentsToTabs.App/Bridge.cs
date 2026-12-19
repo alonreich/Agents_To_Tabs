@@ -10,6 +10,7 @@ using AgentsToTabs.Core.Coordinator;
 using AgentsToTabs.Core.Diff;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Storage;
 using Microsoft.Web.WebView2.Core;
 
@@ -243,7 +244,7 @@ public sealed class Bridge : IDisposable
 
     private static readonly HashSet<string> HostOnlySettings = new(StringComparer.OrdinalIgnoreCase)
     {
-        nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds),
+        nameof(AppSettings.ClaudePath), nameof(AppSettings.CodexPath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds),
         nameof(AppSettings.TurboRiskAccepted), nameof(AppSettings.CheckUpdates), nameof(AppSettings.SkippedVersions),
     };
 
@@ -676,7 +677,32 @@ public sealed class Bridge : IDisposable
                 return OpResult.Success(message: "Notepad++ selected");
             }
             case "settings.clearNotepad": _c.UpdateSettings(s => s.NotepadPlusPlusPath = null); return OpResult.Success(message: "Notepad++ is detected automatically again");
-            case "components.recheck": await Task.Run(_c.DetectClaude); return await Task.Run(Components);
+            case "components.recheck": await Task.WhenAll(Task.Run(_c.DetectClaude), Task.Run(_c.DetectCodex)); return await Task.Run(Components);
+            case "components.chooseCodex":
+            {
+                var codexPath = S(a, "path");
+                if (!_offeredExecutables.ContainsKey(codexPath)) return OpResult.Fail("Choose Codex from the list or with Choose another….");
+                if (!File.Exists(codexPath) || !Path.GetFileName(codexPath).Equals("codex.exe", StringComparison.OrdinalIgnoreCase)) return OpResult.Fail("Choose codex.exe.");
+                var probed = await Task.Run(() => CodexLocator.Probe(new CodexInstall(codexPath, "Chosen in settings", null, null)));
+                if (probed.Problem is not null) return OpResult.Fail("Codex could not report its version: " + probed.Problem);
+                var previousCodex = _c.Settings.CodexPath;
+                _c.UpdateSettings(s => s.CodexPath = codexPath);
+                await Task.Run(_c.DetectCodex);
+                if (!string.Equals(_c.Codex?.Path, codexPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _c.UpdateSettings(s => s.CodexPath = previousCodex);
+                    await Task.Run(_c.DetectCodex);
+                    return OpResult.Fail("The selected installation is unavailable. The previous choice was restored.");
+                }
+                return OpResult.Success();
+            }
+            case "components.browseCodex":
+            {
+                var cfd = new Microsoft.Win32.OpenFileDialog { Filter = "Codex|codex.exe", Title = "Choose the Codex executable" };
+                if (cfd.ShowDialog(_owner) != true) return null;
+                _offeredExecutables[cfd.FileName] = true;
+                return cfd.FileName;
+            }
             case "components.installNode":
                 try
                 {
@@ -794,7 +820,7 @@ public sealed class Bridge : IDisposable
             case "hide": if (_owner is MainWindow h) h.HideToTray(); return null;
             case "exit": _ = App.Current.ExitCompletely(); return null;
             case "onboarding.complete":
-                if (_c.ClaudeReadinessFor() is { State: not "ready" } notReady) return OpResult.Fail(notReady.Message);
+                if (_c.OnboardingProblem() is { } notReady) return OpResult.Fail(notReady);
                 _c.UpdateSettings(s => s.OnboardingComplete = true);
                 return OpResult.Success();
             case "recovery.resumeEligible": return _c.ResumeEligible(Acc, SL(a, "missionIds") is { Count: > 0 } rsel ? rsel : null);
@@ -834,6 +860,8 @@ public sealed class Bridge : IDisposable
             notepadpp = Coordinator.FindNotepadPlusPlus(_c.Settings.NotepadPlusPlusPath),
             claudeInstalls = ClaudeLocator.FindAll(_c.Settings.ClaudePath).Select(i => { _offeredExecutables[i.Path] = true; return ClaudeLocator.Probe(i); }).ToList(),
             selected = _c.Claude,
+            codexInstalls = CodexLocator.FindAll(_c.Settings.CodexPath).Select(i => { _offeredExecutables[i.Path] = true; return CodexLocator.Probe(i); }).ToList(),
+            codexSelected = _c.Codex,
             capabilities = _c.Capabilities,
             inherited = LaunchBuilder.InheritedCustomizations(_c.ActiveAccountId is { } id && _c.GetAccount(id) is { Kind: not AccountKind.ExistingLogin } acc ? acc.ConfigDir : null),
         };

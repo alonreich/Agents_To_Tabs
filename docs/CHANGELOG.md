@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Settings › Updates and tools now finds OpenAI Codex on this PC and shows whether it is ready. Codex sessions come in a later version.
 - Groundwork for running OpenAI Codex next to Claude Code: the plan and the first internal step. Nothing changes in the app yet.
 - Safer and calmer: deleting a session or stopping a working Claude asks first and undo now lasts a minute; images you attached survive an account switch; adding an account keeps you where you are (with a *Switch to…* button); switching shows a progress screen; tabs no longer jump on their own by default and the selected tab always scrolls into view; Tab no longer changes words; real words like "wont" are left alone; pick American, British, Australian, Canadian or Indian spelling; Revise with AI asks before a billed run on API-key accounts; important "not done" messages stay longer.
 - Settings clean-up: the spelling switch now sits on the Spelling page and grays out its options when off; resets keep your dictionary (use the new *Clear dictionary…* to empty it); grammar rules load right away with common ones first; clearer save errors; usage limits are simple dropdowns; plainer labels for new-session permissions and the note button.

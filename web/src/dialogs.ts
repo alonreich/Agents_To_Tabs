@@ -1309,8 +1309,16 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
           h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
         h("div", { class: "actions start" },
           h("button", { dataset: { fk: "claude-choose" }, title: "Pick a claude.exe or claude.cmd file yourself.", onclick: async () => { const p = await call<string>("components.browseClaude"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseClaude", { path: p.data }); toast(x.ok ? picked : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } } }, "Choose another…"),
-          h("button", { dataset: { fk: "recheck" }, title: "Search this PC again for Claude Code, Node.js, npm and Git.", onclick: async () => { const r = await call("components.recheck"); if (!r.ok) toast(r.error ?? "Could not check again.", "failure"); await rerender(); } }, "Recheck"),
+          h("button", { dataset: { fk: "recheck" }, title: "Search this PC again for Claude Code, Codex, Node.js, npm and Git.", onclick: async () => { const r = await call("components.recheck"); if (!r.ok) toast(r.error ?? "Could not check again.", "failure"); await rerender(); } }, "Recheck"),
           !c.claudeInstalls?.length && h("button", { class: "primary", onclick: async () => { const x = await call("components.installClaude"); toast(x.ok ? x.message ?? "Installing Claude Code" : x.error ?? "Not installed", x.ok ? "info" : "failure"); } }, "Install Claude Code (npm)")),
+        about("Codex", "Optional. Agents To Tabs only finds Codex on this PC; it never installs or updates it. Recheck scans this PC again."),
+        h("div", { class: S.codex?.readiness?.state === "ready" ? "muted small" : "warn-text small", role: "status", dataset: { fk: "codex-state" } }, S.codex?.readiness?.message ?? "Looking for Codex…"),
+        s.codexPath && s.codexPath !== c.codexSelected?.path && h("p", { class: "warn-text" }, "The saved choice is unavailable: " + s.codexPath),
+        ...(c.codexInstalls ?? []).map((i: any) => h("label", { class: "row" },
+          h("input", { type: "radio", name: "codex", checked: c.codexSelected?.path === i.path, onchange: async () => { const x = await call("components.chooseCodex", { path: i.path }); toast(x.ok ? "Codex selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } }),
+          h("span", { class: "grow" }, i.path), h("span", { class: "muted" }, `${i.version ?? "?"} · ${i.source}${i.problem ? " · " + i.problem : ""}`))),
+        h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "codex-choose" }, title: "Pick a codex.exe file yourself.", onclick: async () => { const p = await call<string>("components.browseCodex"); if (!p.ok) { toast(p.error ?? "Could not open the file picker", "failure"); return; } if (p.data) { const x = await call("components.chooseCodex", { path: p.data }); toast(x.ok ? "Codex selected" : x.error ?? "Not selected", x.ok ? "success" : "failure"); await refresh(); } } }, "Choose another…")),
         about("Draft editor", "Choose Notepad++ to edit drafts outside this app. Automatic detection checks common installation folders."),
         s.notepadPlusPlusPath && s.notepadPlusPlusPath !== c.notepadpp && h("div", { class: "warn-text" }, "Saved editor missing: " + s.notepadPlusPlusPath),
         line("Notepad++ (optional)", c.notepadpp, !!c.notepadpp, h("span", { class: "row" },
@@ -1780,7 +1788,7 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
     retry.disabled = false; retry.textContent = "Retry";
     if (!r.ok) toast(r.error ?? "Could not check again.", "failure");
   } }, "Retry") as HTMLButtonElement;
-  const stateLabel: Record<string, string> = { ready: "ready", missing: "not found", incompatible: "too old", unverified: "not verified", checking: "checking…", broken: "update did not finish" };
+  const stateLabel: Record<string, string> = { ready: "ready", missing: "not found", incompatible: "too old", unverified: "not verified", checking: "checking…", broken: "update did not finish", unsupported: "not supported yet" };
   const signInSteps = (a: any) => a.kind === "ApiKey"
     ? h("div", { class: "muted small" }, `Billed per use to the API key's organization. The key is checked the first time a session starts.`)
     : a.signIn === "signed-in"
@@ -1788,7 +1796,10 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
       : a.kind === "ExistingLogin"
         ? h("div", { class: "warn-text small" }, "Check your regular Claude Code login. ", h("button", { class: "link", dataset: { fk: "setup-login-" + a.id }, onclick: () => openSignIn(a, toast) }, "Sign in…"))
         : h("div", { class: "warn-text small" }, "Not signed in yet. ", h("button", { class: "link", dataset: { fk: "setup-login-" + a.id }, onclick: () => openSignIn(a, toast) }, "Sign in…"), " Nothing is sent until you write the first instruction.");
-  const canStart = hasAccounts && claudeOk;
+  const codexAccounts = S.accounts.filter((a: any) => a.provider === "Codex");
+  const codexReady = S.codex?.readiness ?? { state: "checking", message: "Looking for Codex…" };
+  const codexOk = codexAccounts.length > 0 && codexReady.state === "ready";
+  const canStart = hasAccounts && (claudeOk || codexOk);
   root.append(h("div", { class: "onboarding" },
     h("img", { src: "icon.png", alt: "", width: 64, height: 64 }),
     h("h1", null, "Agents To Tabs"),
@@ -1802,6 +1813,8 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
           b.disabled = false; b.textContent = "Repair Claude Code";
           toast(x.ok ? x.message ?? "Repaired" : x.error ?? "Not repaired", x.ok ? "success" : "failure");
         } }, "Repair Claude Code") : null, retry, h("button", { class: "link", dataset: { fk: "setup-install" }, onclick: () => openSettings(S, toast, "Components") }, "Install or choose Claude Code…"))),
+      codexAccounts.length > 0 && h("li", { class: codexReady.state === "ready" ? "done" : "" }, `Codex: ${stateLabel[codexReady.state] ?? codexReady.state}`,
+        h("div", { class: codexReady.state === "ready" ? "muted small" : "warn-text small", role: "status", dataset: { fk: "setup-codex" } }, codexReady.message)),
       h("li", { class: hasAccounts ? "done" : "" }, "Account ", h("button", { dataset: { fk: "setup-account" }, class: hasAccounts ? "" : "primary", onclick: () => openAddAccount(S, toast) }, hasAccounts ? "Add another" : "Add account"),
         ...S.accounts.map((a: any) => h("div", { class: "small" }, h("strong", null, a.alias), " · ", a.billing, signInSteps(a)))),
       h("li", null, "Open a project and write a message.")),
@@ -1812,7 +1825,7 @@ export function renderOnboarding(root: HTMLElement, S: any, toast: Toast) {
       h("details", { open: expanded }, h("summary", null, "How Project works"), "Claude Code hooks enforce these rules. Windows does not isolate commands that the app cannot classify.")),
     h("p", { class: "muted small" }, "Notepad++ is optional. Drafts are saved on this PC and can be written offline; only sending needs Claude Code and a connection."),
     hasAccounts && h("button", { class: "primary", dataset: { fk: "setup-start" }, disabled: !canStart, title: canStart ? "" : "Claude Code must be ready first", onclick: async () => { const r = await call("onboarding.complete"); if (!r.ok) toast(r.error ?? "Could not finish setup. Try again.", "failure"); } }, "Start working"),
-    hasAccounts && !claudeOk && h("p", { class: "muted small" }, "Start working unlocks when Claude Code is ready.")));
+    hasAccounts && !canStart && h("p", { class: "muted small" }, codexAccounts.length ? "Start working unlocks when Claude Code or Codex is ready." : "Start working unlocks when Claude Code is ready.")));
 }
 
 export { relTime };

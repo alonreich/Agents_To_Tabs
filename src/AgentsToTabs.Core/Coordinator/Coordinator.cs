@@ -17,6 +17,7 @@ public sealed class CoordinatorOptions
     public string HookExePath { get; init; } = "";
     public bool StartTimers { get; init; } = true;
     public string? ClaudeExeOverride { get; init; }
+    public string? CodexExeOverride { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
     public bool HardenFolders { get; init; } = true;
     public Func<string, LaunchSpec, ITerminal>? TerminalFactory { get; init; }
@@ -130,6 +131,7 @@ public sealed partial class Coordinator : IDisposable
         Hooks.Start();
         _ = Task.Run(() => { try { CommitPendingSessionDeletes(all: true); } catch { } });
         _ = Task.Run(DetectClaude);
+        _ = Task.Run(DetectCodex);
         _ = Task.Run(() => { try { ReattachExchanges(); } catch { } });
         if (_opt.StartTimers)
         {
@@ -165,6 +167,27 @@ public sealed partial class Coordinator : IDisposable
             Capabilities = ClaudeLocator.Capabilities(_opt.ClaudeExeOverride is null ? best?.Version : "999.0.0");
             _claudeDetected = true;
             if (!ShuttingDown) ScheduleUsageLocked();
+        }
+        Changed();
+    }
+
+    public Providers.CodexInstall? Codex { get; private set; }
+
+    private volatile bool _codexDetected;
+
+    public void DetectCodex()
+    {
+        if (_opt.CodexExeOverride is { } o) { ApplyCodexDetection(o.Length == 0 ? [] : [Providers.CodexLocator.Probe(new Providers.CodexInstall(o, "Test override", null, null))]); return; }
+        if (_opt.ClaudeExeOverride is not null) { ApplyCodexDetection([]); return; }
+        ApplyCodexDetection(Providers.CodexLocator.FindAll(Settings.CodexPath).Select(Providers.CodexLocator.Probe).ToList());
+    }
+
+    internal void ApplyCodexDetection(List<Providers.CodexInstall> all)
+    {
+        lock (_gate)
+        {
+            Codex = Providers.CodexLocator.Pick(all) ?? all.FirstOrDefault();
+            _codexDetected = true;
         }
         Changed();
     }
@@ -440,7 +463,7 @@ public sealed partial class Coordinator : IDisposable
     }
 
     public static readonly string[] MachineSettings =
-        [nameof(AppSettings.ClaudePath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds)];
+        [nameof(AppSettings.ClaudePath), nameof(AppSettings.CodexPath), nameof(AppSettings.NotepadPlusPlusPath), nameof(AppSettings.OnboardingComplete), nameof(AppSettings.HiddenSessionIds)];
 
     public OpResult AcceptRisk(string kind)
     {
@@ -581,7 +604,7 @@ public sealed partial class Coordinator : IDisposable
     {
         "General" => "Reset General to its defaults? This replaces your choices in this section. Start with Windows, Reopen after Windows restarts and Start minimized stay as they are.",
         SpellingSection => "Reset Spelling to its defaults? Spelling and grammar checks and typo fixes turn on, English goes back to American, and every grammar rule turns back on. Your dictionary and ignored items stay.",
-        ToolsSection => "Reset Updates and tools to its defaults? Update checks turn on and skipped versions are shown again. The chosen Claude Code and Notepad++ stay.",
+        ToolsSection => "Reset Updates and tools to its defaults? Update checks turn on and skipped versions are shown again. The chosen Claude Code and Notepad++ stay, and so does the chosen Codex.",
         var name => $"Reset {name} to its defaults? This replaces your choices in this section.",
     };
 
