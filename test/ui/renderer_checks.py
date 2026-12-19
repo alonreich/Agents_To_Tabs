@@ -1946,6 +1946,10 @@ window.tick=()=>window.recv({data:{t:'state',data:SX}})})();""")
  gated=(ua.locator(".pane:not(.hidden) .ask").last.locator("[data-fk=ask-session]").count(),ua.locator(".pane:not(.hidden) .composer-revise").is_visible(),ua.locator(".pane:not(.hidden) .composer-attach").is_visible())
  check("PROV-1 A provider without those features hides Allow for this session, Revise and images",(0,False,False),gated)
  check("PROV-3 Modes missing for a provider are not offered",(True,False),("Restricted" in menu,"Turbo" in menu))
+ rule["request_id"]="q13"
+ ua.evaluate("(l)=>{SX.tabs[1].agent='Codex';SX.tabs[1].askId='q13';tick();recv({data:{t:'out',runId:'r2',first:4,seq:4,lens:[l.length],data:btoa(l)}})}",json.dumps(rule)+"\n"); ua.wait_for_timeout(150)
+ card=ua.locator(".pane:not(.hidden) .ask").last
+ check("PROV-9 Codex tabs name Codex on approval cards",("Codex asks",True),(card.get_attribute("aria-label"),card.locator(".ask-title").inner_text().startswith("Codex wants to")))
  ua.close()
  b.close()
  (out/"ui-results.json").write_text(json.dumps(results,indent=2),encoding="utf8")

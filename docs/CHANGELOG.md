@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Codex sessions now run in tabs. The app checks every command and file change Codex wants to make, asks you when needed, and blocks writes outside the project (except in Turbo).
 - You can add Codex accounts: sign in with ChatGPT or paste an OpenAI API key. Each Codex account has its own private sign-in, and a small badge shows which agent an account uses. Codex sessions come next.
 - Settings › Updates and tools now finds OpenAI Codex on this PC and shows whether it is ready. Codex sessions come in a later version.
 - Groundwork for running OpenAI Codex next to Claude Code: the plan and the first internal step. Nothing changes in the app yet.

@@ -47,7 +47,9 @@ public static class AgentProviders
 {
     public static readonly IAgentProvider ClaudeCode = new ClaudeCodeProvider();
 
-    public static IReadOnlyList<IAgentProvider> All { get; } = [ClaudeCode];
+    public static readonly IAgentProvider Codex = new CodexProvider();
+
+    public static IReadOnlyList<IAgentProvider> All { get; } = [ClaudeCode, Codex];
 
     public static IAgentProvider? TryFor(ProviderId id) => All.FirstOrDefault(p => p.Id == id);
 

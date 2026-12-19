@@ -6,6 +6,7 @@ using AgentsToTabs.Core.History;
 using AgentsToTabs.Core.Ipc;
 using AgentsToTabs.Core.Model;
 using AgentsToTabs.Core.Providers;
+using AgentsToTabs.Core.Providers.Codex;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -30,13 +31,14 @@ public sealed partial class Coordinator
             if (p.OwnerAccountId != m.AccountId) return OpResult.Fail("This project is owned by another account.");
             if (p.TransferState != "None") return OpResult.Fail("This project is in a transfer or handover. Reclaim it first.");
             if (ProviderProblem(m, acc) is { } providerProblem) return OpResult.Fail(providerProblem);
-            if (Claude is null) return OpResult.Fail(ClaudeMissingMessage);
+            if (m.Provider == ProviderId.Codex) { if (CodexProblem() is { } codexProblem) return OpResult.Fail(codexProblem); }
+            else if (Claude is null) return OpResult.Fail(ClaudeMissingMessage);
             if (m.External && ExternalActivityFor(m) is var ext && ext != "closed")
                 return OpResult.Fail(ext == "active"
                     ? "This conversation was written to in the last few minutes, so it is open in another terminal. Close it there, then try again."
                     : "Claude Code is running in another window and it might be this conversation. Close it there, or choose \"I closed it\" on the tab.");
             if (m.Mode == PermissionMode.Turbo && !m.TurboLaunchApproved) { m.Mode = PermissionMode.Project; SaveMission(m); }
-            if (ProtectionProblem(m.Mode) is { } unsupported) return OpResult.Fail(unsupported);
+            if (m.Provider == ProviderId.ClaudeCode && ProtectionProblem(m.Mode) is { } unsupported) return OpResult.Fail(unsupported);
             m.TurboLaunchApproved = false;
             var runId = Ids.New("run");
             var lease = new ControlLease(runId, m.AccountId);
@@ -62,8 +64,9 @@ public sealed partial class Coordinator
             SaveProject(p);
             var addDirs = p.Grants.Where(g => g.Kind == "folder" && GrantLifetime.UsableAtLaunch(g, Now, RunLive) && (g.Scope != "session" || g.RunIds.Contains(run.RunId))).Select(g => g.Target).ToList();
             var runtime = Paths.ProfileRuntimeDir(acc.Id);
-            var spec = run.Provider.BuildLaunch(new LaunchRequest(Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
-                run.RunId, Hooks.PipeName, runtime, LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir)));
+            var codex = run.Provider.Id == ProviderId.Codex;
+            var spec = run.Provider.BuildLaunch(new LaunchRequest(codex ? Codex!.Path : Claude!.Path, _opt.HookExePath, acc, ApiKeyFor(acc), m, p.Path, resume, m.Mode, addDirs,
+                run.RunId, Hooks.PipeName, runtime, codex ? null : LaunchBuilder.ExistingStatusLine(acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir)));
             run.SettingsPath = spec.SettingsPath;
             run.Nonce = spec.Nonce;
             var worker = _opt.TerminalFactory?.Invoke(run.RunId, spec) ?? run.Provider.Start(run.RunId, spec);
@@ -71,7 +74,14 @@ public sealed partial class Coordinator
             worker.Output += chunk => { try { TerminalOutput?.Invoke(run.RunId, chunk); } catch { } };
             worker.ExitedEvent += code => OnRunExited(run, code);
             AttachStructured(run, worker);
-            LogEvent("run-start", run.AccountId, run.MissionId, run.RunId, new { resume, mode = run.Mode.ToString(), pid = worker.ProcessId, cli = Claude.Version });
+            if (worker is IHookedSession hooked)
+                hooked.Begin(async (name, payload) =>
+                {
+                    payload["hook_event_name"] = name;
+                    var resp = await HandleHookAsync(new HookRequest(run.RunId, run.Nonce, "hook", JsonSerializer.SerializeToElement(payload)));
+                    return resp.Stdout;
+                });
+            LogEvent("run-start", run.AccountId, run.MissionId, run.RunId, new { resume, mode = run.Mode.ToString(), pid = worker.ProcessId, cli = codex ? Codex!.Version : Claude!.Version, provider = run.Provider.Id.ToString() });
         }
         catch (Exception e)
         {
@@ -88,11 +98,11 @@ public sealed partial class Coordinator
                 AddNotice(new Notice
                 {
                     AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "launch-" + m.Id,
-                    Headline = "Could not start Claude Code", Sentence = e.Message, ActionLabel = "Updates and tools", Action = "settings:components",
+                    Headline = $"Could not start {ProviderName(m.Provider)}", Sentence = e.Message, ActionLabel = "Updates and tools", Action = "settings:components",
                 });
             }
             Changed();
-            return OpResult.Fail("Could not start Claude Code: " + e.Message);
+            return OpResult.Fail($"Could not start {ProviderName(m.Provider)}: " + e.Message);
         }
         if (m.StartCommit is null && GitOps.IsRepo(p.Path))
             _ = Task.Run(() =>
@@ -124,7 +134,7 @@ public sealed partial class Coordinator
                 if (!wasStopping)
                 {
                     m.Interrupted = true;
-                    m.InterruptedNote = $"Claude Code exited unexpectedly (code {code?.ToString() ?? "unknown"})";
+                    m.InterruptedNote = $"{ProviderName(m.Provider)} exited unexpectedly (code {code?.ToString() ?? "unknown"})";
                     AddNotice(new Notice
                     {
                         AccountId = m.AccountId, MissionId = m.Id, Kind = "failure", Actionable = true, GroupKey = "exit-" + m.Id,
@@ -409,6 +419,12 @@ public sealed partial class Coordinator
         run.ObservedSessionId = sid;
         run.ObservedCwd = Str(p, "cwd");
         var m = Missions[run.MissionId];
+        if (run.Provider.Id == ProviderId.Codex && sid is not null && Str(p, "source") is "startup" or "fork" && !m.Started && !sid.Equals(m.ConversationId, StringComparison.OrdinalIgnoreCase))
+        {
+            LogEvent("codex-thread", run.AccountId, run.MissionId, run.RunId, new { source = Str(p, "source") });
+            m.ConversationId = sid;
+            SaveMission(m);
+        }
         if (sid is null)
         {
             run.IdentityVerified = false;

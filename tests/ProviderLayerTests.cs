@@ -12,19 +12,19 @@ public class ProviderLayerTests
     private static IReadOnlyList<AgentEvent> N(string json) => Claude.Normalize(JsonDocument.Parse(json).RootElement.Clone());
 
     [Fact]
-    public void ClaudeIsTheOnlyProviderAndKeepsEveryCapability()
+    public void ClaudeKeepsEveryCapabilityAndCodexIsRegistered()
     {
         Assert.Equal(ProviderId.ClaudeCode, Claude.Id);
         Assert.Equal("Claude Code", Claude.DisplayName);
         Assert.Equal("Claude", Claude.AgentName);
         Assert.Same(Claude, AgentProviders.For(ProviderId.ClaudeCode));
-        Assert.Single(AgentProviders.All);
-        Assert.Equal("Codex sessions cannot run in this version yet.", Assert.Throws<NotSupportedException>(() => AgentProviders.For(ProviderId.Codex)).Message);
+        Assert.Equal([ProviderId.ClaudeCode, ProviderId.Codex], AgentProviders.All.Select(p => p.Id));
+        Assert.Same(AgentProviders.Codex, AgentProviders.For(ProviderId.Codex));
         var caps = Claude.Capabilities;
         Assert.All(typeof(ProviderCapabilities).GetProperties().Where(p => p.PropertyType == typeof(bool)), p => Assert.True((bool)p.GetValue(caps)!, p.Name));
         Assert.Same(AgentsToTabs.Core.Claude.LaunchBuilder.SanitizedVariables, Claude.SanitizedVariables);
         Assert.Same(Claude, AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Mission()));
-        Assert.Null(AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Mission { Provider = ProviderId.Codex }));
+        Assert.Same(AgentProviders.Codex, AgentsToTabs.Core.Coordinator.Coordinator.ProviderFor(new Mission { Provider = ProviderId.Codex }));
     }
 
     [Fact]

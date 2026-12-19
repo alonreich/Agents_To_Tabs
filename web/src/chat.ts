@@ -259,6 +259,9 @@ export class ChatView {
   onAccounts?: () => void;
   onSuggestion?: (text: string | null) => void;
   allowSessionRule: () => boolean = () => true;
+  agentName: () => string = () => "Claude";
+  private get agent() { return this.agentName() || "Claude"; }
+  private get product() { return this.agent === "Claude" ? "Claude Code" : this.agent; }
   onReply?: (text: string) => void;
   private lastReply = "";
 
@@ -266,7 +269,7 @@ export class ChatView {
     this.viewId = viewId;
     this.missionId = missionId;
     this.list = h("div", { class: "chat-list", role: "log", "aria-label": "Conversation", "aria-live": "off" });
-    this.empty = h("div", { class: "chat-empty" }, h("div", { class: "chat-empty-title" }, "Start the conversation"), h("div", null, "Type a message below. Claude works in this project and asks here before anything that needs your approval."));
+    this.empty = h("div", { class: "chat-empty" }, h("div", { class: "chat-empty-title" }, "Start the conversation"), h("div", null, "Type a message below. The agent works in this project and asks here before anything that needs your approval."));
     this.status = h("div", { class: "chat-status", hidden: true });
     const scroller = h("div", { class: "chat-scroll", tabindex: "0" }, h("div", { class: "chat-inner" }, this.empty, this.list, this.status));
     this.toolsToggle = h("button", { type: "button", class: "chat-tools-toggle", onclick: () => this.setToolsOpen(!this.toolsOpen) }) as HTMLButtonElement;
@@ -337,7 +340,7 @@ export class ChatView {
     this.pending = [];
     this.evictedShown = false;
     if (!runId) { this.attaching = false; this.setWorking(false); return; }
-    if (had) this.add(h("div", { class: "chat-divider" }, "Claude Code restarted"));
+    if (had) this.add(h("div", { class: "chat-divider" }, `${this.product} restarted`));
     this.attaching = true;
     const r = await call<any>("snapshot", { runId });
     if (this.runId !== runId) return;
@@ -409,7 +412,7 @@ export class ChatView {
     this.setWorking(false);
     for (const [, l] of this.live) l.el.remove();
     this.live.clear();
-    this.add(h("div", { class: "chat-divider" + (code ? " bad" : "") }, code ? `Claude Code stopped (exit ${code})` : "Claude Code stopped"));
+    this.add(h("div", { class: "chat-divider" + (code ? " bad" : "") }, code ? `${this.product} stopped (exit ${code})` : `${this.product} stopped`));
     this.refresh();
   }
 
@@ -450,7 +453,7 @@ export class ChatView {
 
   private add(node: HTMLElement) { this.list.append(node); return node; }
 
-  private setWorking(on: boolean, label = "Claude is working") {
+  private setWorking(on: boolean, label = `${this.agent} is working`) {
     this.working = on;
     this.status.hidden = !on;
     if (on) clear(this.status).append(h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), " ", label);
@@ -580,7 +583,7 @@ export class ChatView {
   }
 
   private signInNeeded() {
-    this.add(h("div", { class: "chat-system bad" }, "Claude Code is not signed in for this account. ",
+    this.add(h("div", { class: "chat-system bad" }, `${this.product} is not signed in for this account. `,
       h("button", { class: "link", type: "button", onclick: () => this.onAccounts?.() }, "Open Accounts")));
   }
 
@@ -728,7 +731,7 @@ export class ChatView {
   private note(kind: string, text: string) {
     if (!text.trim()) return;
     if (!this.diagnostics) {
-      this.diagnostics = h("details", { class: "chat-diag" }, h("summary", null, "Messages from Claude Code"), h("pre"));
+      this.diagnostics = h("details", { class: "chat-diag" }, h("summary", null, `Messages from ${this.product}`), h("pre"));
       this.add(this.diagnostics);
     }
     const pre = this.diagnostics.querySelector("pre")!;
@@ -738,7 +741,7 @@ export class ChatView {
   private askCard(requestId: string, req: Json) {
     if (!requestId || this.asks.has(requestId)) return;
     const tool = str(req.tool_name) || "a tool";
-    const card = h("div", { class: "ask", role: "group", "aria-label": "Claude asks", dataset: { state: "open", tool } });
+    const card = h("div", { class: "ask", role: "group", "aria-label": `${this.agent} asks`, dataset: { state: "open", tool } });
     card.append(this.askBody(requestId, tool, req));
     this.asks.set(requestId, card);
     this.add(card);
@@ -756,7 +759,7 @@ export class ChatView {
     const sessionRule = Array.isArray(req.permission_suggestions) && req.permission_suggestions.some((x: Json) =>
       (x?.type === "addRules" && x.behavior === "allow" && Array.isArray(x.rules) && x.rules.length > 0) || (x?.type === "addDirectories" && Array.isArray(x.directories) && x.directories.length > 0));
     const allowBtn = h("button", { class: "primary", type: "button", dataset: { fk: "ask-allow" }, onclick: () => this.answer(requestId, true) }, "Allow") as HTMLButtonElement;
-    const sessionBtn = sessionRule && this.allowSessionRule() ? h("button", { type: "button", dataset: { fk: "ask-session" }, title: "Allow this and similar requests until Claude Code stops", onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session") as HTMLButtonElement : null;
+    const sessionBtn = sessionRule && this.allowSessionRule() ? h("button", { type: "button", dataset: { fk: "ask-session" }, title: `Allow this and similar requests until ${this.product} stops`, onclick: () => this.answer(requestId, true, undefined, undefined, true) }, "Allow for this session") as HTMLButtonElement : null;
     const denyBtn = h("button", { type: "button", dataset: { fk: "ask-deny" }, onclick: () => this.answer(requestId, false, undefined, note.value) }, "Deny") as HTMLButtonElement;
     const hint = h("div", { class: "ask-hint small", role: "status" });
     const syncNote = () => {
@@ -769,7 +772,7 @@ export class ChatView {
     note.addEventListener("input", syncNote);
     note.addEventListener("keydown", (e) => { if (e.key === "Enter" && note.value.trim() && !denyBtn.disabled) { e.preventDefault(); denyBtn.click(); } });
     return h("div", { class: "ask-inner" },
-      h("div", { class: "ask-title" }, "Claude wants to ", h("b", null, askVerb(tool))),
+      h("div", { class: "ask-title" }, `${this.agent} wants to `, h("b", null, askVerb(tool))),
       summary && h("div", { class: "ask-summary" }, short(summary, 300)),
       reason && h("div", { class: "ask-reason" }, reason),
       h("details", { class: "ask-detail" }, h("summary", null, "Details"), this.toolDetail(tool, input)),
@@ -829,7 +832,7 @@ export class ChatView {
     if (!live || live.disabled) return;
     card.querySelectorAll<HTMLButtonElement>("button[data-noted]").forEach((b) => {
       b.disabled = b.dataset.noted === "1";
-      b.title = b.dataset.noted === "1" ? "Clear the note to allow. A note goes only with Deny." : b.dataset.fk === "ask-session" ? "Allow this and similar requests until Claude Code stops" : "";
+      b.title = b.dataset.noted === "1" ? "Clear the note to allow. A note goes only with Deny." : b.dataset.fk === "ask-session" ? `Allow this and similar requests until ${this.product} stops` : "";
     });
   }
 
@@ -840,7 +843,7 @@ export class ChatView {
     this.syncAskButtons(card);
     const outcome = card.querySelector(".ask-outcome");
     const question = card.dataset.tool === "AskUserQuestion";
-    if (outcome) outcome.textContent = ({ allowed: question ? "Answered" : "Allowed", denied: question ? "Skipped" : "Denied", withdrawn: "Claude withdrew this question", closed: "No longer waiting" } as Record<string, string>)[card.dataset.state ?? ""]
+    if (outcome) outcome.textContent = ({ allowed: question ? "Answered" : "Allowed", denied: question ? "Skipped" : "Denied", withdrawn: `${this.agent} withdrew this question`, closed: "No longer waiting" } as Record<string, string>)[card.dataset.state ?? ""]
       ?? (open && !this.isController ? "Take control of this tab to answer" : "");
   }
 }

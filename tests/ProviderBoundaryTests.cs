@@ -54,18 +54,18 @@ public class ProviderBoundaryTests
     }
 
     [Fact]
-    public async Task CodexSessionsAreRecordedButCannotRunOrUseMissingFeaturesYet()
+    public async Task CodexSessionsNeedCodexAndRefuseMissingFeatures()
     {
         using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
         var c = f.C;
         var acc = Codex(f, "Codex");
         var created = c.NewSession(acc, f.ProjectA.Path, Priority.Normal, PermissionMode.Project, "Codex work");
         Assert.True(created.Ok, created.Message);
-        Assert.Equal("The tab is open, but Codex did not start: Codex sessions cannot run in this version yet.", created.Message);
+        Assert.Equal("The tab is open, but Codex did not start: " + c.CodexProblem(), created.Message);
         var mission = created.Id!;
         Assert.Equal(ProviderId.Codex, c.Missions[mission].Provider);
         Assert.Null(c.RunFor(mission));
-        Assert.Equal("Codex sessions cannot run in this version yet.", c.StartRun(mission, false).Message);
+        Assert.Equal(c.CodexProblem(), c.StartRun(mission, false).Message);
         var revise = await c.ReviseAsync(mission, "fix this text please", null);
         Assert.False(revise.Ok);
         Assert.Equal("Revise with AI for Codex sessions comes in a later version.", revise.Message);
@@ -94,7 +94,7 @@ public class ProviderBoundaryTests
         Assert.True(ProviderCatalog.Codex.Capabilities.Revise);
         Assert.Same(ProviderCatalog.ClaudeCode, ProviderCatalog.Info(ProviderId.ClaudeCode));
         Assert.Same(ProviderCatalog.Codex, ProviderCatalog.Info(ProviderId.Codex));
-        Assert.Null(AgentProviders.TryFor(ProviderId.Codex));
+        Assert.Same(AgentProviders.Codex, AgentProviders.TryFor(ProviderId.Codex));
     }
 
     [Fact]

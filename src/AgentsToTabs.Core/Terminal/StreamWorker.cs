@@ -79,7 +79,18 @@ public sealed class StreamWorker : ITerminal, IStructuredSession
 
     public static StreamWorker ForTests(string runId, Action<byte[]> sink) => new(runId, null, sink, 1024 * 1024);
 
+    public static StreamWorker Virtual(string runId, long maxBufferBytes = 8 * 1024 * 1024) => new(runId, null, null, maxBufferBytes);
+
     public void FeedForTests(string line) => HandleLine(line);
+
+    public void Feed(string line) => HandleLine(line);
+
+    public void MarkExited(int? code)
+    {
+        Exited = true;
+        ExitCode = code;
+        foreach (var p in _pending.Values) p.TrySetResult(null);
+    }
 
     private void ReadLoop()
     {

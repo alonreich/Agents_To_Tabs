@@ -124,11 +124,11 @@ public sealed class CodexConnection : IDisposable
     public async Task LoginWithKeyAsync(string apiKey, TimeSpan timeout) =>
         await Peer.RequestAsync("account/login/start", new JsonObject { ["type"] = "apiKey", ["apiKey"] = apiKey }, timeout).ConfigureAwait(false);
 
-    public void CloseInput() => _proc?.CloseInput();
+    public void CloseInput() { _proc?.CloseInput(); if (_proc is null && !Exited) EndForTests(0); }
 
     public bool WaitForExit(TimeSpan t) => _proc is null || _proc.WaitForExit(t);
 
-    public void Kill() { _proc?.TerminateTree(); if (_proc is null) EndForTests(1); }
+    public void Kill() { _proc?.TerminateTree(); if (_proc is null && !Exited) EndForTests(1); }
 
     public void Dispose()
     {

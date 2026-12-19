@@ -1,6 +1,6 @@
 # Providers: Claude Code today, OpenAI Codex planned
 
-Status: **Phase 4 done** (provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). Codex sessions cannot run yet. The app runs only Claude Code. This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
+Status: **Phase 5 done** (Codex sessions through `codex app-server` with every approval checked by the app; provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
 
 ## Facts checked locally (2026-12-19)
 
@@ -120,6 +120,7 @@ Decision column: **G** generic already · **A** abstract behind the provider int
 | Questions answered only in the app | `item/tool/requestUserInput`, approvals over stdio, checked against the open request id and lease | same |
 | User config cannot widen behavior | Isolated `CODEX_HOME`, `--strict-config`, `-c` overrides; machine-wide managed config may still apply | same, minus managed config |
 | Child processes die with the session | Job object; Windows sandbox helper behavior unverified | B6 |
+| Sandbox actually enforced on Windows | Codex 0.174.0 reports `windowsSandbox/readiness` `notConfigured` on a fresh `CODEX_HOME`, so `read-only` may not be enforced by the OS; the app's approval checks are the gate | **weaker**, documented (Phase 5) |
 | Turbo explicit and consented | Offered for Codex (`approvalPolicy: never`, `danger-full-access` in `thread/start`; never the CLI bypass flags) after the same one-time waiver and red label | same |
 
 ## Decisions (user, 2026-12-19)

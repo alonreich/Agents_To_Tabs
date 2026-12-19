@@ -657,8 +657,9 @@ function ensurePane(t: any): Pane {
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
   term.onSuggestion = (text) => editor.setSuggestion(capsOf(t.viewId).promptSuggestions === false ? null : text);
   term.allowSessionRule = () => capsOf(t.viewId).sessionScopedAllow !== false;
+  term.agentName = () => S.tabs?.find((x: any) => x.viewId === t.viewId)?.agent ?? "Claude";
   editor.applyCaps({ revise: capsOf(t.viewId).revise !== false, images: capsOf(t.viewId).images !== false });
-  term.onReply = (text) => { if (t.viewId === activeViewId) announce(text ? `Claude replied: ${text}` : "Claude finished."); };
+  term.onReply = (text) => { if (t.viewId === activeViewId) { const who = S.tabs?.find((x: any) => x.viewId === t.viewId)?.agent ?? "Claude"; announce(text ? `${who} replied: ${text}` : `${who} finished.`); } };
   term.onAccounts = () => { const a = S.accounts.find((x: any) => x.id === S.activeAccountId); if (a) openSignIn(a, toast); else openSettings(S, toast, "Accounts"); };
   const title = h("div", { class: "titlerow" });
   const holds = h("div", { class: "holds" });

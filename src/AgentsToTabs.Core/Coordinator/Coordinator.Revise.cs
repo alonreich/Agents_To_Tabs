@@ -1,6 +1,7 @@
 using System.Text;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -23,7 +24,7 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m) || !Accounts.TryGetValue(m.AccountId, out a!)) { cts.Dispose(); return OpResult.Fail("This session no longer exists."); }
-            if ((CapabilityProblem(m, c => c.Revise, "Revise with AI") ?? (ProviderFor(m) is null ? $"Revise with AI for {ProviderName(m.Provider)} sessions comes in a later version." : null)) is { } noRevise)
+            if ((CapabilityProblem(m, c => c.Revise, "Revise with AI") ?? (ProviderFor(m) is null || m.Provider == ProviderId.Codex ? $"Revise with AI for {ProviderName(m.Provider)} sessions comes in a later version." : null)) is { } noRevise)
             { cts.Dispose(); return OpResult.Fail(noRevise); }
             if (Claude is null) { cts.Dispose(); return OpResult.Fail(ClaudeMissingMessage); }
             if (_revisions.ContainsKey(a.Id)) { cts.Dispose(); return OpResult.Fail("A revision is already running for this account. Wait for it or cancel it."); }

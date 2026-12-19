@@ -12,6 +12,7 @@ public sealed class LaunchSpec
     public required Dictionary<string, string> Env { get; init; }
     public required string SettingsPath { get; init; }
     public required string Nonce { get; init; }
+    public Providers.Codex.CodexSessionPlan? Codex { get; init; }
 }
 
 public static class LaunchBuilder
