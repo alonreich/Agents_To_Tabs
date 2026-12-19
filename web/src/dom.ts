@@ -93,7 +93,9 @@ export function uid(): string {
 
 export function put(el: Element, ...children: Child[]) { append(el, children); return el; }
 
-export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string; key?: string } | { heading: string } | "sep" | null | false | undefined;
+export type MenuEntry = { label: string; onClick: () => void; danger?: boolean; checked?: boolean; detail?: string; key?: string; icon?: "sparkle" } | { heading: string } | "sep" | null | false | undefined;
+
+const MENU_SPARKLE = '<svg class="ai-sparkle" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5l1.4 3.6L13 6.5 9.4 7.9 8 11.5 6.6 7.9 3 6.5l3.6-1.4z" fill="currentColor"/><path d="M13 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg>';
 
 let openMenuEl: HTMLElement | null = null;
 let openMenuAnchor: HTMLElement | null = null;
@@ -124,6 +126,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], at?: { x: nu
       "aria-keyshortcuts": e.key ? e.key.replace(/Ctrl/g, "Control") : undefined,
       onclick: () => { closeMenu(); back(); e.onClick(); },
     }, ...(e.key ? [h("span", { class: "menu-main" }, text, detail), h("kbd", { class: "menu-key", "aria-hidden": "true" }, e.key)] : [text, detail])) as HTMLButtonElement;
+    if (e.icon === "sparkle") { b.classList.add("has-icon"); b.insertAdjacentHTML("afterbegin", MENU_SPARKLE); }
     items.push(b);
     menu.appendChild(b);
   }

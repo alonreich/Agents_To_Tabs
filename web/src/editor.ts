@@ -7,7 +7,9 @@ import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language"
 import { autocompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
-import { phraseField, acceptPhrase, dismissPhrase, issueField, grammarPlugin, issueClicks, fixAtCursor, loadPhrases, refreshIssues } from "./assist";
+import { phraseField, acceptPhrase, dismissPhrase, issueField, grammarPlugin, issueClicks, fixAtCursor, loadPhrases, refreshIssues, singleFixAtCursor, jumpIssue, fixAllSpelling, autoCorrectInput, issueAt, issueMenuEntries, issues as issueList } from "./assist";
+import { openRevise, sparkle } from "./revise";
+import type { MenuEntry } from "./dom";
 
 const setGhost = StateEffect.define<string | null>();
 
@@ -74,6 +76,9 @@ export class PromptEditor {
   private count = h("span", { class: "image-count", role: "status" });
   private attach = h("button", { class: "icon composer-attach", title: "Attach images or paste with Ctrl+V · Up to 8 images, 5 MB each", "aria-label": "Attach images, up to 8, 5 MB each", onclick: () => this.fileInput.click() }, "📎");
   private expand = h("button", { class: "icon composer-expand", "aria-keyshortcuts": "Control+Shift+E", onclick: () => this.toggleSize() });
+  private issueBadge = h("button", { class: "link issue-badge", hidden: true, title: "Spelling and grammar · F8 next, Shift+F8 previous", "aria-keyshortcuts": "F8", onclick: () => this.issueMenu() }) as HTMLButtonElement;
+  private reviseBtn = sparkle(h("button", { class: "icon composer-revise", title: "Revise with AI (Ctrl+Shift+A): fix the wording, answer a few questions, get a clearer prompt. Your session is not touched.", "aria-label": "Revise with AI", "aria-keyshortcuts": "Control+Shift+A", onclick: () => this.revise() }) as HTMLButtonElement);
+  private issueTotal = -1;
   private help = new Compartment();
   private statusTimer = 0;
   private disposed = false;
@@ -132,6 +137,7 @@ export class PromptEditor {
           markdown(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           this.help.of(this.placeholder()),
           ghostField, phraseField, issueField, grammarPlugin, issueClicks,
+          autoCorrectInput((word, fix) => this.flashHint(`Corrected “${word}” → “${fix}” · Ctrl+Z to undo`)),
           this.spell.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
           this.wrap.of(opts.wrap ? EditorView.lineWrapping : []),
           this.lock.of([]),
@@ -140,8 +146,11 @@ export class PromptEditor {
           EditorView.contentAttributes.of({ "aria-label": "Message Claude", autocorrect: "on", autocapitalize: "sentences" }),
           EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
-            { key: "Tab", run: (view) => acceptGhost(view) || acceptPhrase(view) },
+            { key: "Tab", run: (view) => acceptGhost(view) || acceptPhrase(view) || singleFixAtCursor(view) },
             { key: "Mod-.", run: fixAtCursor, preventDefault: true },
+            { key: "F8", run: (view) => jumpIssue(view, 1), preventDefault: true },
+            { key: "Shift-F8", run: (view) => jumpIssue(view, -1), preventDefault: true },
+            { key: "Mod-Shift-a", run: () => { this.revise(); return true; }, preventDefault: true },
             { key: "Mod-Shift-r", run: () => { void this.openRecipes(); return true; }, preventDefault: true },
             { key: "ArrowUp", run: (view) => this.recallStep(view, -1) },
             { key: "ArrowDown", run: (view) => this.recallStep(view, 1) },
@@ -156,6 +165,7 @@ export class PromptEditor {
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) this.updateSendState();
+            if (u.transactions.some((t) => t.effects.length) || u.docChanged) this.updateIssueBadge();
             if (u.docChanged && !this.recalling) this.recall = null;
             if (u.docChanged && !u.state.field(ghostField)) u.view.contentDOM.removeAttribute("aria-description");
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
@@ -170,8 +180,8 @@ export class PromptEditor {
       this.imageRow,
       h("div", { class: "composer-box", onmousedown: (e: MouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); this.focus(); } } },
         h("div", { class: "ed-body" }, this.view.dom),
-        h("div", { class: "composer-actions" }, this.expand, this.attach, this.recipesBtn, this.moreBtn, this.sendBtn)),
-      h("div", { class: "composer-meta" }, this.status, this.count, this.reason, this.hint),
+        h("div", { class: "composer-actions" }, this.expand, this.attach, this.reviseBtn, this.recipesBtn, this.moreBtn, this.sendBtn)),
+      h("div", { class: "composer-meta" }, this.status, this.count, this.issueBadge, this.reason, this.hint),
       this.fileInput);
     this.fileInput.addEventListener("change", () => { void this.attachFiles([...(this.fileInput.files ?? [])]); this.fileInput.value = ""; });
     this.view.dom.addEventListener("paste", (e) => {
@@ -429,7 +439,7 @@ export class PromptEditor {
     const action = s.label === "Queue" ? "queue" : "send";
     const reason = failed ? "Remove failed images to continue" : pending ? "Preparing images…" : s.reason;
     const hint = key + " to " + action + " · " + (this.ctrlEnter ? "Enter" : "Shift+Enter") + " for a new line";
-    if (this.hint.textContent !== hint) this.hint.textContent = hint;
+    if (!this.hint.classList.contains("flash") && this.hint.textContent !== hint) this.hint.textContent = hint;
     const shown = failed || pending || !s.quiet ? reason ?? "" : "";
     if (this.reason.textContent !== shown) this.reason.textContent = shown;
     this.reason.title = reason ?? "";
@@ -824,6 +834,57 @@ export class PromptEditor {
     this.focus();
   }
   selectedText() { const s = this.view.state.selection.main; return this.view.state.sliceDoc(s.from, s.to); }
+  private hintTimer = 0;
+  private flashHint(text: string) {
+    clearTimeout(this.hintTimer);
+    this.hint.textContent = text;
+    this.hint.classList.add("flash");
+    this.hintTimer = window.setTimeout(() => { this.hint.classList.remove("flash"); this.hint.textContent = ""; this.updateSendState(); }, 4000);
+  }
+  notify(text: string) { this.flashHint(text); }
+  private updateIssueBadge() {
+    const list = issueList(this.view);
+    if (list.length === this.issueTotal) return;
+    this.issueTotal = list.length;
+    this.issueBadge.hidden = list.length === 0;
+    this.issueBadge.textContent = list.length === 1 ? "1 issue" : `${list.length} issues`;
+    this.issueBadge.setAttribute("aria-label", `${this.issueBadge.textContent}. Press F8 to go to the next one.`);
+  }
+  private issueMenu() {
+    const list = issueList(this.view);
+    const simple = list.filter((i) => i.kind === "spell" && i.fixes.length === 1).length;
+    openMenu(this.issueBadge, [
+      { heading: list.length === 1 ? "1 spelling or grammar issue" : `${list.length} spelling or grammar issues` },
+      { label: "Go to next issue", key: "F8", onClick: () => { this.view.focus(); jumpIssue(this.view, 1); } },
+      { label: "Go to previous issue", key: "Shift+F8", onClick: () => { this.view.focus(); jumpIssue(this.view, -1); } },
+      simple ? { label: `Fix all spelling (${simple})`, detail: "only words with one suggestion", onClick: () => { const n = fixAllSpelling(this.view); this.view.focus(); this.flashHint(`Fixed ${n} ${n === 1 ? "word" : "words"} · Ctrl+Z to undo`); } } : null,
+      "sep",
+      { label: "Revise with AI…", key: "Ctrl+Shift+A", onClick: () => this.revise() },
+    ]);
+  }
+  revise() {
+    const text = this.view.state.doc.toString();
+    if (!text.trim()) { this.host.toast("Write your message first, then revise it.", "info"); return; }
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    openRevise({
+      missionId: this.missionId, text, toast: (t, k) => this.host.toast(t, k),
+      apply: (next) => {
+        this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next }, selection: { anchor: next.length }, userEvent: "input.revise", scrollIntoView: true });
+        this.focus();
+        this.flashHint("Replaced with the revised text · Ctrl+Z to undo");
+      },
+    });
+  }
+  contextEntries(target: Element, x: number, y: number): MenuEntry[] {
+    const entries: MenuEntry[] = [];
+    if (target.closest(".cm-issue-spell, .cm-issue-grammar")) {
+      const pos = this.view.posAtCoords({ x, y });
+      const issue = pos == null ? null : issueAt(this.view, pos);
+      if (issue) entries.push(...issueMenuEntries(this.view, issue), "sep");
+    }
+    if (this.view.state.doc.toString().trim() && !this.mirror) entries.push({ label: "Revise with AI", icon: "sparkle", detail: "fix wording, ask, improve", key: "Ctrl+Shift+A", onClick: () => this.revise() }, "sep");
+    return entries;
+  }
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
   dispose() { this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }

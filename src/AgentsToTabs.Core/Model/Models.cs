@@ -338,6 +338,10 @@ public sealed class AppSettings
     public bool WindowsNotifications { get; set; } = true;
     public bool OfferOwnCopy { get; set; } = true;
     public bool GrammarCheck { get; set; } = true;
+    public bool AutoCorrect { get; set; } = true;
+    public List<string> SpellingWords { get; set; } = [];
+    public List<string> IgnoredIssues { get; set; } = [];
+    public List<string> DisabledGrammarRules { get; set; } = [];
     public bool OnboardingComplete { get; set; }
     public bool TurboRiskAccepted { get; set; }
     public bool CheckUpdates { get; set; } = true;

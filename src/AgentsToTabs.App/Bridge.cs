@@ -208,6 +208,11 @@ public sealed class Bridge : IDisposable
             ? v.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "mine" or "new").ToDictionary(p => p.Name, p => p.Value.GetString()!)
             : null;
 
+    private static List<ReviseAnswer> ReviseAnswers(JsonElement a) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty("answers", out var v) && v.ValueKind == JsonValueKind.Array
+            ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new ReviseAnswer(S(x, "question"), S(x, "answer"))).Take(RevisePrompt.MaxAnswers + 1).ToList()
+            : [];
+
     private static long? LN(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var l) ? l : null;
 
     private static bool B(JsonElement a, string n) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
@@ -245,7 +250,7 @@ public sealed class Bridge : IDisposable
     private bool ConfirmNative(string title, string text) =>
         System.Windows.MessageBox.Show(_owner, text, title, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel) == System.Windows.MessageBoxResult.OK;
 
-    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "session.undoDelete", "risk.accept", "updates.check", "updates.skip", "updates.dismiss", "updates.install", "updates.setAuto", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed"];
+    private static readonly HashSet<string> Unscoped = ["finder.open", "finder.remove", "finder.summary", "session.undoDelete", "risk.accept", "updates.check", "updates.skip", "updates.dismiss", "updates.install", "updates.setAuto", "accounts.switch", "accounts.remove", "accounts.removalPlan", "accounts.confirmBilling", "reclaim", "state", "theme", "drafts.flushed", "spelling.import", "spelling.export"];
 
     private string? Guard(string name, JsonElement a)
     {
@@ -682,6 +687,34 @@ public sealed class Bridge : IDisposable
                 return _c.AddGrant(S(a, "projectId"), g, Acc);
             case "grants.revoke": return _c.RevokeGrant(S(a, "projectId"), S(a, "grantId"), Acc);
             case "phrases": return _c.Phrases();
+            case "grammar.projectWords": return await Task.Run(() => _c.ProjectWords(S(a, "missionId")));
+            case "spelling.import":
+            {
+                var od = new Microsoft.Win32.OpenFileDialog { Title = "Import dictionary words", Filter = "Word list|*.txt;*.dic|All files|*.*" };
+                if (od.ShowDialog(_owner) != true) return OpResult.Cancelled("Nothing was imported.");
+                var file = od.FileName;
+                return await Task.Run(() =>
+                {
+                    try
+                    {
+                        if (new FileInfo(file).Length > 1024 * 1024) return OpResult.Fail("This file is too large for a word list.");
+                        return _c.ImportSpellingWords(File.ReadAllText(file));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be read: " + ex.Message); }
+                });
+            }
+            case "spelling.export":
+            {
+                var sd = new Microsoft.Win32.SaveFileDialog { Title = "Export dictionary words", Filter = "Word list|*.txt", FileName = "AgentsToTabs-words.txt", AddExtension = true };
+                if (sd.ShowDialog(_owner) != true) return OpResult.Cancelled("Nothing was exported.");
+                var text = _c.ExportSpellingWords();
+                var file = sd.FileName;
+                try { await Task.Run(() => File.WriteAllText(file, text)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return OpResult.Fail("The file could not be written: " + ex.Message); }
+                return OpResult.Success(message: "Dictionary exported.");
+            }
+            case "revise": return await _c.ReviseAsync(S(a, "missionId"), S(a, "text"), ReviseAnswers(a));
+            case "revise.cancel": return _c.CancelRevise(S(a, "missionId"));
             case "phrases.forget":
                 if (!ConfirmNative("Forget learned phrases", "Agents To Tabs will forget the sentences it learned from your messages. Suggestions start again from new messages.")) return OpResult.Cancelled("Nothing was forgotten.");
                 return _c.ForgetPhrases();

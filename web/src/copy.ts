@@ -7,6 +7,7 @@ export interface Composer {
   selectedText(): string;
   selectAll(): void;
   pasteClipboard(read: () => Promise<string>): Promise<boolean>;
+  contextEntries?(target: Element, x: number, y: number): MenuEntry[];
   el: HTMLElement;
 }
 
@@ -127,7 +128,7 @@ export function installCopy(opts: { toast: Toast; composer: () => Composer | nul
     const field = isField(target) ? target : null;
     const sel = inEditor ? ed!.selectedText() : field ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) : selectionText();
     const editable = inEditor || (!!field && !field.readOnly && !field.disabled);
-    const entries: MenuEntry[] = [];
+    const entries: MenuEntry[] = inEditor && ed!.contextEntries ? ed!.contextEntries(target, e.clientX, e.clientY) : [];
     if (editable && sel) entries.push({ label: "Cut  Ctrl+X", onClick: () => { void copyText(sel, toast).then(() => inEditor ? ed!.insert("") : fieldInsert(field!, "")); } });
     if (sel) entries.push({ label: "Copy  Ctrl+C", onClick: () => void copyText(sel, toast) });
     if (editable) entries.push({ label: "Paste  Ctrl+V", onClick: () => void pasteInto(target) });

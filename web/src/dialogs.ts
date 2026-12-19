@@ -1,4 +1,4 @@
-import { setPhrases } from "./assist";
+import { setPhrases, grammarRules, ruleLabel } from "./assist";
 import { call, on } from "./bridge";
 import { h, clear, put, relTime, bytes, debounce, openMenu, closeMenu, plural, changePreview } from "./dom";
 import { modal } from "./editor";
@@ -636,7 +636,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
 
 let lastSettingsSection = "";
 let settingsWindow: { dialog: HTMLElement; navigate: (section?: string) => void } | undefined;
-const LOOK = "Look and typing", TOOLS = "Updates and tools";
+const LOOK = "Look and typing", TOOLS = "Updates and tools", SPELL = "Spelling";
 const SECTION_ALIAS: Record<string, string> = { History: "Storage", Data: "Storage", Appearance: LOOK, Components: TOOLS };
 export const START_SPEEDS: [string, string, number, number][] = [["gentle", "Gentle (one at a time)", 5, 1], ["normal", "Normal", 3, 3], ["fast", "Fast", 0, 6]];
 export const LAUNCH_CHOICES: [string, string, boolean, boolean][] = [["empty", "Start empty", false, false], ["tabs", "Reopen my tabs", true, false], ["send", "Reopen tabs and continue", true, true]];
@@ -964,7 +964,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       h("div", { class: "muted small" }, s.ctrlEnterToSend ? "Enter starts a new line." : "Shift+Enter starts a new line."),
       check("wordWrap", "Wrap long lines", "Show long messages on several lines so you can read them without scrolling sideways. The message itself stays unchanged."),
       num("editorFontSize", "Text size", { min: 10, max: 28, unit: "px", help: "Change the text size in the message box. The default is 14 pixels. This does not change the text sent to Claude." }),
-      check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Click an underline, or press Ctrl+. on it, to fix it. Runs on this PC; nothing is sent anywhere."),
+      check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Right-click an underline, press Tab on a single fix, or Ctrl+. for choices. F8 jumps to the next one. Runs on this PC; nothing is sent anywhere. Dictionary and rules are in Spelling."),
       check("learnPhrases", "Suggest my repeated sentences", "After you send the same sentence twice, typing its first two words shows the rest in gray. Press Tab or → to accept it. Learned only from your sent messages and kept encrypted on this PC."),
       h("div", { class: "actions start" }, h("button", { class: "link", dataset: { fk: "forget-phrases" }, title: "Delete every sentence the app learned from your messages. Suggestions start over from nothing.", onclick: async () => {
         const r = await call<any>("phrases.forget");
@@ -973,6 +973,94 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         if (r.ok) setPhrases([]);
       } }, "Forget learned sentences…")),
     ],
+    [SPELL]: async () => {
+      const words: string[] = [...(s.spellingWords ?? [])];
+      const ignored: string[] = [...(s.ignoredIssues ?? [])];
+      const off: string[] = [...(s.disabledGrammarRules ?? [])];
+      const chips = h("div", { class: "chips spelling-words", "aria-label": "Words in your dictionary" });
+      const drawWords = () => {
+        clear(chips);
+        if (!words.length) chips.append(h("span", { class: "muted small" }, "No words yet. Right-click an underlined word and choose Add to dictionary."));
+        for (const w of [...words].sort((a, b) => a.localeCompare(b))) chips.append(h("button", { class: "chip", "aria-label": "Remove " + w + " from dictionary", onclick: async () => {
+          const next = words.filter((x) => x !== w);
+          if (await patch({ spellingWords: next })) { words.splice(0, words.length, ...next); drawWords(); }
+        } }, w + " ×"));
+      };
+      const entry = h("input", { type: "text", "aria-label": "Word to add", placeholder: "Add a word", maxlength: 64 }) as HTMLInputElement;
+      const addWord = async () => {
+        const w = entry.value.trim();
+        if (!w) return;
+        if (/\s/.test(w)) { toast("Add one word at a time, without spaces.", "info"); return; }
+        if (words.includes(w)) { entry.value = ""; return; }
+        const next = [...words, w];
+        if (await patch({ spellingWords: next })) { words.splice(0, words.length, ...next); entry.value = ""; drawWords(); entry.focus(); }
+      };
+      entry.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void addWord(); } });
+      drawWords();
+      const ignoredList = h("ul", { class: "ignored-list", "aria-label": "Ignored everywhere" });
+      const drawIgnored = () => {
+        clear(ignoredList);
+        if (!ignored.length) ignoredList.append(h("li", { class: "muted small" }, "Nothing is ignored everywhere."));
+        for (const sig of ignored) {
+          const [rule, text] = sig.split("\u0001");
+          ignoredList.append(h("li", null, h("span", null, "“" + (text ?? "") + "” · " + ruleLabel(rule ?? "")), " ", h("button", { class: "link", onclick: async () => {
+            const next = ignored.filter((x) => x !== sig);
+            if (await patch({ ignoredIssues: next })) { ignored.splice(0, ignored.length, ...next); drawIgnored(); }
+          } }, "Show again")));
+        }
+      };
+      drawIgnored();
+      const rules = await grammarRules().catch(() => []);
+      const filter = h("input", { type: "search", "aria-label": "Find a grammar rule", placeholder: "Find a rule" }) as HTMLInputElement;
+      const ruleList = h("div", { class: "rule-list" });
+      const drawRules = () => {
+        clear(ruleList);
+        const q = filter.value.trim().toLowerCase();
+        const shown = rules.filter((r) => !q || r.name.toLowerCase().includes(q) || ruleLabel(r.name).toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+        if (!rules.length) ruleList.append(h("p", { class: "muted small" }, "The grammar checker is not loaded yet. Turn on Check spelling and grammar, type in a message box, then come back."));
+        for (const r of shown.slice(0, 300)) {
+          const id = nid("rule");
+          ruleList.append(h("div", { class: "row check rule" },
+            h("input", { type: "checkbox", id, checked: !off.includes(r.name), dataset: { rule: r.name }, onchange: async (e: any) => {
+              const on = e.target.checked;
+              const next = on ? off.filter((x) => x !== r.name) : [...off, r.name];
+              e.target.disabled = true;
+              const ok = await patch({ disabledGrammarRules: next });
+              e.target.disabled = false;
+              if (!ok) { e.target.checked = !on; return; }
+              off.splice(0, off.length, ...next);
+            } }),
+            h("div", null, h("label", { for: id }, ruleLabel(r.name)), h("div", { class: "muted small" }, r.description.replace(/<[^>]*>/g, "").slice(0, 240)))));
+        }
+      };
+      filter.addEventListener("input", drawRules);
+      drawRules();
+      return [
+        check("autoCorrect", "Fix common typos as I type", "Corrects obvious slips like “teh” → “the” when you type a space or punctuation. Ctrl+Z undoes a correction. Words in your dictionary and code are never changed."),
+        h("h4", { class: "settings-group" }, "My dictionary"),
+        h("p", { class: "muted small" }, "Words here are never underlined. File and folder names from the open project are known automatically."),
+        h("div", { class: "row" }, entry, h("button", { onclick: () => void addWord() }, "Add")),
+        chips,
+        h("div", { class: "actions start" },
+          h("button", { dataset: { fk: "words-import" }, title: "Add words from a text file, one per line.", onclick: async () => {
+            const r = await call<any>("spelling.import");
+            if (!r.ok && r.data?.cancelled) return;
+            toast(r.ok ? r.message ?? "Imported" : r.error ?? "Not imported", r.ok ? "success" : "failure");
+            if (r.ok) await refresh();
+          } }, "Import words…"),
+          h("button", { dataset: { fk: "words-export" }, title: "Save your dictionary as a text file, one word per line.", disabled: !words.length, onclick: async () => {
+            const r = await call<any>("spelling.export");
+            if (!r.ok && r.data?.cancelled) return;
+            toast(r.ok ? r.message ?? "Exported" : r.error ?? "Not exported", r.ok ? "success" : "failure");
+          } }, "Export words…")),
+        h("h4", { class: "settings-group" }, "Ignored everywhere"),
+        ignoredList,
+        h("h4", { class: "settings-group" }, "Grammar rules"),
+        h("p", { class: "muted small" }, "Turn off rules that get in your way. Spelling stays on."),
+        filter,
+        ruleList,
+      ];
+    },
     Storage: async () => {
       const [st, ds] = await Promise.all([cached("storage"), cached("data.summary")]);
       if (!st.ok || !st.data || !ds.ok || !ds.data) return unavailable("Storage", st.error || ds.error || "Storage information is unavailable.");
@@ -1425,7 +1513,7 @@ export function shortcutSheet(ctrlEnter = false): Node {
     ["F6", "Move between the message box and the conversation"], ["Ctrl+T / Ctrl+K", "Sessions"], ["Ctrl+N", "New session here, or choose a project folder if no tab is open"], ["Ctrl+Plus / Minus / 0", "Zoom in, out or reset"], ["Ctrl+W", "Close the current tab"],
     ["Ctrl+Shift+T", "Reopen the last closed tab"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+Space", "Next session that needs you"], ["Ctrl+Shift+O", "Overview of all sessions"], ["Win+Alt+A (from any app)", "Bring up the next session that needs you"], ["Ctrl+Shift+← / →", "Move the focused tab"], ["Enter (on a tab)", "Open the tab"], ["Ctrl+1…9", "Tab by position"],
     ["Up / Down (empty message box)", "Recall sent messages"], ["Tab / →", "Use the suggested message"], ["Ctrl+End", "Jump to the latest output"],
-    ["Ctrl+Shift+S", "Save a checkpoint"], ["Ctrl+Z / Alt+Z", "Undo the last removal, discard or session delete"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Record memo or add note"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+C", "Copy the selected text"],
+    ["Ctrl+Shift+S", "Save a checkpoint"], ["Ctrl+Z / Alt+Z", "Undo the last removal, discard or session delete"], ["F2", "Rename the current session"], ["Ctrl+Shift+N", "Record memo or add note"], ["F12 / Ctrl+Shift+I", "Live changes window"], ["Ctrl+Shift+A", "Revise the message with AI"], ["F8 / Shift+F8", "Next / previous spelling or grammar issue"], ["Ctrl+Shift+C", "Copy the selected text"],
     ["Middle-click a tab", "Close it"], ["Right-click a tab / Shift+F10", "Tab menu"], ["Arrow keys on a splitter", "Resize the changes panel (Shift = bigger steps)"], ["Esc", "Close dialog or Changes panel, or stop Claude"], ["/ in the message box", "Claude commands (/model, /login, /compact …)"],
   ];
   return h("table", { class: "shortcuts" }, ...rows.map(([k, v]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", null, v))));

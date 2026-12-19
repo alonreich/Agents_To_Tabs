@@ -23,6 +23,7 @@ public sealed class CoordinatorOptions
     public bool AllowSharedStorage { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
     public Func<IReadOnlyCollection<int>, int?>? ForeignClaudeProcesses { get; init; }
+    public Func<ReviseCall, CancellationToken, Task<string>>? ReviseRunner { get; init; }
 }
 
 public sealed partial class Coordinator : IDisposable
@@ -553,12 +554,14 @@ public sealed partial class Coordinator : IDisposable
     {
         ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy"],
         [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases", "GrammarCheck"],
+        [SpellingSection] = ["AutoCorrect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
         [ToolsSection] = ["CheckUpdates", "SkippedVersions"]
     };
 
     public const string LookSection = "Look and typing";
+    public const string SpellingSection = "Spelling";
     public const string ToolsSection = "Updates and tools";
 
     public static string SectionName(string section) => section switch
@@ -608,7 +611,14 @@ public sealed partial class Coordinator : IDisposable
         s.StaggerSeconds is >= 0 and <= 60 && s.MaxConcurrentStarts is >= 1 and <= 10 &&
         s.IdleNavigateSeconds is >= 0 and <= 120 && s.EditorFontSize is >= 10 and <= 28 &&
         s.FiveHourThreshold is >= 50 and <= 99 && s.WeeklyThreshold is >= 50 and <= 99.5 &&
-        s.FiveHourMinRemainingHours is >= 0 and <= 5;
+        s.FiveHourMinRemainingHours is >= 0 and <= 5 &&
+        ValidWords(s.SpellingWords, MaxSpellingWords, MaxWordChars, true) && ValidWords(s.IgnoredIssues, MaxIgnoredIssues, 300, false) && ValidWords(s.DisabledGrammarRules, 500, 100, true);
+
+    public const int MaxSpellingWords = 5000, MaxWordChars = 64, MaxIgnoredIssues = 2000;
+
+    public static bool ValidWords(List<string>? list, int max, int chars, bool noSpaces) =>
+        list is not null && list.Count <= max && list.Distinct(StringComparer.Ordinal).Count() == list.Count &&
+        list.All(w => w is { Length: > 0 } && w.Length <= chars && w == w.Trim() && !w.Any(c => char.IsControl(c) && (noSpaces || c != '\u0001')) && (!noSpaces || !w.Any(char.IsWhiteSpace)));
 
     public static bool Editable(string name) => Portable.Contains(name) || LocalEditable.Contains(name);
 

@@ -58,3 +58,57 @@ test("grammar check finds spelling and grammar mistakes with fixes, offline on t
   assert.deepEqual(await assist.findIssues(text), []);
   assist.assistConfig.grammar = true;
 });
+
+test("code-like text is found so it is never flagged or auto-corrected", () => {
+  const text = "Open src/app/main.ts and run `npm tset` with --verbose, see myVariable, user_name, HTTP2, C:\\Temp\\x.log and https://example.org/teh";
+  const ranges = assist.codeLikeRanges(text);
+  const covered = (word) => { const i = text.indexOf(word); return ranges.some(([a, b]) => i < b && i + word.length > a); };
+  for (const w of ["src/app/main.ts", "npm tset", "--verbose", "myVariable", "user_name", "HTTP2", "C:\\Temp\\x.log", "https://example.org/teh"]) assert.ok(covered(w), w);
+  assert.ok(!covered("Open"));
+  assert.ok(!covered("with"));
+});
+
+test("auto-correct fixes known typos, keeps casing and respects the dictionary", () => {
+  assert.deepEqual(assist.autoCorrection("fix teh"), { from: 4, word: "teh", fix: "the" });
+  assert.equal(assist.autoCorrection("Teh").fix, "The");
+  assert.equal(assist.autoCorrection("TEH").fix, "THE");
+  assert.equal(assist.autoCorrection("my_teh"), null);
+  assert.equal(assist.autoCorrection("hello"), null);
+  assist.setSpelling({ words: ["teh"] });
+  assert.equal(assist.autoCorrection("teh"), null);
+  assist.setSpelling({ words: [] });
+});
+
+test("rule names read as plain words and signatures ignore case", () => {
+  assert.equal(assist.ruleLabel("SentenceCapitalization"), "Sentence Capitalization");
+  assert.equal(assist.issueSignature("Rule", " Foo "), assist.issueSignature("Rule", "foo"));
+});
+
+test("dictionary words, project words, ignored issues and turned-off rules hide underlines", { skip: !existsSync(wasm) && "run the web build first" }, async (t) => {
+  const server = createServer((_, res) => { res.writeHead(200, { "content-type": "application/wasm" }); res.end(readFileSync(wasm)); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  assist.grammarBinary.url = `http://127.0.0.1:${server.address().port}/harper.wasm`;
+  const text = "Plaese check the Zorblax module. i has tests.";
+  const before = await assist.findIssues(text);
+  const words = (list) => list.filter((i) => i.kind === "spell").map((i) => text.slice(i.from, i.to));
+  assert.ok(words(before).includes("Zorblax"));
+  assert.ok(before.every((i) => typeof i.rule === "string" && i.rule.length > 0));
+  assist.setSpelling({ words: ["Zorblax"] });
+  assert.ok(!words(await assist.findIssues(text)).includes("Zorblax"));
+  assist.setSpelling({ words: [], projectWords: ["Zorblax"] });
+  assert.ok(!words(await assist.findIssues(text)).includes("Zorblax"));
+  assist.setSpelling({ projectWords: [] });
+  const grammar = (await assist.findIssues(text)).find((i) => i.kind === "grammar");
+  assert.ok(grammar, "a grammar issue is found");
+  assist.setSpelling({ ignored: [assist.issueSignature(grammar.rule, grammar.text)] });
+  assert.ok(!(await assist.findIssues(text)).some((i) => i.rule === grammar.rule && i.from === grammar.from));
+  assist.setSpelling({ ignored: [], disabledRules: [grammar.rule] });
+  assert.ok(!(await assist.findIssues(text)).some((i) => i.rule === grammar.rule));
+  const rules = await assist.grammarRules();
+  assert.ok(rules.length > 10);
+  assert.equal(rules.find((r) => r.name === grammar.rule)?.on, false);
+  assist.setSpelling({ disabledRules: [] });
+  assert.ok((await assist.findIssues(text)).some((i) => i.rule === grammar.rule));
+  assert.ok(!(await assist.findIssues("Run `npm tset` in src/foo_bar.ts now.")).some((i) => i.kind === "spell"));
+});

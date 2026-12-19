@@ -14,6 +14,7 @@ public static class RequestSchema
         ["restore.recover"] = ["journalId"], ["handover.open"] = ["projectId"],
         ["session.undoDelete"] = ["token"], ["risk.accept"] = ["kind"], ["updates.skip"] = ["component", "version"], ["updates.dismiss"] = ["component"], ["updates.install"] = ["component"],
         ["notices.resolve"] = ["id"], ["recipes.save"] = ["text"], ["recipes.delete"] = ["id"], ["ship.preview"] = ["missionId"], ["ship.run"] = ["missionId", "message"], ["ship.openPullRequest"] = ["missionId"], ["worktree.remove"] = ["missionId"], ["drafts.flushed"] = ["token"], ["snapshot"] = ["runId"],
+        ["grammar.projectWords"] = ["missionId"], ["revise"] = ["missionId", "text"], ["revise.cancel"] = ["missionId"],
     };
 
     public static IReadOnlyCollection<string> Names => Required.Keys;

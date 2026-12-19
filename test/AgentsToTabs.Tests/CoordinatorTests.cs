@@ -15,13 +15,13 @@ public sealed class CoordinatorFixture : IDisposable
     public DateTimeOffset Clock = new(2026, 5, 4, 9, 0, 0, TimeSpan.Zero);
     public int? ForeignClaude = 0;
 
-    public CoordinatorFixture(Func<string, AgentsToTabs.Core.Claude.LaunchSpec, AgentsToTabs.Core.Terminal.ITerminal>? terminal = null, TimeZoneInfo? zone = null)
+    public CoordinatorFixture(Func<string, AgentsToTabs.Core.Claude.LaunchSpec, AgentsToTabs.Core.Terminal.ITerminal>? terminal = null, TimeZoneInfo? zone = null, Func<ReviseCall, CancellationToken, Task<string>>? revise = null)
     {
         C = new Coordinator(new CoordinatorOptions
         {
             Paths = new AppPaths(Data.Path), StartTimers = false, HardenFolders = false,
             ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Clock = () => Clock,
-            TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc, ForeignClaudeProcesses = _ => ForeignClaude,
+            TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc, ForeignClaudeProcesses = _ => ForeignClaude, ReviseRunner = revise,
         });
         C.Start();
         for (var i = 0; i < 500 && C.Claude is null; i++) Thread.Sleep(10);

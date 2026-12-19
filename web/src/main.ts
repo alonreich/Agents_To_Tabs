@@ -3,7 +3,7 @@ import { h, clear, put, relTime, until, localTime, openMenu, MenuEntry, autoDism
 import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
-import { assistConfig, loadPhrases, setPhrases } from "./assist";
+import { assistConfig, loadPhrases, setPhrases, setSpelling, spellingHost, refreshAllIssues } from "./assist";
 import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES } from "./dialogs";
 
 let S: any = null;
@@ -1931,9 +1931,61 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme
   if (r.ok && r.data) { S = r.data; syncAssist(undefined, undefined); renderAll(); }
 })();
 
+let spellingKey = "";
+let wordsMission = "";
+const projectWordCache = new Map<string, string[]>();
+
+async function patchSpelling(patch: Record<string, unknown>, done: string) {
+  const r = await call("settings.update", { patch });
+  if (!r.ok) { toast(r.error ?? "Not saved", "failure"); return; }
+  Object.assign(S.settings, patch);
+  syncAssist(S.activeAccountId, S.settings.learnPhrases);
+  activePane()?.editor.notify(done);
+}
+
+function activePane() { return activeViewId ? panes.get(activeViewId) ?? null : null; }
+
+spellingHost.current = {
+  addWord: (word) => {
+    const list: string[] = S.settings.spellingWords ?? [];
+    if (list.includes(word)) return;
+    void patchSpelling({ spellingWords: [...list, word] }, `Added “${word}” to your dictionary`);
+  },
+  ignoreEverywhere: (signature) => {
+    const list: string[] = S.settings.ignoredIssues ?? [];
+    if (list.includes(signature)) return;
+    void patchSpelling({ ignoredIssues: [...list, signature].slice(-2000) }, "Ignored everywhere · undo in Settings › Spelling");
+  },
+  disableRule: (rule) => {
+    const list: string[] = S.settings.disabledGrammarRules ?? [];
+    if (list.includes(rule)) return;
+    void patchSpelling({ disabledGrammarRules: [...list, rule] }, "Rule turned off · turn it back on in Settings › Spelling");
+  },
+  notify: (text) => activePane()?.editor.notify(text),
+};
+
+async function loadProjectWords(missionId: string) {
+  if (!projectWordCache.has(missionId)) {
+    const r = await call<string[]>("grammar.projectWords", { missionId });
+    projectWordCache.set(missionId, r.ok && Array.isArray(r.data) ? r.data : []);
+  }
+  if (wordsMission !== missionId) return;
+  setSpelling({ projectWords: projectWordCache.get(missionId) ?? [] });
+  refreshAllIssues();
+}
+
 function syncAssist(prevAccount: string | undefined, prevLearn: boolean | undefined) {
   assistConfig.phrases = S?.settings?.learnPhrases !== false;
   assistConfig.grammar = S?.settings?.grammarCheck !== false;
+  const st = S?.settings ?? {};
+  const key = JSON.stringify([st.spellingWords, st.ignoredIssues, st.disabledGrammarRules, st.autoCorrect, assistConfig.grammar]);
+  if (key !== spellingKey) {
+    spellingKey = key;
+    setSpelling({ words: st.spellingWords ?? [], ignored: st.ignoredIssues ?? [], disabledRules: st.disabledGrammarRules ?? [], autoCorrect: st.autoCorrect !== false });
+    refreshAllIssues();
+  }
+  const mission = activeTab()?.missionId ?? "";
+  if (assistConfig.grammar && mission && mission !== wordsMission) { wordsMission = mission; void loadProjectWords(mission); }
   if (!assistConfig.phrases) setPhrases([]);
   else if (prevAccount !== S?.activeAccountId || prevLearn !== S?.settings?.learnPhrases) void loadPhrases();
 }

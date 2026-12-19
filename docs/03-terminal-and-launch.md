@@ -73,6 +73,10 @@ A session name set in the app (`Rename`, also `/rename`) is passed as `--name` a
 
 `attach.add` stores a pasted image (PNG/JPEG/GIF/WebP by magic bytes, ≤ 5 MB, ≤ 8 per message) sealed under `attachments\` (`Coordinator.Attachments.cs`). `Submit(..., attachments)` checks each belongs to the session; dispatch sends one stream-json user message with `image` blocks (base64) before the text. Images over 4 KB in echoed or historical user lines are replaced by `{type:"omitted", bytes}` (`StreamWorker.SlimImages`) so the output buffer is not filled; a missing image fails the item ("Not sent") instead of sending without it.
 
+## Revise with AI (`Coordinator.Revise.cs`, `Domain/RevisePrompt.cs`)
+
+`ReviseAsync` starts `claude` with `ReviseArgs` (`-p --output-format json --no-session-persistence --setting-sources "" --strict-mcp-config --tools ""`) through `PipeProcess` in `Paths.Runtime`, with the account's `AuthEnvironment`. `RevisePrompt.Build` writes the instructions and the draft (in `<draft>`, a nested `</draft>` is defused) plus any answers to stdin. Output is capped at 2 MB and 3 minutes (`ReviseTimeout`); `RevisePrompt.ParseCliOutput` reads the `result` JSON (`corrected`, at most 5 questions with 2–4 options, `improved`). One revision runs per account; `CancelRevise` kills the process tree. Tests inject `CoordinatorOptions.ReviseRunner`.
+
 ## Sign-in (`Coordinator.SignIn.cs`)
 
 - Only the app's own Subscription profiles are signed in by the app: `claude auth login --claudeai|--console|--sso` runs hidden (`SignInSession` over `PipeProcess`, `CLAUDE_CONFIG_DIR` = the profile) and its cleaned output lines go to the UI (`signin` messages; links clickable). A partial line with no newline (Claude Code's "Paste code here if prompted >") is sent after `PartialLineWait` (300 ms) of silence. The dialog also polls `accounts.authStatus` every 4 s while waiting, so a finished browser sign-in shows even if the process end is missed. A code pasted in the dialog is written to its stdin (`accounts.signinInput`). When it exits, `claude auth status --json` decides the result; the app reports the result through `signinEnd`.
