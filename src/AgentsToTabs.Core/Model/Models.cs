@@ -318,7 +318,7 @@ public sealed class AppSettings
     public int RetentionHours { get; set; } = 168;
     public bool AdaptiveLowSpace { get; set; } = true;
     public long LowSpaceReserveBytes { get; set; } = 5L * 1024 * 1024 * 1024;
-    public int IdleNavigateSeconds { get; set; } = 10;
+    public int IdleNavigateSeconds { get; set; } = 0;
     public int StaggerSeconds { get; set; } = 3;
     public int MaxConcurrentStarts { get; set; } = 3;
     public double DraftCheckpointSeconds { get; set; } = 1.5;
@@ -339,6 +339,7 @@ public sealed class AppSettings
     public bool OfferOwnCopy { get; set; } = true;
     public bool GrammarCheck { get; set; } = true;
     public bool AutoCorrect { get; set; } = true;
+    public string SpellingDialect { get; set; } = "american";
     public List<string> SpellingWords { get; set; } = [];
     public List<string> IgnoredIssues { get; set; } = [];
     public List<string> DisabledGrammarRules { get; set; } = [];

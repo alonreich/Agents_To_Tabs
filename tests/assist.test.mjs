@@ -118,3 +118,23 @@ test("dictionary words, project words, ignored issues and turned-off rules hide 
   assist.setSpelling({ disabledRules: [] });
   assert.ok(!(await assist.findIssues("Run `npm tset` in src/foo_bar.ts now.")).some((i) => i.kind === "spell"));
 });
+
+test("auto-correct leaves real words alone and spelling tips use plain quotes", () => {
+  for (const w of ["wont", "cant", "whit", "im", "ive"]) assert.equal(assist.autoCorrection(`I ${w}`), null, w);
+  assert.equal(assist.plainMessage("Did you mean `the`?"), "Did you mean “the”?");
+});
+
+test("the English variant decides whether colour is a spelling mistake", { skip: !existsSync(wasm) && "run the web build first" }, async (t) => {
+  const server = createServer((_, res) => { res.writeHead(200, { "content-type": "application/wasm" }); res.end(readFileSync(wasm)); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  assist.grammarBinary.url = `http://127.0.0.1:${server.address().port}/harper.wasm`;
+  const text = "The colour of the button is fine.";
+  const spelled = async () => (await assist.findIssues(text)).filter((i) => i.kind === "spell").map((i) => text.slice(i.from, i.to));
+  assist.setSpelling({ dialect: "american" });
+  assert.ok((await spelled()).includes("colour"));
+  assist.setSpelling({ dialect: "british" });
+  assert.ok(!(await spelled()).includes("colour"));
+  assert.ok((await assist.findIssues(text)).every((i) => !i.message.includes("`")));
+  assist.setSpelling({ dialect: "american" });
+});

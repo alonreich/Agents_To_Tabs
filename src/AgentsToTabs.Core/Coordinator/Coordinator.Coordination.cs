@@ -162,14 +162,14 @@ public sealed partial class Coordinator
 
     internal string StateLabel(Mission m, Run? run)
     {
-        if (m.Status == MissionStatus.Completed) return "Completed";
+        if (m.Status == MissionStatus.Completed) return "Done";
         if (m.Status == MissionStatus.Transferred) return "Handed over";
         if (m.Status == MissionStatus.HandedOver) return "Handed over";
         if (run is not null)
             return run.State switch
             {
-                RunState.Busy => "Running", RunState.AwaitingInput => "Waiting for input", RunState.Stopping => "Stopping",
-                RunState.Opening => "Starting", _ => m.Holds.Count > 0 ? "Blocked" : "Ready",
+                RunState.Busy => "Working", RunState.AwaitingInput => "Needs you", RunState.Stopping => "Stopping",
+                RunState.Opening => "Starting", _ => m.Holds.Count > 0 ? "Paused" : "Ready",
             };
         if (m.Interrupted) return "Interrupted";
         if (m.Holds.Count > 0) return "Paused";

@@ -4,7 +4,7 @@ import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { assistConfig, loadPhrases, setPhrases, setSpelling, spellingHost, refreshAllIssues } from "./assist";
-import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES } from "./dialogs";
+import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES, confirmSessionDelete, switchHook } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -41,7 +41,7 @@ setChatToast(toast);
 
 let pendingUndo: { el: HTMLElement; fn: () => void } | null = null;
 
-export const SESSION_UNDO_MS = 10000;
+export const SESSION_UNDO_MS = 60000;
 
 function toastAction(text: string, label: string, fn: () => void, opts: { ms?: number } = {}) {
   const run = () => { if (pendingUndo?.el === el) pendingUndo = null; el.remove(); fn(); };
@@ -106,6 +106,31 @@ function usageBar(label: string, pct: number | null | undefined, band: string, r
     reset && h("span", { class: "u-reset", title: `Resets ${new Date(reset).toLocaleString()}` }, `resets ${label === "5h" ? until(reset) : localTime(reset)}`));
 }
 
+let switchingTo: string | null = null;
+
+export async function switchAccount(accountId: string): Promise<any> {
+  if (switchingTo) return { ok: false, error: "Already switching accounts." };
+  const target = S?.accounts?.find((a: any) => a.id === accountId);
+  switchingTo = accountId;
+  const veil = h("div", { class: "exiting switching", role: "status", "aria-live": "polite", dataset: { fk: "switching" } }, `Switching to ${target?.alias ?? "the other account"}…`);
+  document.body.append(veil);
+  app.setAttribute("aria-busy", "true");
+  try {
+    return await call<any>("accounts.switch", { accountId });
+  } finally {
+    switchingTo = null;
+    veil.remove();
+    app.removeAttribute("aria-busy");
+  }
+}
+switchHook.run = switchAccount;
+switchHook.offer = (text, label, fn, opts) => toastAction(text, label, fn, opts);
+
+async function switchFromMenu(accountId: string) {
+  const r = await switchAccount(accountId);
+  if (!r.ok && !r.data?.cancelled) toast(r.error ?? "Could not switch accounts. Try again.", "failure");
+}
+
 let accMenu: HTMLElement | null = null;
 
 function closeAccMenu(refocus = false) {
@@ -132,7 +157,7 @@ function openAccMenu(anchor: HTMLElement) {
   const item = (a: any) => h("div", {
     class: `acc-item ${a.id === S.activeAccountId ? "on" : ""}`, role: "menuitemradio", tabindex: 0, "aria-checked": a.id === S.activeAccountId,
     title: `${a.alias} — ${accountWho(a)}`,
-    onclick: async () => { closeAccMenu(); if (a.id !== S.activeAccountId) await act("accounts.switch", { accountId: a.id }); },
+    onclick: async () => { closeAccMenu(); if (a.id !== S.activeAccountId) await switchFromMenu(a.id); },
     onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); (e.currentTarget as HTMLElement).click(); } },
   },
     h("span", { class: "acc-stripe", style: { background: a.color } }),
@@ -165,7 +190,7 @@ function accountSwitcher() {
     h("span", { class: "acc-names" },
       h("span", { class: "acc-alias" }, acc?.alias ?? "No account"),
       acc && !simple() && h("span", { class: "acc-email" }, accountWho(acc))),
-    attention > 0 && h("span", { class: "badge warn", title: "Other accounts need attention" }, String(attention)),
+    attention > 0 && !(S.others ?? []).some((o: any) => o.attention > 0) && h("span", { class: "badge warn", title: "Other accounts need attention" }, String(attention)),
     h("span", { class: "acc-caret" }, "▾"));
 }
 
@@ -215,7 +240,7 @@ function renderHeader() {
   header.append(h("span", { class: "grow" }));
   const others = (S.others ?? []).filter((o: any) => o.running + o.waiting + o.attention > 0);
   for (const o of others)
-    header.append(h("button", { class: "other", title: `${o.alias} — ${accountWho(o)}\nActivity in another account (details stay private until you switch)`, onclick: () => act("accounts.switch", { accountId: o.id }) },
+    header.append(h("button", { class: "other", title: `${o.alias} — ${accountWho(o)}\nActivity in another account (details stay private until you switch)`, onclick: () => void switchFromMenu(o.id) },
       h("span", { class: "acc-dot", style: { background: o.color } }), `${o.alias}: ${o.running} running${o.waiting ? ` · ${o.waiting} waiting` : ""}${o.attention ? ` · ${o.attention} need you` : ""}`,
       o.fiveHourPct != null && h("span", { class: "muted" }, `· 5h ${usagePercent(o.fiveHourPct)}%`),
       o.weeklyPct != null && h("span", { class: "muted" }, `· week ${usagePercent(o.weeklyPct)}%`)));
@@ -233,7 +258,9 @@ function nextNeeding(): boolean {
   const needing = (S?.tabs ?? []).filter((x: any) => stateClass(x) === "needs");
   if (!needing.length) return false;
   const i = needing.findIndex((x: any) => x.viewId === activeViewId);
-  activate(needing[(i + 1) % needing.length].viewId);
+  const target = needing[(i + 1) % needing.length].viewId;
+  void activate(target);
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (activeViewId === target) panes.get(target)?.term.focusAsk(); }));
   return true;
 }
 
@@ -308,7 +335,7 @@ function drawOverview() {
     };
     input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void sendIt(); } });
     const card = h("div", { class: `ov-card ${st.cls}`, role: "listitem", tabindex: 0, dataset: { view: t.viewId, fk: "ov-" + t.viewId }, style: { "--proj": projColor(t.projectId) },
-      "aria-label": `${sessionName(t)}, ${st.word ?? "idle"}`,
+      "aria-label": `${sessionName(t)}, ${st.word ?? t.state ?? "Ready"}`,
       onkeydown: (e: KeyboardEvent) => { if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); openFromOverview(t.viewId); } } },
       h("div", { class: "ov-head" }, h("span", { class: "t-state", "aria-hidden": true }), h("strong", { class: "grow ov-title" }, sessionName(t)),
         st.word && h("span", { class: `t-word ${st.cls}` }, st.word), t.queue.length > 0 && h("span", { class: "badge", title: plural(t.queue.length, "waiting message") }, String(t.queue.length))),
@@ -412,6 +439,8 @@ function renameTab(tabEl: HTMLElement, t: any) {
   inp.select();
 }
 
+let shownTab: string | null = null;
+
 function renderTabs() {
   if (renamingTab) return;
   clear(tabsBar);
@@ -465,7 +494,7 @@ function renderTabs() {
       h("button", { class: "t-close", dataset: { fk: "close-" + t.viewId }, title: "Close (Ctrl+W)", tabindex: -1, "aria-hidden": "true", onclick: (e: MouseEvent) => { e.stopPropagation(); smartClose(t.viewId); } }, "×"));
     tabList.appendChild(el);
   });
-  tabsBar.appendChild(h("button", { class: "tab-add", title: "New Session", "aria-label": "New Session", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
+  tabsBar.appendChild(h("button", { class: "tab-add", title: "New session", "aria-label": "New session", dataset: { fk: "choose-folder" }, onclick: () => startSession(S, toast, focusActive) }, "+"));
   const here = activeTab()?.fullPath;
   if (here && !simple()) tabsBar.appendChild(h("button", { class: "compact", dataset: { fk: "new-here" }, title: "New session here (Ctrl+N)", onclick: () => startSession(S, toast, focusActive, here) }, "New session here"));
   tabsBar.ondblclick = (e: MouseEvent) => {
@@ -475,6 +504,10 @@ function renderTabs() {
     if (t) renameTab(el, t);
   };
   tabsBar.onauxclick = (e: MouseEvent) => { if (e.button === 1 && e.target === tabsBar) openFinder(S, toast, focusActive, sessionUndo); };
+  if (activeViewId !== shownTab) {
+    shownTab = activeViewId;
+    tabList.querySelector<HTMLElement>(".tab.active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
 }
 
 export function dropOrder(ids: string[], from: string, onto: string): string[] {
@@ -618,6 +651,7 @@ function ensurePane(t: any): Pane {
     commands: () => [...APP_COMMANDS, ...term.commands.filter((c: any) => !APP_COMMANDS.some((x) => x.name === c.name))],
     local: (text) => localCommand(t.viewId, text),
     history: () => term.userPrompts(),
+    billed: () => S.accounts.find((a: any) => a.id === S.activeAccountId)?.kind === "ApiKey",
     isMirror: () => (S.tabs.find((x: any) => x.viewId === t.viewId)?.role ?? "Controller") === "Mirror",
   }, { wrap: S.settings.wordWrap, fontSize: S.settings.editorFontSize });
   term.onFileLink = (text) => openFileLink(t.missionId, text, term.el);
@@ -823,7 +857,7 @@ function localCommand(viewId: string, text: string): boolean {
       case "accounts": case "logout": case "status": openSettings(S, toast, "Accounts"); break;
       case "permissions": {
         const picker = document.querySelector<HTMLElement>(`[data-fk="mode-${t.viewId}"]`);
-        if (!picker) { toast(t.role === "Mirror" ? "Take control to change the permission mode." : "Open this tab to change its permission mode.", "info"); return false; }
+        if (!picker) { toast(t.role === "Mirror" ? "Take control to change the permission mode." : "Open this tab to change its permission mode.", "warn"); return false; }
         picker.click();
         break;
       }
@@ -951,10 +985,10 @@ function tabMenuItems(t: any): MenuEntry[] {
       "sep",
       { label: t.pinned ? "Unpin" : "Pin", onClick: () => act("pin", { missionId: t.missionId, pinned: !t.pinned }) },
       { label: "Open project folder", onClick: () => act("openFolder", { projectId: t.projectId }) },
-      t.runId ? { label: "Stop Claude process", onClick: () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId }) }
+      t.runId ? { label: "Stop Claude process", onClick: () => stopProcessAsk(t) }
         : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
       "sep",
-      { label: "Delete session", danger: true, onClick: () => deleteSession(t) }]) },
+      { label: "Delete session", danger: true, onClick: async () => { if (await confirmSessionDelete(sessionName(t))) await deleteSession(t); } }]) },
     "sep",
     { label: "Close tab", key: "Ctrl+W", onClick: () => smartClose(t.viewId) },
   ];
@@ -1266,6 +1300,16 @@ function renderHolds(p: Pane, t: any) {
     p.holds.append(h("span", { class: "hold suggestion" }, `Related to ${nameOfTab(s.tab)}: ${s.reason}`, h("button", { class: "link", onclick: () => act("waitFor", { missionId: t.missionId, onMissionId: s.missionId, viewId: t.viewId }) }, " Wait for it")));
 }
 
+export function stopProcessAsk(t: any) {
+  const stop = () => act("stopProcess", { missionId: t.missionId, viewId: t.viewId });
+  if (t.runState !== "Busy" && t.runState !== "AwaitingInput") { void stop(); return; }
+  const dlg = modal("Stop Claude while it works?", h("div", null,
+    h("p", null, `“${sessionName(t)}” is in the middle of a turn. Stopping the process ends that turn now. Changes already made stay, and the conversation can be resumed.`),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", dataset: { fk: "stopproc-keep" }, onclick: () => dlg.remove() }, "Cancel"),
+      h("button", { class: "danger", dataset: { fk: "stopproc-go" }, onclick: () => { dlg.remove(); void stop(); } }, "Stop process"))));
+}
+
 async function deleteSession(t: any) {
   const r = await call("archive", { missionId: t.missionId, viewId: t.viewId });
   if (!r.ok) { toast(r.error ?? "Not deleted", "failure"); return; }
@@ -1464,8 +1508,8 @@ function renderWork() {
       h("p", null, "Resume a recent session, or start a new one in a project folder."),
       recent,
       h("div", { class: "row empty-actions" },
-        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "New Session"),
-        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume Session")),
+        h("button", { class: "primary", dataset: { fk: "empty-new" }, title: "Choose a project folder and start Claude there (Ctrl+N)", onclick: () => startSession(S, toast, focusActive) }, "New session"),
+        h("button", { dataset: { fk: "empty-open" }, title: "Pick up where you left off in an earlier session (Ctrl+T)", onclick: () => openFinder(S, toast, focusActive, sessionUndo) }, "Resume session")),
       h("ul", { class: "tips" },
         h("li", null, audioNotes()
           ? "Record a memo on each session (🎙 Memo or Ctrl+Shift+N) so you know where you were when you come back."
@@ -1558,9 +1602,9 @@ function toggleDrawer() {
 async function goToMission(missionId: string) {
   const t = S.tabs.find((x: any) => x.missionId === missionId);
   if (t) { activate(t.viewId); return t; }
-  if (!missionId) { toast("This notification no longer points to a session.", "info"); return null; }
+  if (!missionId) { toast("This notification no longer points to a session.", "warn"); return null; }
   const r = await call("openMission", { missionId, start: false });
-  if (!r.ok) toast(r.error ?? "That session no longer exists. Nothing was changed.", "info");
+  if (!r.ok) toast(r.error ?? "That session no longer exists. Nothing was changed.", "warn");
   return null;
 }
 
@@ -1631,9 +1675,9 @@ function noticeAction(n: any, anchor?: HTMLElement) {
       requestAnimationFrame(() => banner.querySelector<HTMLElement>('[data-fk="recovery-resume"]')?.focus());
       break;
     }
-    case "grants": if (S.tabs.some((t: any) => t.projectId === arg)) openGrants(() => S, arg, toast); else toast("Open a tab of that project first.", "info"); break;
+    case "grants": if (S.tabs.some((t: any) => t.projectId === arg)) openGrants(() => S, arg, toast); else toast("Open a tab of that project first.", "warn"); break;
     case "": break;
-    default: toast("This notification's action is no longer available. Nothing was changed.", "info"); break;
+    default: toast("This notification's action is no longer available. Nothing was changed.", "warn"); break;
   }
   if (!n.actionable) call("notices.resolve", { id: n.id });
 }
@@ -1772,7 +1816,7 @@ on("toast", (m) => {
 on("change", () => { const p = activeViewId ? panes.get(activeViewId) : null; if (p) loadChanges(p); });
 on("draftChanged", () => {  });
 let lastInteraction = Date.now();
-for (const ev of ["keydown", "pointerdown", "wheel", "input"]) window.addEventListener(ev, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
+for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "scroll", "input"]) window.addEventListener(ev, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
 let pendingNav: { viewId: string; el: HTMLElement; timer: number } | null = null;
 export function busyReason(): string | null {
   if (document.hidden) return "the app is minimized or hidden";
@@ -1978,10 +2022,10 @@ function syncAssist(prevAccount: string | undefined, prevLearn: boolean | undefi
   assistConfig.phrases = S?.settings?.learnPhrases !== false;
   assistConfig.grammar = S?.settings?.grammarCheck !== false;
   const st = S?.settings ?? {};
-  const key = JSON.stringify([st.spellingWords, st.ignoredIssues, st.disabledGrammarRules, st.autoCorrect, assistConfig.grammar]);
+  const key = JSON.stringify([st.spellingWords, st.ignoredIssues, st.disabledGrammarRules, st.autoCorrect, assistConfig.grammar, st.spellingDialect]);
   if (key !== spellingKey) {
     spellingKey = key;
-    setSpelling({ words: st.spellingWords ?? [], ignored: st.ignoredIssues ?? [], disabledRules: st.disabledGrammarRules ?? [], autoCorrect: st.autoCorrect !== false });
+    setSpelling({ words: st.spellingWords ?? [], ignored: st.ignoredIssues ?? [], disabledRules: st.disabledGrammarRules ?? [], autoCorrect: st.autoCorrect !== false, dialect: st.spellingDialect ?? "american" });
     refreshAllIssues();
   }
   const mission = activeTab()?.missionId ?? "";

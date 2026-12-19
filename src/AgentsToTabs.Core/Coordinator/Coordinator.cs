@@ -429,6 +429,7 @@ public sealed partial class Coordinator : IDisposable
             copy.IdleNavigateSeconds = Math.Clamp(copy.IdleNavigateSeconds, 0, 120);
             copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
             if (copy.NoteKind is not ("audio" or "text")) copy.NoteKind = "audio";
+            if (!SpellingDialects.Contains(copy.SpellingDialect)) copy.SpellingDialect = "american";
             copy.ExcludePatterns = (copy.ExcludePatterns ?? []).Select(AgentsToTabs.Core.History.ChangeCapture.NormalizeExclude).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             Db.Put("settings", "app", null, copy);
             Settings = copy;
@@ -554,7 +555,7 @@ public sealed partial class Coordinator : IDisposable
     {
         ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy"],
         [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases"],
-        [SpellingSection] = ["GrammarCheck", "AutoCorrect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
+        [SpellingSection] = ["GrammarCheck", "AutoCorrect", "SpellingDialect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
         ["Storage"] = ["RetentionHours", "StorageBudgetBytes", "AdaptiveLowSpace", "ExcludePatterns"],
         [ToolsSection] = ["CheckUpdates", "SkippedVersions"]
@@ -579,7 +580,7 @@ public sealed partial class Coordinator : IDisposable
     public static string ResetGroupPrompt(string section) => SectionName(section) switch
     {
         "General" => "Reset General to its defaults? This replaces your choices in this section. Start with Windows, Reopen after Windows restarts and Start minimized stay as they are.",
-        SpellingSection => "Reset Spelling to its defaults? Spelling and grammar checks and typo fixes turn on, and every grammar rule turns back on. Your dictionary and ignored items stay.",
+        SpellingSection => "Reset Spelling to its defaults? Spelling and grammar checks and typo fixes turn on, English goes back to American, and every grammar rule turns back on. Your dictionary and ignored items stay.",
         ToolsSection => "Reset Updates and tools to its defaults? Update checks turn on and skipped versions are shown again. The chosen Claude Code and Notepad++ stay.",
         var name => $"Reset {name} to its defaults? This replaces your choices in this section.",
     };
@@ -630,9 +631,11 @@ public sealed partial class Coordinator : IDisposable
         return LegacyValid(s) ? null : "Check the allowed values.";
     }
 
+    public static readonly string[] SpellingDialects = ["american", "british", "australian", "canadian", "indian"];
+
     private static bool LegacyValid(AppSettings s) =>
         Enum.IsDefined(s.DefaultMode) && s.Theme is "system" or "light" or "dark" or "contrast" &&
-        s.NoteKind is "text" or "audio" && ValidFolders(s.ExcludePatterns) &&
+        s.NoteKind is "text" or "audio" && SpellingDialects.Contains(s.SpellingDialect) && ValidFolders(s.ExcludePatterns) &&
         s.RetentionHours is >= 1 and <= 168 && s.StorageBudgetBytes is >= 107374182 and <= 214748364800 &&
         s.StaggerSeconds is >= 0 and <= 60 && s.MaxConcurrentStarts is >= 1 and <= 10 &&
         s.IdleNavigateSeconds is >= 0 and <= 120 && s.EditorFontSize is >= 10 and <= 28 &&

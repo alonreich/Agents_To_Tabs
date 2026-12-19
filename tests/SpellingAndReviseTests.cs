@@ -210,4 +210,29 @@ public sealed class SpellingAndReviseTests
         Assert.Equal("missionId", RequestSchema.Missing("grammar.projectWords", empty));
         Assert.Equal("missionId", RequestSchema.Missing("revise.cancel", empty));
     }
+
+    [Fact]
+    public void EnglishVariantIsValidatedAndBelongsToSpelling()
+    {
+        Assert.Equal("american", new AppSettings().SpellingDialect);
+        foreach (var d in new[] { "american", "british", "australian", "canadian", "indian" })
+            Assert.True(Coordinator.ValidPreferences(new AppSettings { SpellingDialect = d }), d);
+        Assert.False(Coordinator.ValidPreferences(new AppSettings { SpellingDialect = "klingon" }));
+        Assert.True(Coordinator.Editable("SpellingDialect"));
+        using var f = new CoordinatorFixture();
+        f.C.UpdateSettings(s => s.SpellingDialect = "british");
+        Assert.Equal("british", f.C.Settings.SpellingDialect);
+        Assert.True(f.C.ResetGroup(Coordinator.SpellingSection).Ok);
+        Assert.Equal("american", f.C.Settings.SpellingDialect);
+    }
+
+    [Fact]
+    public void TabJumpIsOffByDefaultAndStateWordsMatchTheTabs()
+    {
+        Assert.Equal(0, new AppSettings().IdleNavigateSeconds);
+        using var f = new CoordinatorFixture();
+        Assert.Equal("Done", f.C.StateLabel(new Mission { Status = MissionStatus.Completed }, null));
+        Assert.Equal("Paused", f.C.StateLabel(new Mission { Holds = ["usage"] }, null));
+        Assert.Equal("Stopped", f.C.StateLabel(new Mission(), null));
+    }
 }

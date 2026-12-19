@@ -12,7 +12,10 @@ export type ReviseOptions = {
   text: string;
   apply: (text: string) => void;
   toast: (text: string, kind?: string) => void;
+  billed?: boolean;
 };
+
+export const REVISE_BILLED_OK = "att.reviseBilledOk";
 
 export function sparkle(el: HTMLElement) {
   el.insertAdjacentHTML("afterbegin", SPARKLE);
@@ -105,6 +108,18 @@ export function openRevise(o: ReviseOptions) {
     body.querySelector<HTMLElement>(".revise-option, .revise-step .primary")?.focus();
   };
 
-  void first();
+  const askCost = () => {
+    clear(body);
+    const remember = h("input", { type: "checkbox", dataset: { fk: "revise-remember" } }) as HTMLInputElement;
+    body.append(h("p", { class: "revise-cost" }, "This account uses an API key, so revising is billed per use."),
+      h("label", { class: "row check small" }, remember, " Don't ask again"),
+      h("div", { class: "actions start" },
+        h("button", { class: "primary", dataset: { fk: "revise-go" }, onclick: () => { if (remember.checked) try { localStorage.setItem(REVISE_BILLED_OK, "1"); } catch { } void first(); } }, "Revise (billed)"),
+        h("button", { onclick: () => { closed = true; dlg.remove(); } }, "Cancel")));
+    body.querySelector<HTMLElement>(".primary")?.focus();
+  };
+  let skipAsk = false;
+  try { skipAsk = localStorage.getItem(REVISE_BILLED_OK) === "1"; } catch { }
+  if (o.billed && !skipAsk) askCost(); else void first();
   return dlg;
 }

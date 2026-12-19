@@ -90,7 +90,9 @@ export function dismissPhrase(view: EditorView): boolean {
 export type Fix = { label: string; insert: string; from: number; to: number };
 export type Issue = { from: number; to: number; message: string; kind: "spell" | "grammar"; rule: string; text: string; fixes: Fix[]; ignore?: () => void };
 
-export const spelling = { words: [] as string[], ignored: [] as string[], disabledRules: [] as string[], autoCorrect: true, projectWords: [] as string[] };
+export const spelling = { words: [] as string[], ignored: [] as string[], disabledRules: [] as string[], autoCorrect: true, projectWords: [] as string[], dialect: "american" };
+
+export const DIALECTS: Record<string, number> = { american: 0, british: 1, australian: 2, canadian: 3, indian: 4 };
 
 export function issueSignature(rule: string, text: string) { return rule + "\u0001" + text.trim().toLowerCase(); }
 
@@ -150,6 +152,7 @@ type Linter = {
   setLintConfig(c: Record<string, boolean | null>): Promise<void>;
   getLintConfig(): Promise<Record<string, boolean | null>>;
   getLintDescriptions(): Promise<Record<string, string>>;
+  setDialect(d: number): Promise<void>;
 };
 let linter: Promise<Linter | null> | null = null;
 let appliedKey = "";
@@ -193,9 +196,10 @@ export const COMMON_RULES: Record<string, string> = {
 
 async function syncLinter(l: Linter) {
   const words = [...new Set([...spelling.words, ...spelling.projectWords])];
-  const key = JSON.stringify([words, spelling.disabledRules]);
+  const key = JSON.stringify([words, spelling.disabledRules, spelling.dialect]);
   if (key === appliedKey) return;
   appliedKey = key;
+  await l.setDialect(DIALECTS[spelling.dialect] ?? 0);
   await l.clearWords();
   if (words.length) await l.importWords(words);
   const config = await l.getLintConfig();
@@ -248,10 +252,14 @@ export async function findIssues(text: string): Promise<Issue[]> {
           : k === 2 ? { label: "Add “" + r + "”", insert: r, from: to, to }
           : { label: r || "(remove)", insert: r, from, to };
       });
-      out.push({ from, to, message: lint.message(), kind, rule, text: problem, fixes, ignore: () => { void l.ignoreLint(text, lint); } });
+      out.push({ from, to, message: plainMessage(lint.message()), kind, rule, text: problem, fixes, ignore: () => { void l.ignoreLint(text, lint); } });
     }
   }
   return out.sort((a, b) => a.from - b.from);
+}
+
+export function plainMessage(text: string) {
+  return String(text ?? "").replace(/`([^`]+)`/g, "“$1”");
 }
 
 function hideTyping(issues: Issue[], view: EditorView): Issue[] {
@@ -333,7 +341,7 @@ export function issueMenuEntries(view: EditorView, issue: Issue): MenuEntry[] {
   const host = spellingHost.current;
   const word = issue.text.trim();
   const entries: MenuEntry[] = [{ heading: issue.message }];
-  if (issue.fixes.length) entries.push(...issue.fixes.map((f, n) => ({ label: f.label, key: n === 0 && issue.fixes.length === 1 ? "Tab" : undefined, onClick: () => { applyFix(view, f); view.focus(); } })));
+  if (issue.fixes.length) entries.push(...issue.fixes.map((f) => ({ label: f.label, onClick: () => { applyFix(view, f); view.focus(); } })));
   else entries.push({ heading: "No suggestions" });
   entries.push("sep");
   if (issue.kind === "spell" && word && !/\s/.test(word) && word.length <= 64)
@@ -359,16 +367,6 @@ export function fixAtCursor(view: EditorView): boolean {
   return true;
 }
 
-export function singleFixAtCursor(view: EditorView): boolean {
-  const sel = view.state.selection.main;
-  if (!sel.empty) return false;
-  const issue = issueAt(view, sel.head);
-  if (!issue || issue.fixes.length !== 1) return false;
-  applyFix(view, issue.fixes[0]);
-  spellingHost.current?.notify(`Fixed “${issue.text}” → “${issue.fixes[0].insert || "(removed)"}” · Ctrl+Z to undo`);
-  return true;
-}
-
 export function jumpIssue(view: EditorView, dir: 1 | -1): boolean {
   const list = issues(view);
   if (!list.length) return false;
@@ -388,7 +386,7 @@ export function fixAllSpelling(view: EditorView): number {
 }
 
 export const TYPOS: Record<string, string> = {
-  teh: "the", hte: "the", adn: "and", nad: "and", taht: "that", thsi: "this", tihs: "this", wiht: "with", whit: "with", becuase: "because", becasue: "because",
+  teh: "the", hte: "the", adn: "and", nad: "and", taht: "that", thsi: "this", tihs: "this", wiht: "with", becuase: "because", becasue: "because",
   recieve: "receive", recieved: "received", seperate: "separate", definately: "definitely", occured: "occurred", untill: "until", wich: "which", whcih: "which",
   thier: "their", freind: "friend", beleive: "believe", acheive: "achieve", accross: "across", adress: "address", arguement: "argument", begining: "beginning",
   calender: "calendar", commited: "committed", concious: "conscious", enviroment: "environment", existant: "existent", explaination: "explanation", foward: "forward",
@@ -396,8 +394,8 @@ export const TYPOS: Record<string, string> = {
   necesary: "necessary", noticable: "noticeable", occassion: "occasion", paramter: "parameter", parmeter: "parameter", persistant: "persistent", posible: "possible",
   prefered: "preferred", probaly: "probably", propery: "property", publically: "publicly", realy: "really", refered: "referred", relevent: "relevant", reponse: "response",
   responce: "response", sucess: "success", succesful: "successful", successfull: "successful", suprise: "surprise", tommorow: "tomorrow", tomorow: "tomorrow",
-  truely: "truly", wierd: "weird", writting: "writing", alot: "a lot", dont: "don't", doesnt: "doesn't", didnt: "didn't", cant: "can't", wont: "won't", isnt: "isn't",
-  wasnt: "wasn't", shouldnt: "shouldn't", couldnt: "couldn't", wouldnt: "wouldn't", im: "I'm", ive: "I've", thats: "that's", whats: "what's", funtion: "function",
+  truely: "truly", wierd: "weird", writting: "writing", alot: "a lot", dont: "don't", doesnt: "doesn't", didnt: "didn't", isnt: "isn't",
+  wasnt: "wasn't", shouldnt: "shouldn't", couldnt: "couldn't", wouldnt: "wouldn't", thats: "that's", whats: "what's", funtion: "function",
   fucntion: "function", retrun: "return", reutrn: "return", lenth: "length", widht: "width", heigth: "height", flase: "false", ture: "true", improt: "import",
 };
 

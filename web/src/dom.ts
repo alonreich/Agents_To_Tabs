@@ -177,7 +177,7 @@ export function autoDismiss(el: HTMLElement, ms: number, onGone?: () => void) {
   el.addEventListener("focusout", () => setTimeout(resume));
 }
 
-export const LOUD_TOASTS = new Set(["failure", "safety", "denied", "usage"]);
+export const LOUD_TOASTS = new Set(["failure", "safety", "denied", "usage", "warn"]);
 
 export function showToast(container: HTMLElement, text: string, kind = "info") {
   if (!text.trim()) return;

@@ -5,6 +5,8 @@ import { modal } from "./editor";
 
 export type Toast = (text: string, kind?: string) => void;
 
+export const switchHook: { run: (accountId: string) => Promise<any>; offer?: (text: string, label: string, fn: () => void, opts?: { ms?: number }) => void } = { run: (accountId) => call("accounts.switch", { accountId }) };
+
 export function accountWho(a: any): string {
   if (a.kind === "ApiKey") return "API key · billed per use";
   if (a.email) return a.email;
@@ -335,6 +337,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     } finally { busy(false); }
   };
   const remove = async (it: any) => {
+    if (!(await confirmSessionDelete(it.title))) return;
     const r = await call("finder.remove", { kind: it.kind, id: it.id });
     if (!r.ok) { toast(r.error ?? "Not deleted", "failure"); return; }
     all = all.filter((x) => x !== it); render();
@@ -348,7 +351,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       { label: it.openViewId ? "Go to tab" : "Resume session", onClick: () => open(it) },
       it.kind === "external" && { label: "Open as a separate copy", detail: "the original is not changed", onClick: () => open(it, true) },
       "sep",
-      { label: "Delete session", detail: "Ctrl+Z undoes it for a moment", danger: true, onClick: () => remove(it) },
+      { label: "Delete session", detail: "asks first · Ctrl+Z undoes it for a minute", danger: true, onClick: () => remove(it) },
     ], { x, y });
   };
   const card = (it: any, i: number) => {
@@ -377,7 +380,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
   };
   const render = () => {
     clear(results);
-    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Select New Session to start one."));
+    if (all.length === 0) results.appendChild(h("div", { class: "empty" }, input.value ? "No matching sessions." : "No sessions yet. Select New session to start one."));
     all.slice(0, shown).forEach((it, i) => results.appendChild(card(it, i)));
     more.hidden = shown >= all.length;
     markSel();
@@ -461,7 +464,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     try { await startSession(S, toast, () => { dlg.remove(); onOpened(); }, folder, recentFolders()[0]); }
     finally { busy(false); }
   };
-  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "New Session");
+  const startBtn = h("button", { class: "primary finder-start", title: "Choose a project folder and start Claude there", onclick: () => startIn() }, "New session");
   const dlg = modal("Sessions", h("div", { class: "finder" },
     h("div", { class: "finder-bar" }, startBtn, input),
     recent,
@@ -484,6 +487,20 @@ function riskWaiver(title: string, intro: string, risks: string[], agree: string
       h("div", { class: "actions" },
         h("button", { class: "primary", onclick: () => finish(false) }, "Cancel"),
         ok)), { onClose: () => { if (!done) { done = true; resolve(false); } } });
+  });
+}
+
+export function confirmSessionDelete(title: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: boolean) => { if (done) return; done = true; dlg.remove(); resolve(v); };
+    const dlg = modal("Delete this session?", h("div", null,
+      h("p", null, `“${title}” is deleted with its conversation, drafts, waiting messages and checkpoints.`),
+      h("p", { class: "muted small" }, "You can undo it for one minute. After that it is gone for good."),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", dataset: { fk: "delete-keep" }, onclick: () => finish(false) }, "Cancel"),
+        h("button", { class: "danger", dataset: { fk: "delete-confirm" }, onclick: () => finish(true) }, "Delete session"))),
+      { onClose: () => { if (!done) { done = true; resolve(false); } } });
   });
 }
 
@@ -522,6 +539,7 @@ export function updatesWaiver(): Promise<boolean> {
 }
 
 export function openAddAccount(S: any, toast: Toast, done?: () => void) {
+  const keepCurrent = !!S.activeAccountId;
   const hasExisting = S.accounts.some((a: any) => a.kind === "ExistingLogin");
   let step = 1;
   let kind = "Subscription";
@@ -605,7 +623,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
     if (!id) { dlg.remove(); toast("Account added. Select it in Settings.", "info"); return; }
     const activate = async () => {
       if (!dlg.isConnected) return;
-      const switched = await call("accounts.switch", { accountId: id });
+      const switched = await switchHook.run(id);
       if (!switched.ok) {
         step = 3;
         clear(body).append(h("p", { role: "alert" }, "Account added, but switching failed. " + (switched.error ?? "")),
@@ -619,14 +637,20 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
       dlg.remove();
       done?.();
       const added = { id, alias: alias.value.trim(), kind };
+      if (keepCurrent) {
+        const text = `${added.alias} added. You stay in your current account.`;
+        const go = async () => { const r = await switchHook.run(id); if (!r.ok) toast(r.error ?? "Could not switch.", "failure"); };
+        const lasting = switchHook.offer;
+        if (lasting) lasting(text, `Switch to ${added.alias}`, () => void go(), { ms: 15000 }); else toast(text + " Switch from the account menu.", "success");
+      }
       if (kind === "Subscription") openSignIn(added, toast);
       else if (kind === "ExistingLogin") {
         const st = await call<any>("accounts.authStatus", { accountId: id });
         if (st.ok && st.data?.loggedIn) toast(`${added.alias} is ready${st.data.email ? " · " + st.data.email : ""}.`, "success");
         else openSignIn(added, toast);
-      } else toast(`${added.alias} is ready. The key is checked when the first session starts.`, "success");
+      } else if (!keepCurrent) toast(`${added.alias} is ready. The key is checked when the first session starts.`, "success");
     };
-    await activate();
+    if (keepCurrent) await ready(); else await activate();
   }
   body.append(steps, content, nav);
   body.addEventListener("keydown", (e) => { if (e.key === "Enter" && step === 2 && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); void finish(); } });
@@ -1082,6 +1106,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
       filter.addEventListener("input", drawRules);
       if (checking) void loadRules();
       const body = h("div", { class: "spelling-body" + (checking ? "" : " is-disabled"), inert: !checking },
+        select("spellingDialect", "English variant", [["american", "American"], ["british", "British"], ["australian", "Australian"], ["canadian", "Canadian"], ["indian", "Indian"]], { help: "Spellings like color or colour follow this choice." }),
         check("autoCorrect", "Fix common typos as I type", "Corrects obvious slips like “teh” → “the” when you type a space or punctuation. Ctrl+Z undoes a correction. Words in your dictionary and code are never changed.", { disabled: !checking }),
         h("h4", { class: "settings-group" }, "My dictionary"),
         h("p", { class: "muted small" }, "Words here are never underlined. File and folder names from the open project are known automatically."),
@@ -1103,7 +1128,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         filter,
         ruleList);
       return [
-        check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Right-click an underline, press Tab on a single fix, or Ctrl+. for choices. F8 jumps to the next one. Runs on this PC; nothing is sent anywhere.", { checked: checking, onChange: () => rerender('[data-setting="grammarCheck"]') }),
+        check("grammarCheck", "Check spelling and grammar", "Underline English spelling and grammar mistakes as you type. Right-click an underline or press Ctrl+. for choices. F8 jumps to the next one. Runs on this PC; nothing is sent anywhere.", { checked: checking, onChange: () => rerender('[data-setting="grammarCheck"]') }),
         ...(checking ? [] : [h("p", { class: "muted small", role: "note" }, "Turn on Check spelling and grammar to use these.")]),
         body,
       ];
@@ -1338,7 +1363,7 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
               toast(r.ok ? "Usage updated." : r.error ?? "Could not refresh usage.", r.ok ? "success" : "failure");
             } }, "Refresh usage")),
           h("div", { class: "btns" },
-            !active && h("button", { class: "primary", onclick: async () => { const r = await call("accounts.switch", { accountId: a.id }); if (r.ok) dlg.remove(); else toast(r.error ?? "Could not switch accounts. Try again.", "failure"); } }, `Use ${a.alias} now`),
+            !active && h("button", { class: "primary", onclick: async () => { const r = await switchHook.run(a.id); if (r.ok) dlg.remove(); else toast(r.error ?? "Could not switch accounts. Try again.", "failure"); } }, `Use ${a.alias} now`),
             a.kind === "ApiKey" && h("button", { dataset: { fk: "key-" + a.id }, onclick: () => openReplaceKey(a, toast) }, "Replace key…")),
           h("div", { class: "account-danger" },
             h("small", null, a.kind === "ApiKey" ? "Removing this account deletes its saved key." : a.kind === "ExistingLogin" ? "Your regular login stays on this PC." : "The separate sign-in profile stays on this PC."),

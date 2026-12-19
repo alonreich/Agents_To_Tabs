@@ -123,7 +123,7 @@ button.acc-switch { display: flex; align-items: center; gap: 8px; padding: 3px 1
 .acc-card .quota .u-bar { width: 120px; height: 8px; }
 .acc-card .btns { grid-row: 1 / span 3; grid-column: 2; display: flex; flex-direction: column; gap: 6px; }
 
-.tabs { display: flex; gap: 3px; padding: 6px 8px 0; background: var(--tabbar); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+.tabs { display: flex; gap: 3px; padding: 6px 8px 0; background: var(--tabbar); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .tab { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--line); border-bottom: none; border-radius: 8px 8px 0 0; background: var(--tab); cursor: pointer; max-width: 300px; min-width: 120px; user-select: none; transition: background .12s; }
 .tab:hover { background: color-mix(in srgb, var(--tab) 80%, var(--accent)); }
 .tab.active { background: var(--tab-active); border-color: var(--line); box-shadow: inset 0 3px 0 var(--accent), 0 -2px 8px #0000001f; position: relative; top: 1px; }
@@ -234,7 +234,7 @@ span.c-open { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 
 .toast { background: var(--bg2); border: 1px solid var(--line); border-left: 4px solid var(--info); padding: 8px 12px; border-radius: 6px; box-shadow: 0 6px 20px #0006; }
 .toast.failure, .toast.denied, .toast.safety { border-left-color: var(--bad); }
 .toast.success { border-left-color: var(--ok); }
-.toast.usage, .toast.partial { border-left-color: var(--warn); }
+.toast.usage, .toast.partial, .toast.warn { border-left-color: var(--warn); }
 .notice-account { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .notice-account .acc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
 .modal-backdrop { position: fixed; inset: 0; background: #0008; display: flex; align-items: flex-start; justify-content: center; z-index: 50; padding-top: 8vh; }
@@ -930,10 +930,10 @@ details.tool[hidden] { display: none; }
 @keyframes busy-fade { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .reduced-motion .tab.busy .t-state, .reduced-motion .state-label.busy::before, .reduced-motion .ov-card.busy .t-state { animation: none; }
 @media (prefers-reduced-motion: reduce) { .tab.busy .t-state, .state-label.busy::before, .ov-card.busy .t-state { animation: none; } }
-.cm-ghost { color: var(--fg); opacity: .45; font-style: italic; pointer-events: none; white-space: pre-wrap; }
+.cm-ghost { color: var(--muted); font-style: italic; pointer-events: none; white-space: pre-wrap; }
 .cm-ghost-key { font-style: normal; font-size: 10.5px; margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }
 .cm-editor:has(.cm-ghost) .cm-placeholder { display: none; }
-.cm-phrase-ghost { color: var(--fg); opacity: .45; pointer-events: none; white-space: pre-wrap; }
+.cm-phrase-ghost { color: var(--muted); font-style: italic; pointer-events: none; white-space: pre-wrap; }
 .cm-phrase-ghost .cm-ghost-key { margin-left: 6px; }
 .cm-issue-spell, .cm-issue-grammar { text-decoration-line: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 .cm-issue-spell { text-decoration-style: wavy; text-decoration-color: color-mix(in srgb, var(--bad) 85%, transparent); }

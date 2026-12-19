@@ -135,7 +135,7 @@ public sealed partial class Coordinator
         return joined.Length <= 300 ? joined : joined[..300] + "…";
     }
 
-    public TimeSpan SessionUndoWindow { get; set; } = TimeSpan.FromSeconds(10);
+    public TimeSpan SessionUndoWindow { get; set; } = TimeSpan.FromSeconds(60);
 
     public OpResult DeleteSession(string kind, string id)
     {

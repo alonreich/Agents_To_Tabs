@@ -13,6 +13,7 @@ const bundle = buildSync({
   stdin: {
     contents: readFileSync(entry, "utf8") + `
       export { PromptEditor, panes, smartClose, localCommand, renderTitleRow, openFinder, deleteSession };
+      export { keptImages } from "./editor";
       export function seed(state: any) { S = state; }
     `,
     loader: "ts",
@@ -248,4 +249,17 @@ test("QA #6 typing during a flush prevents a false acknowledgement", async () =>
   const ack = requests.find(x => x.name === "drafts.flushed");
   assert.ok(ack);
   if (ack.args.ok !== false) assert.equal(drafts[0].text, "more typed just now");
+});
+
+test("attached images survive an account switch and come back with their draft", async () => {
+  const { editor, app } = workspace();
+  const img = { name: "shot.png", id: "img_1", url: "data:image/png;base64,AA" };
+  editor.images = [img, { name: "broken.png", error: "too big" }];
+  Object.assign(editor, { reveal() {}, flush() {}, offDraft() {}, el: new Element(), view: { ...editor.view, destroy() {} }, save: async () => true });
+  editor.dispose();
+  assert.equal(JSON.stringify(app.keptImages.get("main")), JSON.stringify([img]));
+  Object.assign(editor, { disposed: false, pictures: new Map(), images: [], draft: { ...editor.drafts[1] }, view: { ...editor.view, setState(state) { this.state = state; } } });
+  editor.apply(editor.drafts[0], true);
+  assert.deepEqual([...editor.images.map(i => i.id)], ["img_1"]);
+  assert.equal(app.keptImages.has("main"), false);
 });

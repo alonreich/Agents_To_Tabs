@@ -21,7 +21,7 @@ Source: `src/AgentsToTabs.Core/Coordinator/` · Model: `src/AgentsToTabs.Core/Mo
 
 ## Session deletion
 
-Stop a running session first. `finder.remove` and `archive` invoke `Coordinator.DeleteSession`. The tab closes immediately. A persisted `PendingSessionDelete` (`session-delete`) prevents reopening. `session.undoDelete` calls `UndoSessionDelete` during the 10-second `SessionUndoWindow`.
+Stop a running session first. `finder.remove` and `archive` invoke `Coordinator.DeleteSession`. The tab closes immediately. A persisted `PendingSessionDelete` (`session-delete`) prevents reopening. `session.undoDelete` calls `UndoSessionDelete` during the 60-second `SessionUndoWindow`.
 
 After the window or at exit, `CommitSessionDelete` removes the session, queue, drafts, cards, checkpoints, dependencies, workspace views and memo. After a crash, pending deletions finish at the next start. `ClaudeSessionFiles.Delete` removes the matching transcript, subagent folder, todos, file history, session environment, tasks, debug files and matching `history.jsonl` entries. Keep the [session ID and account-root checks](THREAT-MODEL.md). See [UI controls](10-web-ui.md#sessions).
 

@@ -4,10 +4,10 @@ import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
-import { autocompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, completionStatus, acceptCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { call, on } from "./bridge";
 import { debounce, h, clear, openMenu } from "./dom";
-import { phraseField, acceptPhrase, dismissPhrase, issueField, grammarPlugin, issueClicks, fixAtCursor, loadPhrases, refreshIssues, singleFixAtCursor, jumpIssue, fixAllSpelling, autoCorrectInput, issueAt, issueMenuEntries, issues as issueList } from "./assist";
+import { phraseField, acceptPhrase, dismissPhrase, issueField, grammarPlugin, issueClicks, fixAtCursor, loadPhrases, refreshIssues, jumpIssue, fixAllSpelling, autoCorrectInput, issueAt, issueMenuEntries, issues as issueList } from "./assist";
 import { openRevise, sparkle } from "./revise";
 import type { MenuEntry } from "./dom";
 
@@ -54,6 +54,7 @@ export interface EditorHost {
   commands?(): { name: string; description?: string; argumentHint?: string }[];
   local?(text: string): boolean;
   history?(): string[];
+  billed?(): boolean;
 }
 
 interface ImageItem {
@@ -65,6 +66,13 @@ interface ImageItem {
   cancel?: () => void;
 }
 
+export const keptImages = new Map<string, ImageItem[]>();
+
+function keepImages(draftId: string, list: ImageItem[]) {
+  const ready = list.filter((i) => i.id && i.url && !i.error && !i.pending).map((i) => ({ name: i.name, id: i.id, url: i.url }));
+  if (ready.length) keptImages.set(draftId, ready); else keptImages.delete(draftId);
+}
+
 export class PromptEditor {
   private initialState: EditorState;
   private states = new Map<string, EditorState>();
@@ -72,6 +80,8 @@ export class PromptEditor {
   private ctrlEnter = false;
   private expanded = false;
   private hint = h("span", { class: "composer-hint" });
+  private live = h("span", { class: "sr-only", role: "status", "aria-live": "polite" });
+  private phraseSaid = "";
   private reason = h("span", { class: "composer-reason" });
   private count = h("span", { class: "image-count", role: "status" });
   private attach = h("button", { class: "icon composer-attach", title: "Attach images or paste with Ctrl+V · Up to 8 images, 5 MB each", "aria-label": "Attach images, up to 8, 5 MB each", onclick: () => this.fileInput.click() }, "📎");
@@ -146,7 +156,7 @@ export class PromptEditor {
           EditorView.contentAttributes.of({ "aria-label": "Message Claude", autocorrect: "on", autocapitalize: "sentences" }),
           EditorView.domEventHandlers({ beforeinput: (e, view) => replaceText(e, view) }),
           Prec.highest(keymap.of([
-            { key: "Tab", run: (view) => acceptGhost(view) || acceptPhrase(view) || singleFixAtCursor(view) },
+            { key: "Tab", run: (view) => (completionStatus(view.state) === "active" && acceptCompletion(view)) || acceptGhost(view) || acceptPhrase(view) },
             { key: "Mod-.", run: fixAtCursor, preventDefault: true },
             { key: "F8", run: (view) => jumpIssue(view, 1), preventDefault: true },
             { key: "Shift-F8", run: (view) => jumpIssue(view, -1), preventDefault: true },
@@ -168,6 +178,12 @@ export class PromptEditor {
             if (u.transactions.some((t) => t.effects.length) || u.docChanged) this.updateIssueBadge();
             if (u.docChanged && !this.recalling) this.recall = null;
             if (u.docChanged && !u.state.field(ghostField)) u.view.contentDOM.removeAttribute("aria-description");
+            const phrase = u.state.field(phraseField, false)?.text ?? "";
+            if (phrase !== this.phraseSaid) {
+              this.phraseSaid = phrase;
+              if (phrase) u.view.contentDOM.setAttribute("aria-description", `Suggested ending: ${phrase.trim()}. Press Tab or Right arrow to use it.`);
+              else if (!u.state.field(ghostField)) u.view.contentDOM.removeAttribute("aria-description");
+            }
             if (u.docChanged && !this.applying) { this.setStatus("Unsaved"); save(); }
           }),
           this.font.of(fontTheme(opts.fontSize)),
@@ -182,6 +198,7 @@ export class PromptEditor {
         h("div", { class: "ed-body" }, this.view.dom),
         h("div", { class: "composer-actions" }, this.expand, this.attach, this.reviseBtn, this.recipesBtn, this.moreBtn, this.sendBtn)),
       h("div", { class: "composer-meta" }, this.status, this.count, this.issueBadge, this.reason, this.hint),
+      this.live,
       this.fileInput);
     this.fileInput.addEventListener("change", () => { void this.attachFiles([...(this.fileInput.files ?? [])]); this.fileInput.value = ""; });
     this.view.dom.addEventListener("paste", (e) => {
@@ -329,7 +346,9 @@ export class PromptEditor {
     if (switching && this.draft) this.states.set(this.draft.id, this.view.state);
     this.draft = d;
     if (switching) {
-      this.images = this.pictures.get(d.id) ?? [];
+      const kept = keptImages.get(d.id);
+      keptImages.delete(d.id);
+      this.images = this.pictures.get(d.id) ?? kept ?? [];
       this.pictures.set(d.id, this.images);
       this.renderImages();
     }
@@ -486,7 +505,7 @@ export class PromptEditor {
   async pasteClipboard(read: () => Promise<string>) {
     const draft = this.draft?.id;
     if (this.images.length >= 8) {
-      if (await read()) { this.host.toast("At most 8 images per message.", "info"); return true; }
+      if (await read()) { this.host.toast("At most 8 images per message.", "warn"); return true; }
       return this.draft?.id !== draft;
     }
     const image = await this.addImage("Pasted image", read, true);
@@ -494,9 +513,9 @@ export class PromptEditor {
   }
 
   private async addImage(name: string, read: () => Promise<string>, optional = false) {
-    if (this.mirror || !this.draft || this.sending) { this.host.toast("Wait for an editable draft before attaching images.", "info"); return true; }
+    if (this.mirror || !this.draft || this.sending) { this.host.toast("Wait for an editable draft before attaching images.", "warn"); return true; }
     const images = this.images;
-    if (images.length >= 8) { this.host.toast("At most 8 images per message.", "info"); return true; }
+    if (images.length >= 8) { this.host.toast("At most 8 images per message.", "warn"); return true; }
     const item: ImageItem = { name };
     images.push(item);
     let found = true;
@@ -542,7 +561,7 @@ export class PromptEditor {
       img.url ? h("button", { class: "image-open", "aria-label": "Preview " + img.name, onclick: () => this.previewImage(img) }, h("img", { src: img.url, alt: img.name }))
         : h("span", { class: img.error ? "error-text" : "muted" }, img.error ? "Failed" : "Loading…"),
       h("button", { class: "ed-image-x", title: "Remove image", "aria-label": "Remove " + img.name, onclick: () => {
-        if (this.sending && !img.pending) { this.host.toast("Wait for sending to finish.", "info"); return; }
+        if (this.sending && !img.pending) { this.host.toast("Wait for sending to finish.", "warn"); return; }
         img.cancel?.();
         this.images.splice(i, 1);
         this.renderImages();
@@ -564,7 +583,7 @@ export class PromptEditor {
       return;
     }
     const st = this.host.canSend();
-    if (!st.ok) { this.host.toast(st.reason ?? "Cannot send now", "info"); return; }
+    if (!st.ok) { this.host.toast(st.reason ?? "Cannot send now", "warn"); return; }
     this.sending = true;
     this.updateSendState();
     try {
@@ -577,11 +596,12 @@ export class PromptEditor {
       }
       const saved = await this.save(false);
       if (!saved || this.draft?.id !== draft.id) { this.host.toast("Nothing was sent: the draft could not be saved first.", "failure"); return; }
-      if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "info"); return; }
+      if (this.view.state.doc.toString() !== text) { this.host.toast("Nothing was sent: the text changed while saving. Send again.", "warn"); return; }
       if (this.disposed || this.mirror || !this.host.canSend().ok) return;
       const ok = await this.host.submit(text, draft.id, correction || draft.kind === "correction", sentImages.map((i) => i.id!));
       if (ok) {
         this.pictures.delete(draft.id);
+        keptImages.delete(draft.id);
         this.states.delete(draft.id);
         if (this.draft?.id === draft.id) { this.images = []; this.renderImages(); }
         this.sentTexts.push(text);
@@ -644,6 +664,7 @@ export class PromptEditor {
     const r = await call("discardDraft", { draftId: discardedId, viewId: this.host.viewId() });
     if (!r.ok) { this.host.toast(r.error ?? "Not discarded", "failure"); return; }
     this.pictures.delete(discardedId);
+    keptImages.delete(discardedId);
     this.states.delete(discardedId);
     this.draft = null;
     await this.load();
@@ -652,7 +673,7 @@ export class PromptEditor {
       const target = this.draft as DraftView | null;
       if (!target) return;
       const current = this.view.state.doc.toString();
-      if (target.id !== discardedId && current.trim()) { this.host.toast("Undo skipped: this draft already has new text. The discarded text is in History.", "info"); return; }
+      if (target.id !== discardedId && current.trim()) { this.host.toast("Undo skipped: this draft already has new text. The discarded text is in History.", "warn"); return; }
       this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
       await this.save(true);
       this.focus();
@@ -772,7 +793,7 @@ export class PromptEditor {
   private grammarOn = true;
 
   private async openRecipes() {
-    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "warn"); return; }
     const r = await call<{ id: string; label: string; text: string }[]>("recipes");
     const list = r.ok && Array.isArray(r.data) ? r.data : [];
     const current = this.view.state.doc.toString().trim();
@@ -782,9 +803,9 @@ export class PromptEditor {
       !list.length && { heading: "No recipes yet" },
       "sep",
       { label: "Save this message as a recipe", onClick: async () => {
-        if (!current) { this.host.toast("Type the message first, then save it as a recipe.", "info"); return; }
+        if (!current) { this.host.toast("Type the message first, then save it as a recipe.", "warn"); return; }
         const s = await call("recipes.save", { text: current });
-        this.host.toast(s.ok ? s.message ?? "Saved as a recipe." : s.error ?? "Not saved.", s.ok ? "success" : "info");
+        this.host.toast(s.ok ? s.message ?? "Saved as a recipe." : s.error ?? "Not saved.", s.ok ? "success" : "warn");
       } },
       list.length > 0 && { label: "Manage recipes…", onClick: () => this.manageRecipes(list) },
     ]);
@@ -822,7 +843,7 @@ export class PromptEditor {
     modal("Recipes", rows);
   }
   insert(text: string) {
-    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "warn"); return; }
     const sel = this.view.state.selection.main;
     this.view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length }, scrollIntoView: true });
     this.focus();
@@ -838,6 +859,7 @@ export class PromptEditor {
   private flashHint(text: string) {
     clearTimeout(this.hintTimer);
     this.hint.textContent = text;
+    this.live.textContent = text;
     this.hint.classList.add("flash");
     this.hintTimer = window.setTimeout(() => { this.hint.classList.remove("flash"); this.hint.textContent = ""; this.updateSendState(); }, 4000);
   }
@@ -864,10 +886,10 @@ export class PromptEditor {
   }
   revise() {
     const text = this.view.state.doc.toString();
-    if (!text.trim()) { this.host.toast("Write your message first, then revise it.", "info"); return; }
-    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "info"); return; }
+    if (!text.trim()) { this.host.toast("Write your message first, then revise it.", "warn"); return; }
+    if (this.mirror) { this.host.toast("This view is a live mirror. Take control to write.", "warn"); return; }
     openRevise({
-      missionId: this.missionId, text, toast: (t, k) => this.host.toast(t, k),
+      missionId: this.missionId, text, toast: (t, k) => this.host.toast(t, k), billed: this.host.billed?.() ?? false,
       apply: (next) => {
         this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next }, selection: { anchor: next.length }, userEvent: "input.revise", scrollIntoView: true });
         this.focus();
@@ -887,7 +909,10 @@ export class PromptEditor {
   }
   selectAll() { this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } }); this.focus(); }
   hasFocus() { return this.view.hasFocus; }
-  dispose() { this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
+  dispose() {
+    if (this.draft) this.pictures.set(this.draft.id, this.images);
+    for (const [id, list] of this.pictures) keepImages(id, list);
+    this.disposed = true; window.removeEventListener("resize", this.reveal); window.removeEventListener("beforeunload", this.flush); clearTimeout(this.statusTimer); this.save(false); this.offDraft(); this.view.destroy(); this.el.remove(); }
 }
 
 export function replaceText(e: InputEvent, view: EditorView): boolean {
