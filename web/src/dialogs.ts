@@ -349,11 +349,11 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     } finally { busy(false); }
   };
   const remove = async (it: any) => {
-    if (!(await confirmSessionDelete(it.title))) return;
+    if (!(await confirmSessionDelete(it.title, it.provider === "Codex"))) return;
     const r = await call("finder.remove", { kind: it.kind, id: it.id });
     if (!r.ok) { toast(r.error ?? "Not deleted", "failure"); return; }
     all = all.filter((x) => x !== it); render();
-    const text = `Deleted "${it.title}" and its Claude Code files.`;
+    const text = `Deleted "${it.title}" and its ${it.provider === "Codex" ? "Codex chat" : "Claude Code"} files.`;
     if (undo) undo(text, r.resultId ?? undefined, () => { if (dlg.isConnected) { search(); search.flush(); } });
     else toast(text, "success");
   };
@@ -361,7 +361,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
     openMenu(input, [
       it.accountId !== S.activeAccountId && { heading: `Switches to ${it.accountAlias}` },
       { label: it.openViewId ? "Go to tab" : "Resume session", onClick: () => open(it) },
-      it.kind === "external" && { label: "Open as a separate copy", detail: "the original is not changed", onClick: () => open(it, true) },
+      it.kind === "external" && it.provider !== "Codex" && { label: "Open as a separate copy", detail: "the original is not changed", onClick: () => open(it, true) },
       "sep",
       { label: "Delete session", detail: "asks first · Ctrl+Z undoes it for a minute", danger: true, onClick: () => remove(it) },
     ], { x, y });
@@ -383,7 +383,7 @@ export function openFinder(S: any, toast: Toast, onOpened: () => void, undo?: (t
       h("div", { class: "fc-foot" },
         h("span", { class: "fr-folder" }, "‎" + it.folder + "‎"),
         it.openViewId && h("span", { class: "fr-state open" }, "Open in a tab"),
-        it.kind === "external" && h("span", { class: "fr-state" }, "Outside the app"),
+        it.kind === "external" && h("span", { class: "fr-state" }, it.provider === "Codex" ? "In Codex" : "Outside the app"),
         h("span", { class: "fr-time", title: new Date(it.lastActive).toLocaleString() }, relTime(it.lastActive))));
   };
   const markSel = () => {
@@ -502,12 +502,13 @@ function riskWaiver(title: string, intro: string, risks: string[], agree: string
   });
 }
 
-export function confirmSessionDelete(title: string): Promise<boolean> {
+export function confirmSessionDelete(title: string, codex = false): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v: boolean) => { if (done) return; done = true; dlg.remove(); resolve(v); };
     const dlg = modal("Delete this session?", h("div", null,
       h("p", null, `“${title}” is deleted with its conversation, drafts, waiting messages and checkpoints.`),
+      codex && h("p", { dataset: { fk: "delete-codex" } }, "The chat is also deleted from Codex on this PC."),
       h("p", { class: "muted small" }, "You can undo it for one minute. After that it is gone for good."),
       h("div", { class: "actions" },
         h("button", { class: "primary", dataset: { fk: "delete-keep" }, onclick: () => finish(false) }, "Cancel"),

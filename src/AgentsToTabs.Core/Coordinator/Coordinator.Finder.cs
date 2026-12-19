@@ -2,6 +2,8 @@ using System.Text.Json;
 using AgentsToTabs.Core.Claude;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
+using AgentsToTabs.Core.Providers;
+using AgentsToTabs.Core.Providers.Codex;
 using AgentsToTabs.Core.Storage;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -9,7 +11,7 @@ namespace AgentsToTabs.Core.Coordinator;
 public sealed record FinderResult(
     string Kind, string Id, string Title, string Folder, string FullPath, string State, DateTimeOffset LastActive, bool Pinned,
     int Queued, string? Preview, double Score, int? TabNumber, string? OpenViewId,
-    string AccountId, string AccountAlias, string AccountColor, string? AccountEmail, bool CanResume, string? Note, string? UserNote = null);
+    string AccountId, string AccountAlias, string AccountColor, string? AccountEmail, bool CanResume, string? Note, string? UserNote = null, string Provider = "ClaudeCode");
 
 public sealed partial class Coordinator
 {
@@ -25,6 +27,21 @@ public sealed partial class Coordinator
         return list;
     }
 
+    internal string CodexUserHome => _opt.CodexUserHome ?? CodexSessionFiles.DefaultHome();
+
+    private List<ExternalSession> DiscoverCodexCached()
+    {
+        var key = "codex:" + CodexUserHome;
+        lock (_gate)
+            if (_externalCache.TryGetValue(key, out var c) && DateTimeOffset.UtcNow - c.At < TimeSpan.FromSeconds(15)) return c.Sessions;
+        var list = CodexSessionFiles.Discover(CodexUserHome, 500);
+        lock (_gate) _externalCache[key] = (DateTimeOffset.UtcNow, list);
+        return list;
+    }
+
+    private ExternalSession? CodexExternal(string id) =>
+        DiscoverCodexCached().FirstOrDefault(x => string.Equals(x.SessionId, id, StringComparison.OrdinalIgnoreCase));
+
     public List<FinderResult> Search(string? activeAccountId, string query, string filter, out int unverifiedExternal)
     {
         unverifiedExternal = 0;
@@ -33,6 +50,7 @@ public sealed partial class Coordinator
         HashSet<string> hidden;
         HashSet<string> known = [];
         List<(string Id, string Alias, string Color, string? Email, string? ConfigDir)> profiles = [];
+        (string Id, string Alias, string Color, string? Email)? codexAccount = null;
         lock (_gate)
         {
             hidden = Settings.HiddenSessionIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -54,12 +72,14 @@ public sealed partial class Coordinator
                 var queued = Queue.Values.Count(x => x.MissionId == m.Id && QueueMachine.IsPending(x.State));
                 results.Add(new("mission", m.Id, m.Title, label, p.Path, state, m.LastActive, m.Pinned, queued,
                     m.Activity.Length > 0 ? m.Activity : null, score, m.TabNumber, view?.ViewId,
-                    acc.Id, acc.Alias, acc.Color, acc.Email, true, null, m.UserNote.Length > 0 ? m.UserNote : null));
+                    acc.Id, acc.Alias, acc.Color, acc.Email, true, null, m.UserNote.Length > 0 ? m.UserNote : null, m.Provider.ToString()));
             }
             if (Settings.ExternalDiscovery && filter is "all" or "external" or "recent")
             {
                 known = Missions.Values.Select(m => m.ConversationId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                profiles = Accounts.Values.OrderBy(a => a.Id == activeAccountId ? 0 : 1)
+                codexAccount = Accounts.Values.Where(a => a.Provider == ProviderId.Codex).OrderBy(a => a.Id == activeAccountId ? 0 : 1)
+                    .Select(a => ((string, string, string, string?)?)(a.Id, a.Alias, a.Color, a.Email)).FirstOrDefault();
+                profiles = Accounts.Values.Where(a => a.Provider == ProviderId.ClaudeCode).OrderBy(a => a.Id == activeAccountId ? 0 : 1)
                     .GroupBy(a => a.Kind == AccountKind.ExistingLogin ? "" : a.ConfigDir ?? "").Select(g => g.First())
                     .Select(acc => (acc.Id, acc.Alias, acc.Color, acc.Email, ConfigDir: acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir)).ToList();
             }
@@ -84,6 +104,19 @@ public sealed partial class Coordinator
                     acc.Id, acc.Alias, acc.Color, acc.Email, ownership != "different" && quiet, note));
             }
         }
+        if (codexAccount is { } cx)
+            foreach (var s in DiscoverCodexCached())
+            {
+                if (s.Cwd is null || known.Contains(s.SessionId) || hidden.Contains(s.SessionId)) continue;
+                var quiet = ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow);
+                var title = s.Title ?? TitleDeriver.Derive(s.FirstPrompt);
+                var score = Score(q, title, s.Cwd, [], TitleDeriver.Keywords(s.FirstPrompt ?? ""), false, s.LastWrite);
+                if (q.Length > 0 && score <= 0) continue;
+                results.Add(new("external", s.SessionId, title, TabLabels.Compute([s.Cwd]).Values.First(), s.Cwd,
+                    "Started in Codex", s.LastWrite, false, 0, s.FirstPrompt is null ? null : Bound(s.FirstPrompt, 160), score, null, null,
+                    cx.Id, cx.Alias, cx.Color, cx.Email, quiet,
+                    quiet ? "Codex chat · continues as a copy in this account" : "May be open in Codex · wait a few minutes, then continue it here", null, "Codex"));
+            }
         return results
             .OrderByDescending(r => q.Length == 0 ? r.LastActive.ToUnixTimeSeconds() : r.Score)
             .ThenByDescending(r => r.LastActive)
@@ -148,12 +181,21 @@ public sealed partial class Coordinator
                 if (RunFor(id) is { Live: true }) return OpResult.Fail("Stop the session first.");
                 if (Db.All<PendingSessionDelete>("session-delete").Any(x => x.MissionId == id)) return OpResult.Fail("This session is already being deleted.");
                 var acc = Accounts.GetValueOrDefault(m.AccountId);
-                var transcript = acc is null ? null : TranscriptFor(m, acc);
-                pending = new PendingSessionDelete
+                if (m.Provider == ProviderId.Codex)
+                    pending = new PendingSessionDelete
+                    {
+                        Kind = "mission", MissionId = id, SessionId = m.ConversationId, AccountId = m.AccountId, PreviousStatus = m.Status, Provider = ProviderId.Codex,
+                        ConfigDir = acc?.ConfigDir, ExtraDirs = m.ExternalTranscript is null ? [] : [CodexUserHome],
+                    };
+                else
                 {
-                    Kind = "mission", MissionId = id, SessionId = m.ConversationId, AccountId = m.AccountId, PreviousStatus = m.Status,
-                    ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(transcript) ?? acc?.ConfigDir ?? ExternalSessions.DefaultConfigDir(),
-                };
+                    var transcript = acc is null ? null : TranscriptFor(m, acc);
+                    pending = new PendingSessionDelete
+                    {
+                        Kind = "mission", MissionId = id, SessionId = m.ConversationId, AccountId = m.AccountId, PreviousStatus = m.Status,
+                        ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(transcript) ?? acc?.ConfigDir ?? ExternalSessions.DefaultConfigDir(),
+                    };
+                }
                 m.Status = MissionStatus.Archived;
                 SaveMission(m);
                 var ws = Workspace(m.AccountId);
@@ -164,10 +206,15 @@ public sealed partial class Coordinator
             }
             else
             {
-                var s = _externalCache.Values.SelectMany(c => c.Sessions).FirstOrDefault(x => string.Equals(x.SessionId, id, StringComparison.OrdinalIgnoreCase));
-                if (s is null) return OpResult.Fail("This session was not found. Open Sessions again.");
-                if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow)) return OpResult.Fail("This session may be open in another terminal. Close it there first.");
-                pending = new PendingSessionDelete { Kind = "external", SessionId = s.SessionId, ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(s.TranscriptPath) };
+                var codexKey = "codex:" + CodexUserHome;
+                var found = _externalCache.SelectMany(c => c.Value.Sessions.Select(x => (Codex: c.Key == codexKey, Session: x)))
+                    .FirstOrDefault(x => string.Equals(x.Session.SessionId, id, StringComparison.OrdinalIgnoreCase));
+                if (found.Session is not { } s) return OpResult.Fail("This session was not found. Open Sessions again.");
+                if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow))
+                    return OpResult.Fail(found.Codex ? "This chat may be open in Codex. Close it there first." : "This session may be open in another terminal. Close it there first.");
+                pending = found.Codex
+                    ? new PendingSessionDelete { Kind = "external", SessionId = s.SessionId, ConfigDir = CodexUserHome, Provider = ProviderId.Codex }
+                    : new PendingSessionDelete { Kind = "external", SessionId = s.SessionId, ConfigDir = ClaudeSessionFiles.ConfigDirOfTranscript(s.TranscriptPath) };
             }
             var sid = pending.SessionId;
             SetSettingsLocked(s => { if (!s.HiddenSessionIds.Contains(sid)) s.HiddenSessionIds.Add(sid); });
@@ -245,7 +292,20 @@ public sealed partial class Coordinator
             _externalCache.Clear();
         }
         if (p.MissionId is { } gone) try { File.Delete(MemoPath(gone)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        if (p.ConfigDir is { } dir && ClaudeSessionFiles.ValidId(p.SessionId))
+        if (p.Provider == ProviderId.Codex)
+        {
+            var failed = new List<string>();
+            foreach (var home in new[] { p.ConfigDir }.Concat(p.ExtraDirs).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+                failed.AddRange(CodexSessionFiles.Delete(home, p.SessionId).Failed);
+            if (failed.Count > 0 && p.AccountId is { } acc)
+                lock (_gate) AddNotice(new Notice
+                {
+                    AccountId = acc, Kind = "failure", GroupKey = "session-delete-" + p.SessionId,
+                    Headline = "Some Codex chat files were not deleted", Sentence = "Codex may still be using them. Close Codex and delete the session again.",
+                    Detail = string.Join("\n", failed),
+                });
+        }
+        else if (p.ConfigDir is { } dir && ClaudeSessionFiles.ValidId(p.SessionId))
         {
             var r = ClaudeSessionFiles.Delete(dir, p.SessionId);
             if (r.Failed.Count > 0 && p.AccountId is { } acc)
@@ -268,6 +328,8 @@ public sealed class PendingSessionDelete
     public string SessionId { get; set; } = "";
     public string? AccountId { get; set; }
     public string? ConfigDir { get; set; }
+    public ProviderId Provider { get; set; }
+    public List<string> ExtraDirs { get; set; } = [];
     public MissionStatus PreviousStatus { get; set; } = MissionStatus.Open;
     public DateTimeOffset Due { get; set; }
 }

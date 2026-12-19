@@ -1,6 +1,6 @@
 # Providers: Claude Code today, OpenAI Codex planned
 
-Status: **Phase 6 done** (Codex usage windows, Revise with Codex and the *Revise with AI uses* setting; Codex sessions through `codex app-server` with every approval checked by the app; provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
+Status: **Phase 7 done** (Codex chats from `~/.codex` in Sessions, continued as a copy in the app account, deleted everywhere with undo; Codex usage windows, Revise with Codex and the *Revise with AI uses* setting; Codex sessions through `codex app-server` with every approval checked by the app; provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
 
 ## Facts checked locally (2026-12-19)
 
@@ -87,7 +87,7 @@ Decision column: **G** generic already · **A** abstract behind the provider int
 | # | Where | Assumes | Codex equivalent | Gap / risk | Plan |
 |---|---|---|---|---|---|
 | 38 | `Claude/ExternalSessions.cs:60-158` scans `<config>/projects/*/*.jsonl`, `session-owner` lines | Claude transcript layout | `thread/list` against the user's `~/.codex` would start a Codex process on user data | Reading `~/.codex` sqlite is a user decision | B5 |
-| 39 | `Claude/ClaudeSessionFiles.cs`, `Coordinator.Finder.cs:150-250` | Deletes the session's Claude files under its config dir | `thread/delete` inside the isolated `CODEX_HOME` only | Never in `~/.codex` | A (Phase 7) |
+| 39 | `Claude/ClaudeSessionFiles.cs`, `Coordinator.Finder.cs:150-250` | Deletes the session's Claude files under its config dir | Rollout files of that chat id (`CodexSessionFiles.Delete`) in the account's `CODEX_HOME`, and in `~/.codex` for chats found or continued from there (user decision) | Only that chat's files, after the undo window | Done (Phase 7) |
 | 40 | `Coordinator.Coordination.cs:225-275` external resume, "Claude Code is running in another window" | Claude | Codex | — | A |
 | 41 | `Coordinator.Instructions.cs:30-60` CLAUDE.md, `.claude/rules`, `InstructionsLoaded` evidence | Claude instruction files and hook evidence | Codex reads AGENTS.md natively; no evidence event found | Must not claim evidence Codex did not give | C: indicator says "not reported" on Codex |
 | 42 | peer `additionalContext` via `UserPromptSubmit` (`Coordinator.Runs.cs` `OnUserPromptSubmit`) | Hook-injected context | `developerInstructions` on thread start, or text in the turn input | — | A |

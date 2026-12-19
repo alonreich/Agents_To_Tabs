@@ -129,13 +129,13 @@ public class ProviderBoundaryTests
     }
 
     [Fact]
-    public void SessionsFoundOnThisPcOpenOnlyInClaudeAccounts()
+    public void CodexAccountsOpenOnlyCodexChats()
     {
         using var f = new CoordinatorFixture((_, _) => new FakeTerminal());
         var acc = Codex(f, "Codex");
         var r = f.C.ResumeExternal(acc, Guid.NewGuid().ToString());
         Assert.False(r.Ok);
-        Assert.Equal("Sessions found on this PC are Claude Code sessions. Open them with a Claude Code account.", r.Message);
+        Assert.Equal("That Codex chat was not found. Sessions started in Claude Code open with a Claude Code account.", r.Message);
     }
 
     [Fact]

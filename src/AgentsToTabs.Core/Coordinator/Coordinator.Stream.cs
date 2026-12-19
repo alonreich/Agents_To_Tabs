@@ -325,6 +325,7 @@ public sealed partial class Coordinator
 
     private static string? TranscriptFor(Mission m, Account acc)
     {
+        if (m.Provider == ProviderId.Codex) return null;
         if (m.ExternalTranscript is { } ext && File.Exists(ext)) return ext;
         var root = Path.Combine(acc.ConfigDir ?? AgentsToTabs.Core.Claude.ExternalSessions.DefaultConfigDir(), "projects");
         if (!Directory.Exists(root) || string.IsNullOrWhiteSpace(m.ConversationId) || m.ConversationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;

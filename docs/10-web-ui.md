@@ -85,7 +85,7 @@ Source: `web/src/` → bundled by `web/build.mjs` (esbuild, IIFE) into `src/Agen
 
 ## Dialogs and setup
 
-`dialogs.ts` handles handover and transfer. Onboarding, risk waivers and account dialogs: [settings and accounts](UI-SETTINGS.md). In Sessions, **New session** opens the folder picker with the remembered mode and Normal priority and never shows a Turbo popup. Up and Down visit every filtered result. Opening a session blocks duplicate requests until the host replies. The tab strip also offers New session here beside the folder picker. Opening another account’s session asks before switching and keeps its allowance. Transfer moves work.
+`dialogs.ts` handles handover and transfer. Onboarding, risk waivers and account dialogs: [settings and accounts](UI-SETTINGS.md). In Sessions, **New session** opens the folder picker with the remembered mode and Normal priority and never shows a Turbo popup. Up and Down visit every filtered result. Opening a session blocks duplicate requests until the host replies. The tab strip also offers New session here beside the folder picker. Opening another account’s session asks before switching and keeps its allowance. Codex chats found in `~/.codex` (`provider: "Codex"`) show *In Codex*, have no *Open as a separate copy* (opening always continues a copy), and the delete dialog adds that the chat is also deleted from Codex (`data-fk=delete-codex`). Transfer moves work.
 
 ### Settings navigation
 

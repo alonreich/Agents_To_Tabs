@@ -217,13 +217,17 @@ public sealed partial class Coordinator
     public OpResult ResumeExternal(string accountId, string sessionId, bool asCopy = false)
     {
         string? configDir;
+        string? codexHome = null;
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var acc)) return OpResult.Fail("Unknown account.");
-            if (acc.Provider != Providers.ProviderId.ClaudeCode)
-                return OpResult.Fail($"Sessions found on this PC are {ProviderName(Providers.ProviderId.ClaudeCode)} sessions. Open them with a {ProviderName(Providers.ProviderId.ClaudeCode)} account.");
+            if (acc.Provider == Providers.ProviderId.Codex) codexHome = acc.ConfigDir;
             configDir = acc.Kind == AccountKind.ExistingLogin ? null : acc.ConfigDir;
+            if (acc.Provider == Providers.ProviderId.Codex && codexHome is null) return OpResult.Fail("This account has no private profile folder.");
         }
+        if (codexHome is not null) return ContinueCodexChat(accountId, codexHome, sessionId);
+        if (ExternalSessions.Discover(configDir, 500).All(x => !x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase)) && CodexExternal(sessionId) is not null)
+            return OpResult.Fail($"This chat was started in Codex. Open it with a {ProviderName(Providers.ProviderId.Codex)} account.");
         var s = ExternalSessions.Discover(configDir, 500).FirstOrDefault(x => x.SessionId.Equals(sessionId, StringComparison.OrdinalIgnoreCase));
         if (s?.Cwd is null) return OpResult.Fail("That conversation was not found in this profile.");
         var profileUuid = asCopy ? null : ExternalSessions.ProfileAccountUuid(configDir);
@@ -270,6 +274,42 @@ public sealed partial class Coordinator
         var r = StartRun(id, resume: !asCopy);
         Changed();
         return r.Ok ? OpResult.Success(id, asCopy ? "Opened as a separate copy. The original conversation is not changed." : "Continues the original conversation: new messages are added to its history.") : r;
+    }
+
+    private OpResult ContinueCodexChat(string accountId, string codexHome, string sessionId)
+    {
+        const string notFound = "That Codex chat was not found. Sessions started in Claude Code open with a Claude Code account.";
+        if (!Providers.Codex.CodexSessionFiles.ValidId(sessionId)) return OpResult.Fail(notFound);
+        var s = CodexExternal(sessionId);
+        if (s?.Cwd is null) return OpResult.Fail(notFound);
+        if (!ExternalSessions.Quiet(s.LastWrite, DateTimeOffset.UtcNow)) return OpResult.Fail("This chat may still be open in Codex. Close it there and wait a few minutes.");
+        lock (_gate)
+            if (Missions.Values.Any(m => m.ConversationId.Equals(sessionId, StringComparison.OrdinalIgnoreCase)))
+                return OpResult.Fail("This chat is already open in Agents To Tabs.");
+        try { Providers.Codex.CodexSessionFiles.CopyInto(s.TranscriptPath, CodexUserHome, codexHome); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return OpResult.Fail("The Codex chat could not be copied: " + e.Message); }
+        var claim = ClaimProject(s.Cwd, accountId);
+        if (!claim.Ok) return new(false, claim.Message, claim.ProjectId);
+        string id;
+        lock (_gate)
+        {
+            if (Missions.Values.Any(m => m.ConversationId.Equals(sessionId, StringComparison.OrdinalIgnoreCase))) return OpResult.Fail("This chat is already open in Agents To Tabs.");
+            var ws = Workspace(accountId);
+            var m = new Mission
+            {
+                AccountId = accountId, Provider = Providers.ProviderId.Codex, ProjectId = claim.ProjectId!, ConversationId = s.SessionId, Started = true,
+                ExternalTranscript = s.TranscriptPath, Title = s.Title ?? TitleDeriver.Derive(s.FirstPrompt), TitleManual = s.Title is not null,
+                Mode = PermissionMode.Project, TabNumber = ws.NextTabNumber++,
+            };
+            SaveMission(m);
+            OpenViewLocked(m, ViewRole.Controller);
+            SaveWorkspace(ws);
+            LogEvent("codex-continue", accountId, m.Id, null, new { });
+            id = m.Id;
+        }
+        var r = StartRun(id, resume: true);
+        Changed();
+        return r.Ok ? OpResult.Success(id, "Continues a copy of the Codex chat in this account. The original in Codex is not changed.") : r;
     }
 
     internal bool ExternalPossiblyActive(Mission m) => ExternalActivityFor(m) != "closed";

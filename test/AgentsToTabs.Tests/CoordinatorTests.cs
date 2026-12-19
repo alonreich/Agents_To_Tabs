@@ -23,7 +23,7 @@ public sealed class CoordinatorFixture : IDisposable
             Paths = new AppPaths(Data.Path), StartTimers = false, HardenFolders = false,
             ClaudeExeOverride = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Clock = () => Clock,
             TerminalFactory = terminal, TimeZone = zone ?? TimeZoneInfo.Utc, ForeignClaudeProcesses = _ => ForeignClaude, ReviseRunner = revise,
-            CodexConnectionFactory = codex,
+            CodexConnectionFactory = codex, CodexUserHome = Path.Combine(Data.Path, "user-codex-home"),
         });
         C.Start();
         for (var i = 0; i < 500 && C.Claude is null; i++) Thread.Sleep(10);

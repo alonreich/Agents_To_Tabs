@@ -995,7 +995,7 @@ function tabMenuItems(t: any): MenuEntry[] {
       t.runId ? { label: "Stop Claude process", onClick: () => stopProcessAsk(t) }
         : { label: "Start Claude process", onClick: () => act("startProcess", { missionId: t.missionId, viewId: t.viewId }) },
       "sep",
-      { label: "Delete session", danger: true, onClick: async () => { if (await confirmSessionDelete(sessionName(t))) await deleteSession(t); } }]) },
+      { label: "Delete session", danger: true, onClick: async () => { if (await confirmSessionDelete(sessionName(t), t.provider === "Codex")) await deleteSession(t); } }]) },
     "sep",
     { label: "Close tab", key: "Ctrl+W", onClick: () => smartClose(t.viewId) },
   ];

@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- Your earlier Codex chats now show in Sessions. Opening one continues a copy in your Codex account, and deleting a chat removes it from Codex too (you can undo for a minute).
 - Codex accounts now show their 5-hour and weekly usage, and the usage limits pause and resume Codex sessions like Claude ones. Revise with AI uses Codex in Codex sessions; Settings › General lets you pick which AI revises.
 - Codex sessions now run in tabs. The app checks every command and file change Codex wants to make, asks you when needed, and blocks writes outside the project (except in Turbo).
 - You can add Codex accounts: sign in with ChatGPT or paste an OpenAI API key. Each Codex account has its own private sign-in, and a small badge shows which agent an account uses. Codex sessions come next.
