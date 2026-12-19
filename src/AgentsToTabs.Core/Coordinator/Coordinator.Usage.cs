@@ -45,7 +45,7 @@ public sealed partial class Coordinator
     {
         foreach (var a in Accounts.Values)
         {
-            if (a.Kind == AccountKind.ApiKey || a.VerifiedPrincipal is null || a.IdentityChangedAt is not null
+            if (a.Kind == AccountKind.ApiKey || a.Provider != Providers.ProviderId.ClaudeCode || a.VerifiedPrincipal is null || a.IdentityChangedAt is not null
                 || ExternalSessions.ProfileAccountUuid(a.ConfigDir) != a.VerifiedPrincipal) continue;
             var rows = Db.Query("SELECT json FROM usage_obs WHERE account_id=$a AND at >= $cut ORDER BY at DESC,id DESC LIMIT 256",
                 r => r.GetString(0), ("$a", a.Id), ("$cut", Now.AddDays(-7).ToUnixTimeMilliseconds()));
@@ -105,7 +105,7 @@ public sealed partial class Coordinator
         _nextUsageScan = Now.AddSeconds(30);
         foreach (var a in Accounts.Values)
         {
-            if (a.Kind == AccountKind.ApiKey || a.IdentityChangedAt is not null || a.VerifiedPrincipal is null) continue;
+            if (a.Kind == AccountKind.ApiKey || a.Provider != Providers.ProviderId.ClaudeCode || a.IdentityChangedAt is not null || a.VerifiedPrincipal is null) continue;
             if (Now - _usageChecks.GetValueOrDefault(a.Id) < UsageEvaluator.StaleAfter) continue;
             if (LatestUsage.TryGetValue(a.Id, out var u) && u.FiveHourSeenAt > Now - UsageEvaluator.StaleAfter
                 && u.WeeklySeenAt > Now - UsageEvaluator.StaleAfter && u.FiveHourReset > Now && u.WeeklyReset > Now) continue;
@@ -124,6 +124,7 @@ public sealed partial class Coordinator
         {
             if (ShuttingDown || !Accounts.TryGetValue(id, out var a) || a.Kind == AccountKind.ApiKey)
                 return OpResult.Fail("Choose a subscription account.");
+            if (a.Provider != Providers.ProviderId.ClaudeCode) return OpResult.Fail("Usage for Codex accounts is read while a Codex session runs.");
             if (Claude is null) return OpResult.Fail("Check Claude Code in Settings › Updates and tools.");
             if (_checkingUsage.Contains(id)) return OpResult.Fail("Already checking usage.");
             if (Now - _usageChecks.GetValueOrDefault(id) < TimeSpan.FromSeconds(15)) return OpResult.Fail("Wait a few seconds before checking again.");

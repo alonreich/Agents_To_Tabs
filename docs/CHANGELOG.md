@@ -4,6 +4,7 @@ What is new in Agents To Tabs, in plain words. Technical detail goes to [changes
 Versions follow the build time: `vYY.M.DDHH.0` (UTC).
 
 ## [Unreleased]
+- You can add Codex accounts: sign in with ChatGPT or paste an OpenAI API key. Each Codex account has its own private sign-in, and a small badge shows which agent an account uses. Codex sessions come next.
 - Settings › Updates and tools now finds OpenAI Codex on this PC and shows whether it is ready. Codex sessions come in a later version.
 - Groundwork for running OpenAI Codex next to Claude Code: the plan and the first internal step. Nothing changes in the app yet.
 - Safer and calmer: deleting a session or stopping a working Claude asks first and undo now lasts a minute; images you attached survive an account switch; adding an account keeps you where you are (with a *Switch to…* button); switching shows a progress screen; tabs no longer jump on their own by default and the selected tab always scrolls into view; Tab no longer changes words; real words like "wont" are left alone; pick American, British, Australian, Canadian or Indian spelling; Revise with AI asks before a billed run on API-key accounts; important "not done" messages stay longer.

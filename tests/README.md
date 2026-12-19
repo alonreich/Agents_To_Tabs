@@ -23,6 +23,7 @@ The runner waits for other agents using the runner in the same Windows session. 
 | `tests/SubmissionReceiptTests.cs` | Duplicate submissions with unchanged, removed or added attachments. |
 | `tests/ProviderGoldenTests.cs` | Golden Claude launch for every account kind and mode: arguments, environment keys and values, sanitized variables, settings file, stream arguments and process environment; the Claude provider builds the same launch. |
 | `tests/ProviderLayerTests.cs` | Provider registry and capabilities, and normalization of Claude lines and control requests into provider-neutral events. |
+| `tests/CodexAccountTests.cs` | Codex accounts: OpenAI key checks, private `CODEX_HOME`, sign-in state and identity from `account/read` through a scripted app-server (`tests/FakeCodex.cs`), in-memory API keys, ChatGPT and device-code sign-in, forbidden options, keys hidden both ways, OpenAI links. |
 | `tests/CodexDiscoveryTests.cs` | Codex version parsing, tested version range, discovery and probing of a chosen file, readiness messages and snapshot, setup unlocks with any ready provider that has an account, the chosen Codex is a machine setting kept by resets. |
 | `tests/ProviderBoundaryTests.cs` | Old records load as Claude Code, sessions keep their provider, Codex sessions are refused until supported, capability refusals, transfers and external resume never cross providers, provider fields in the snapshot. |
 | `tests/TransferIdentityTests.cs` | Receiver logout, malformed profiles, changed identities and fresh approval after recovery. |

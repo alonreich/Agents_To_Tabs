@@ -2,7 +2,7 @@ namespace AgentsToTabs.Core.Domain;
 
 public static class ExternalLinks
 {
-    public static readonly string[] Domains = ["claude.com", "anthropic.com", "notepad-plus-plus.org", "nodejs.org", "microsoft.com"];
+    public static readonly string[] Domains = ["claude.com", "anthropic.com", "notepad-plus-plus.org", "nodejs.org", "microsoft.com", "openai.com", "chatgpt.com"];
 
     public static string? Allowed(string? url)
     {

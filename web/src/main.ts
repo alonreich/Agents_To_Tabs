@@ -4,7 +4,7 @@ import { ChatView, setChatToast } from "./chat";
 import { installCopy } from "./copy";
 import { PromptEditor, modal } from "./editor";
 import { assistConfig, loadPhrases, setPhrases, setSpelling, spellingHost, refreshAllIssues } from "./assist";
-import { openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES, confirmSessionDelete, switchHook } from "./dialogs";
+import { providerBadge, openSignIn, signInWarning, startSession, openShip, openFinder, openSettings, openAddAccount, openHandover, openTransfer, renderOnboarding, turboWaiver, shortcutSheet, accountWho, accountMeters, usagePercent, usageLight, oldReading, openGrants, openRestoreSet, saveCheckpoint, PRIORITY_HELP, PERMISSION_MODES, confirmSessionDelete, switchHook } from "./dialogs";
 
 let S: any = null;
 let activeViewId: string | null = null;
@@ -162,7 +162,7 @@ function openAccMenu(anchor: HTMLElement) {
   },
     h("span", { class: "acc-stripe", style: { background: a.color } }),
     h("div", { class: "acc-names" },
-      h("span", { class: "acc-alias" }, a.alias, a.id === S.activeAccountId && h("span", { class: "muted small" }, "  ✓ active"),
+      h("span", { class: "acc-alias" }, a.alias, providerBadge(a, S), a.id === S.activeAccountId && h("span", { class: "muted small" }, "  ✓ active"),
         a.attention > 0 && h("span", { class: "badge warn", style: { marginLeft: "6px" } }, `${a.attention} need you`)),
       h("span", { class: "acc-email" }, accountWho(a))),
     accountMeters(a));

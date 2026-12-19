@@ -9,6 +9,7 @@ For account setup, use [Accounts](#accounts). If setup blocks **Start working**,
 
 ## Accounts
 
+- *Add account* starts with *Which coding agent?* (Claude Code or Codex). Codex offers *ChatGPT plan* (sign-in in the browser, or a device code) and *OpenAI API key* (`sk-…`, Anthropic keys are refused); there is no "existing login" choice for Codex. `accounts.add` sends `provider`. When accounts of both providers exist, account cards and the account menu show a provider badge (`providerBadge`, `data-fk=provider-badge`).
 - Cards show the name, current selection, sign-in status and action, billing source, usage and account actions. *Use … now* switches accounts. Rename inline with `aliasEditor` → `accounts.rename`.
 - Add account follows Choose → Name and key check → Sign in where applicable. It suggests names and offers Paste and a Console link for keys. See [creation and switch retries](08-handover-ownership.md).
 - `openSignIn` provides numbered steps, three radio choices, status, **Open the sign-in page again**, a code box after start and a collapsed **Messages from Claude Code** log.

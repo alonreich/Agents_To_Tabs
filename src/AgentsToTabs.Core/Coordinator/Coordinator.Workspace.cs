@@ -18,6 +18,16 @@ public sealed partial class Coordinator
 
     private static readonly string[] Palette = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#ef4444"];
 
+    public static string? CodexKeyProblem(string? key)
+    {
+        var k = key?.Trim() ?? "";
+        if (k.Length == 0) return "Enter the API key.";
+        if (k.StartsWith("sk-ant-", StringComparison.Ordinal)) return "This is an Anthropic key. A Codex account needs an OpenAI API key.";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(k, "^sk-[A-Za-z0-9_-]{20,}$"))
+            return "The key looks incomplete. Copy the whole key from the OpenAI dashboard.";
+        return null;
+    }
+
     public static string? ApiKeyProblem(string? key)
     {
         var k = key?.Trim() ?? "";
@@ -27,11 +37,14 @@ public sealed partial class Coordinator
         return null;
     }
 
-    public OpResult AddAccount(AccountKind kind, string alias, string? apiKey = null)
+    public OpResult AddAccount(AccountKind kind, string alias, string? apiKey = null, ProviderId provider = ProviderId.ClaudeCode)
     {
         lock (_gate)
         {
-            alias = string.IsNullOrWhiteSpace(alias) ? kind == AccountKind.ApiKey ? "API" : "Personal" : alias.Trim();
+            if (provider == ProviderId.Codex && kind == AccountKind.ExistingLogin)
+                return OpResult.Fail("Codex accounts always sign in fresh inside the app. Choose ChatGPT sign-in or an OpenAI API key.");
+            if (provider == ProviderId.Codex && kind == AccountKind.ApiKey && CodexKeyProblem(apiKey) is { } codexKey) return OpResult.Fail(codexKey);
+            alias = string.IsNullOrWhiteSpace(alias) ? provider == ProviderId.Codex ? kind == AccountKind.ApiKey ? "OpenAI API" : "Codex" : kind == AccountKind.ApiKey ? "API" : "Personal" : alias.Trim();
             if (alias.Length > 40) alias = alias[..40];
             if (Accounts.Values.Any(a => a.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase)))
                 return OpResult.Fail("Choose a distinct alias for this account.");
@@ -41,12 +54,12 @@ public sealed partial class Coordinator
                 return OpResult.Fail("Enter the API key.");
             var a = new Account
             {
-                Alias = alias, Kind = kind,
+                Alias = alias, Kind = kind, Provider = provider,
                 Color = Palette.FirstOrDefault(c => Accounts.Values.All(o => o.Color != c)) ?? Palette[Accounts.Count % Palette.Length],
-                BillingKind = kind == AccountKind.ApiKey ? "API (pay as you go)" : "Subscription",
+                BillingKind = provider == ProviderId.Codex ? kind == AccountKind.ApiKey ? "OpenAI API (pay as you go)" : "ChatGPT plan" : kind == AccountKind.ApiKey ? "API (pay as you go)" : "Subscription",
                 DefaultMode = Settings.DefaultMode,
             };
-            if (kind != AccountKind.ExistingLogin) a.ConfigDir = Paths.ProfileConfigDir(a.Id);
+            if (kind != AccountKind.ExistingLogin) a.ConfigDir = provider == ProviderId.Codex ? Paths.ProfileCodexDir(a.Id) : Paths.ProfileConfigDir(a.Id);
             if (kind == AccountKind.ApiKey) a.ProtectedApiKey = Protector.ProtectSecret(apiKey!.Trim());
             if (a.ConfigDir is not null) Directory.CreateDirectory(a.ConfigDir);
             SaveAccount(a);
@@ -61,6 +74,7 @@ public sealed partial class Coordinator
     public string? VerifyAccountLocked(Account a)
     {
         var principal = a.Kind == AccountKind.ApiKey ? "api-key:" + (a.ProtectedApiKey is null ? "none" : BlobStore.Hash(System.Text.Encoding.UTF8.GetBytes(Protector.UnprotectSecret(a.ProtectedApiKey)))[..16])
+            : a.Provider == ProviderId.Codex ? _codexPrincipals.GetValueOrDefault(a.Id) ?? a.VerifiedPrincipal
             : ExternalSessions.ProfileAccountUuid(a.ConfigDir);
         a.LastVerified = Now;
         if (principal is not null)
@@ -113,8 +127,10 @@ public sealed partial class Coordinator
 
     internal bool RefreshEmailLocked(Account a)
     {
-        string? email = a.Kind == AccountKind.ApiKey ? null : ExternalSessions.ProfileEmail(a.ConfigDir);
-        var billing = a.Kind == AccountKind.ApiKey ? "API key · billed per use" : email is null ? "Subscription · sign in pending" : "Subscription";
+        string? email = a.Kind == AccountKind.ApiKey ? null : a.Provider == ProviderId.Codex ? (a.VerifiedPrincipal is null ? null : a.Email) : ExternalSessions.ProfileEmail(a.ConfigDir);
+        var billing = a.Provider == ProviderId.Codex
+            ? a.Kind == AccountKind.ApiKey ? "OpenAI API key · billed per use" : a.VerifiedPrincipal is null ? "ChatGPT plan · sign in pending" : "ChatGPT plan"
+            : a.Kind == AccountKind.ApiKey ? "API key · billed per use" : email is null ? "Subscription · sign in pending" : "Subscription";
         if (email == a.Email && billing == a.BillingKind) return false;
         a.Email = email;
         a.BillingKind = billing;
@@ -634,10 +650,10 @@ public sealed partial class Coordinator
     public OpResult ReplaceApiKey(string accountId, string apiKey)
     {
         apiKey = (apiKey ?? "").Trim();
-        if (ApiKeyProblem(apiKey) is { } error) return OpResult.Fail(error);
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out var a)) return OpResult.Fail("This account no longer exists.");
+            if ((a.Provider == ProviderId.Codex ? CodexKeyProblem(apiKey) : ApiKeyProblem(apiKey)) is { } error) return OpResult.Fail(error);
             if (a.Kind != AccountKind.ApiKey) return OpResult.Fail("Only API key accounts have a key.");
             a.ProtectedApiKey = Protector.ProtectSecret(apiKey);
             SaveAccount(a);

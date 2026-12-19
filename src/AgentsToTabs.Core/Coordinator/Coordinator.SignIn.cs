@@ -8,7 +8,18 @@ namespace AgentsToTabs.Core.Coordinator;
 
 public sealed record AuthStatus(bool LoggedIn, string Method, string? Email, string? Problem);
 
-public sealed class SignInSession : IDisposable
+public interface ISignInSession : IDisposable
+{
+    string AccountId { get; }
+    bool Exited { get; }
+    event Action<string>? Line;
+    event Action<int?>? Ended;
+    List<string> Lines();
+    void Input(string text);
+    void Cancel();
+}
+
+public sealed class SignInSession : ISignInSession
 {
     private readonly PipeProcess _proc;
     private readonly List<string> _lines = [];
@@ -103,11 +114,13 @@ public sealed class SignInSession : IDisposable
 
 public sealed partial class Coordinator
 {
-    internal readonly Dictionary<string, SignInSession> SignIns = new();
+    internal readonly Dictionary<string, ISignInSession> SignIns = new();
     public event Action<string, string>? SignInLine;
     public event Action<string, bool, string>? SignInEnded;
+    public event Action<string, string>? SignInBrowser;
+    private readonly Dictionary<string, string> _codexPrincipals = new();
 
-    private string? SignInProblem(Account a) => a.Kind switch
+    private string? SignInProblem(Account a) => a.Provider == Providers.ProviderId.Codex ? CodexSignInProblem(a) : a.Kind switch
     {
         AccountKind.ApiKey => "This account uses an API key. Change the key in Settings › Accounts instead.",
         AccountKind.ExistingLogin => "This account uses your own Claude Code sign-in, which the app never changes. Sign in once with Claude Code itself, or add a separate account here.",
@@ -147,6 +160,10 @@ public sealed partial class Coordinator
         lock (_gate)
         {
             if (!Accounts.TryGetValue(accountId, out a!)) return new AuthStatus(false, "none", null, "This account no longer exists.");
+        }
+        if (a.Provider == Providers.ProviderId.Codex) return await CodexAuthStatusAsync(a, checkOnly);
+        lock (_gate)
+        {
             if (Claude is null) return new AuthStatus(false, "none", null, ClaudeMissingMessage);
             exe = Claude.Path;
         }
@@ -191,8 +208,9 @@ public sealed partial class Coordinator
             if (!Accounts.TryGetValue(accountId, out a!)) return OpResult.Fail("This account no longer exists.");
             if (SignInProblem(a) is { } problem) return OpResult.Fail(problem);
             if (SignIns.TryGetValue(accountId, out var running) && !running.Exited) return OpResult.Success(message: "Sign-in is already open.");
-            exe = Claude!.Path;
+            exe = a.Provider == Providers.ProviderId.Codex ? Codex!.Path : Claude!.Path;
         }
+        if (a.Provider == Providers.ProviderId.Codex) return StartCodexSignIn(a, exe, method);
         var flag = method switch { "console" => "--console", "sso" => "--sso", _ => "--claudeai" };
         SignInSession s;
         try { s = SignInSession.Start(accountId, exe, ["auth", "login", flag], Path.GetTempPath(), AuthEnvironment(a)); }
@@ -204,7 +222,7 @@ public sealed partial class Coordinator
         return OpResult.Success(message: "Your browser opens the sign-in page. Finish there, or paste the code shown in the browser here.");
     }
 
-    private async Task FinishSignInAsync(SignInSession s, int? code)
+    private async Task FinishSignInAsync(ISignInSession s, int? code)
     {
         var status = await AuthStatusAsync(s.AccountId);
         lock (_gate)
@@ -219,9 +237,10 @@ public sealed partial class Coordinator
 
     public OpResult SignInInput(string accountId, string text)
     {
-        SignInSession? s;
+        ISignInSession? s;
         lock (_gate) SignIns.TryGetValue(accountId, out s);
         if (s is null || s.Exited) return OpResult.Fail("No sign-in is waiting.");
+        if (s is Providers.Codex.CodexSignInSession) return OpResult.Fail("Codex finishes the sign-in in the browser. Nothing needs to be pasted.");
         if (string.IsNullOrWhiteSpace(text) || text.Length > 4096) return OpResult.Fail("Paste the code from the browser.");
         try { s.Input(text); return OpResult.Success(); }
         catch (Exception e) { return OpResult.Fail(e.Message); }
@@ -229,7 +248,7 @@ public sealed partial class Coordinator
 
     public OpResult CancelSignIn(string accountId)
     {
-        SignInSession? s;
+        ISignInSession? s;
         lock (_gate) SignIns.TryGetValue(accountId, out s);
         if (s is null) return OpResult.Success();
         s.Cancel();

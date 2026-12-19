@@ -62,6 +62,7 @@ public sealed class Bridge : IDisposable
             _c.Toast += OnToast;
             _c.SignInLine += OnSignInLine;
             _c.SignInEnded += OnSignInEnded;
+            _c.SignInBrowser += OnSignInBrowser;
             _c.NavigateSuggestion += OnNavigate;
             _c.DraftChanged += OnDraftChanged;
         }
@@ -124,6 +125,12 @@ public sealed class Bridge : IDisposable
         if (ForActiveAccount(runId)) Post(new { t = "exit", runId, code });
     });
     private void OnSignInLine(string accountId, string line) => _owner.Dispatcher.BeginInvoke(() => { if (_isMain) Post(new { t = "signin", accountId, line }); });
+    private void OnSignInBrowser(string accountId, string url) => _owner.Dispatcher.BeginInvoke(() =>
+    {
+        if (!_isMain || ExternalLinks.Allowed(url) is not { } safe) return;
+        try { Process.Start(new ProcessStartInfo(safe) { UseShellExecute = true }); } catch { }
+    });
+
     private void OnSignInEnded(string accountId, bool ok, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_isMain) Post(new { t = "signinEnd", accountId, ok, message }); });
     private void OnToast(Notice n) => _owner.Dispatcher.BeginInvoke(() => { if (n.AccountId == _c.ActiveAccountId) Post(new { t = "toast", notice = n }); });
     private void OnNavigate(string missionId, string message) => _owner.Dispatcher.BeginInvoke(() => { if (_c.ActiveAccountId is { } acc && _c.BelongsTo(acc, "mission", missionId)) Post(new { t = "navigate", missionId, message }); });
@@ -494,8 +501,12 @@ public sealed class Bridge : IDisposable
             case "rescan": _c.RescanProject(S(a, "projectId")); return null;
 
             case "accounts.add":
-                if (E(a, "kind", AccountKind.Subscription) == AccountKind.ApiKey && Coordinator.ApiKeyProblem(SN(a, "apiKey")) is { } keyProblem) return OpResult.Fail(keyProblem);
-                return _c.AddAccount(E(a, "kind", AccountKind.Subscription), S(a, "alias"), SN(a, "apiKey"));
+            {
+                var provider = E(a, "provider", ProviderId.ClaudeCode);
+                var addKind = E(a, "kind", AccountKind.Subscription);
+                if (addKind == AccountKind.ApiKey && (provider == ProviderId.Codex ? Coordinator.CodexKeyProblem(SN(a, "apiKey")) : Coordinator.ApiKeyProblem(SN(a, "apiKey"))) is { } keyProblem) return OpResult.Fail(keyProblem);
+                return _c.AddAccount(addKind, S(a, "alias"), SN(a, "apiKey"), provider);
+            }
             case "accounts.switch":
                 if (S(a, "accountId") != _c.ActiveAccountId && !await FlushBeforeSwitchAsync()) return OpResult.Fail(UnsavedDraftsMessage);
                 var sw = _c.SwitchAccount(S(a, "accountId"));
@@ -1003,6 +1014,7 @@ public sealed class Bridge : IDisposable
         _c.Toast -= OnToast;
         _c.SignInLine -= OnSignInLine;
         _c.SignInEnded -= OnSignInEnded;
+        _c.SignInBrowser -= OnSignInBrowser;
         _c.NavigateSuggestion -= OnNavigate;
         _c.DraftChanged -= OnDraftChanged;
         _c.ChangeRecorded -= OnChange;

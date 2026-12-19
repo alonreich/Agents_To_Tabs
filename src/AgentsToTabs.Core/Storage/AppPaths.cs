@@ -24,6 +24,7 @@ public sealed class AppPaths
     }
 
     public string ProfileConfigDir(string accountId) => Path.Combine(Profiles, accountId, "claude");
+    public string ProfileCodexDir(string accountId) => Path.Combine(Profiles, accountId, "codex");
     public string ProfileRuntimeDir(string accountId) => Path.Combine(Profiles, accountId, "runtime");
     public string AccountBlobs(string accountId) => Path.Combine(Blobs, accountId);
 

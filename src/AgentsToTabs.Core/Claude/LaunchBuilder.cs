@@ -61,12 +61,15 @@ public static class LaunchBuilder
         return new LaunchSpec { Exe = claudeExe, Args = args, Cwd = projectPath, Env = env, SettingsPath = settingsPath, Nonce = nonce };
     }
 
+    public static readonly string[] OtherProviderPrefixes = ["OPENAI_", "CODEX_"];
+
     public static Dictionary<string, string> CuratedEnvironment()
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry kv in Environment.GetEnvironmentVariables())
             env[(string)kv.Key] = (string?)kv.Value ?? "";
         foreach (var v in SanitizedVariables) env.Remove(v);
+        foreach (var k in env.Keys.Where(k => OtherProviderPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList()) env.Remove(k);
         return env;
     }
 

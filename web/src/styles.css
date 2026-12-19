@@ -1042,3 +1042,8 @@ details.tool[hidden] { display: none; }
 .spelling-words { max-height: 180px; overflow: auto; }
 .spelling-body.is-disabled { opacity: .55; }
 .rule-list details.all-rules > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.segmented { display: inline-flex; border: 1px solid var(--btn-line); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+.segmented .seg { border: 0; border-radius: 0; padding: 6px 14px; background: transparent; }
+.segmented .seg.on { background: var(--primary); color: #fff; }
+.badge.provider { font-size: 11px; opacity: .9; }
+.badge.provider.codex { border-color: #10a37f; }

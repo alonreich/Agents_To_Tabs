@@ -21,6 +21,13 @@ export function signInWarning(a: any) {
   return "";
 }
 
+export function providerBadge(a: any, S: any): HTMLElement | null {
+  const mixed = new Set((S.accounts ?? []).map((x: any) => x.provider ?? "ClaudeCode")).size > 1;
+  if (!mixed) return null;
+  const name = a.providerName ?? (a.provider === "Codex" ? "Codex" : "Claude Code");
+  return h("span", { class: "badge provider" + (a.provider === "Codex" ? " codex" : ""), dataset: { fk: "provider-badge" }, title: `Runs ${name} sessions` }, name);
+}
+
 export function openSignIn(a: any, toast: Toast, done?: () => void) {
   if (a.kind === "ApiKey") { toast("This account uses an API key. Nothing to sign in.", "info"); return; }
   if (a.kind === "ExistingLogin") {
@@ -43,12 +50,17 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
       status, h("div", { class: "actions" }, check, launch)));
     return;
   }
+  const codex = a.provider === "Codex";
+  const agent = codex ? "Codex" : "Claude Code";
   const out = h("div", { class: "signin-out", role: "log", "aria-live": "polite" });
-  const log = h("details", { class: "signin-log" }, h("summary", null, "Messages from Claude Code"), out);
+  const log = h("details", { class: "signin-log" }, h("summary", null, `Messages from ${agent}`), out);
   let pageUrl = "";
   let poll = 0;
   let finished = false;
-  const methods: [string, string, string][] = [
+  const methods: [string, string, string][] = codex ? [
+    ["chatgpt", "ChatGPT plan", "Sign in on the ChatGPT page in your browser. Uses that plan's allowance."],
+    ["device", "Code on another device", "Shows a page address and a code to enter there."],
+  ] : [
     ["claudeai", "Claude subscription", "Pro, Max or Team plan. Uses that plan's allowance."],
     ["console", "Anthropic Console", "API account, billed per use."],
     ["sso", "Single sign-on", "Your company's login."],
@@ -71,7 +83,7 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     const r = await call("accounts.signinInput", { accountId: a.id, text: code.value });
     if (!r.ok) { toast(r.error ?? "Not sent", "failure"); return; }
     code.value = "";
-    setStatus("wait", "Code sent. Waiting for Claude Code to confirm…");
+    setStatus("wait", `Code sent. Waiting for ${agent} to confirm…`);
   } }, "Send code") as HTMLButtonElement;
   code.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendCode.click(); } });
   const codeStep = h("div", { class: "signin-step", hidden: true },
@@ -111,7 +123,7 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
     radios.forEach((x) => { x.r.disabled = true; });
     setStatus("wait", "Finish the sign-in in your browser. This window updates by itself.");
     start.textContent = "Waiting for the browser…";
-    codeStep.hidden = false;
+    codeStep.hidden = codex;
     stopPolling();
     poll = window.setInterval(() => { if (!dlg.isConnected) stopPolling(); else void checkNow(true); }, 4000);
   } }, "Sign in") as HTMLButtonElement;
@@ -145,7 +157,7 @@ export function openSignIn(a: any, toast: Toast, done?: () => void) {
       h("div", { class: "row" }, start, reopen, h("span", { class: "grow" }), h("button", { class: "link", onclick: () => checkNow(false) }, "Already signed in? Check now"))),
     codeStep,
     log,
-    h("p", { class: "muted small" }, "Only this account's private profile is signed in. Your own Claude Code login is not touched.")),
+    h("p", { class: "muted small" }, codex ? "Only this account's private profile is signed in. Your own Codex login is not used or changed." : "Only this account's private profile is signed in. Your own Claude Code login is not touched.")),
     { onClose: () => { stopPolling(); offLine(); offEnd(); if (!finished) void call("accounts.signinCancel", { accountId: a.id }); } });
 }
 
@@ -543,7 +555,8 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
   const hasExisting = S.accounts.some((a: any) => a.kind === "ExistingLogin");
   let step = 1;
   let kind = "Subscription";
-  const suggested: Record<string, string> = { Subscription: S.accounts.length ? "Work" : "Personal", ApiKey: "API", ExistingLogin: "My Claude" };
+  let provider = "ClaudeCode";
+  const suggested: Record<string, string> = { Subscription: S.accounts.length ? "Work" : "Personal", ApiKey: "API", ExistingLogin: "My Claude", CodexSubscription: "Codex", CodexApiKey: "OpenAI API" };
   for (const [id, base] of Object.entries(suggested)) {
     let i = 2;
     while (S.accounts.some((a: any) => a.alias.toLowerCase() === suggested[id].toLowerCase())) suggested[id] = base + " " + i++;
@@ -554,11 +567,15 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
   const keyHint = h("div", { class: "small", role: "status" });
   const body = h("div", { class: "wizard" });
   let busy = false;
-  const keyOk = () => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key.value.trim());
+  const isCodex = () => provider === "Codex";
+  const slot = (k: string) => (isCodex() ? "Codex" : "") + k;
+  const keyOk = () => isCodex() ? /^sk-(?!ant-)[A-Za-z0-9_-]{20,}$/.test(key.value.trim()) : /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key.value.trim());
   const checkKey = () => {
     const v = key.value.trim();
     keyHint.className = "small " + (v && !keyOk() ? "warn-text" : "muted");
-    keyHint.textContent = !v ? "Paste the key you created in the Anthropic Console." : keyOk() ? "Looks right. It is stored encrypted for your Windows user and never shown again." : "This does not look like an API key. It starts with sk-ant-.";
+    keyHint.textContent = !v ? (isCodex() ? "Paste the key you created on the OpenAI dashboard." : "Paste the key you created in the Anthropic Console.")
+      : keyOk() ? "Looks right. It is stored encrypted for your Windows user and never shown again."
+      : isCodex() ? (v.startsWith("sk-ant-") ? "This is an Anthropic key. Codex needs an OpenAI API key." : "This does not look like an OpenAI API key. It starts with sk-.") : "This does not look like an API key. It starts with sk-ant-.";
     renderNav();
   };
   key.addEventListener("input", checkKey);
@@ -568,7 +585,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
   const content = h("div", { class: "wizard-content" });
   const choice = (k: string, icon: string, title: string, text: string) => h("button", {
     class: "wizard-choice" + (kind === k ? " on" : ""), dataset: { fk: "kind-" + k },
-    onclick: () => { if (k !== "ApiKey") key.value = ""; key.type = "password"; kind = k; alias.value = alias.value.trim() && !Object.values(suggested).includes(alias.value) ? alias.value : suggested[k]; step = 2; render(); },
+    onclick: () => { if (k !== "ApiKey") key.value = ""; key.type = "password"; kind = k; alias.value = alias.value.trim() && !Object.values(suggested).includes(alias.value) ? alias.value : suggested[slot(k)]; step = 2; render(); },
   }, h("span", { class: "wizard-icon", "aria-hidden": "true" }, icon), h("span", null, h("strong", null, title), h("small", null, text)));
   const canNext = () => step === 2 ? !aliasProblem.textContent && alias.value.trim().length > 0 && (kind !== "ApiKey" || keyOk()) : true;
   const renderNav = () => {
@@ -582,12 +599,21 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
     clear(steps).append(...["Choose", "Name", kind === "ApiKey" ? "Done" : "Sign in"].map((n, i) => h("li", { class: i + 1 < step ? "done" : i + 1 === step ? "now" : "", "aria-current": i + 1 === step ? "step" : null }, n)));
     clear(content);
     if (step === 1) {
-      content.append(h("h3", null, "How do you use Claude?"),
-        h("div", { class: "wizard-choices", role: "group", "aria-label": "Account type" },
-          choice("Subscription", "✉", "Claude subscription", "Sign in with your email in the browser. Usage comes from your plan."),
-          choice("ApiKey", "🔑", "API key", "From the Anthropic Console. Each message is billed to the key's organization."),
-          !hasExisting && choice("ExistingLogin", "💻", "Existing Claude Code login", "No sign-in needed if you already use the claude command.")),
-        h("p", { class: "muted small" }, "Not sure? Choose the first one. You can add more accounts later and switch between them at any time."));
+      const agentPick = (p: string, label: string) => h("button", { type: "button", role: "radio", "aria-checked": String(provider === p), class: "seg" + (provider === p ? " on" : ""), dataset: { fk: "provider-" + p },
+        onclick: () => { provider = p; key.placeholder = p === "Codex" ? "sk-…" : "sk-ant-…"; render(); } }, label);
+      content.append(h("h3", null, "Which coding agent?"),
+        h("div", { class: "segmented", role: "radiogroup", "aria-label": "Coding agent" }, agentPick("ClaudeCode", "Claude Code"), agentPick("Codex", "Codex (OpenAI)")),
+        ...(isCodex() && S.codex?.readiness?.state !== "ready" ? [h("p", { class: "warn-text small", role: "status" }, S.codex?.readiness?.message ?? "Looking for Codex…")] : []),
+        h("h3", null, isCodex() ? "How do you use Codex?" : "How do you use Claude?"),
+        isCodex()
+          ? h("div", { class: "wizard-choices", role: "group", "aria-label": "Account type" },
+            choice("Subscription", "✉", "ChatGPT plan", "Sign in with ChatGPT in the browser. Usage comes from your plan."),
+            choice("ApiKey", "🔑", "OpenAI API key", "From the OpenAI dashboard. Each message is billed to the key's organization."))
+          : h("div", { class: "wizard-choices", role: "group", "aria-label": "Account type" },
+            choice("Subscription", "✉", "Claude subscription", "Sign in with your email in the browser. Usage comes from your plan."),
+            choice("ApiKey", "🔑", "API key", "From the Anthropic Console. Each message is billed to the key's organization."),
+            !hasExisting && choice("ExistingLogin", "💻", "Existing Claude Code login", "No sign-in needed if you already use the claude command.")),
+        h("p", { class: "muted small" }, isCodex() ? "Each Codex account signs in fresh and keeps its own private profile. Your own Codex login is never used." : "Not sure? Choose the first one. You can add more accounts later and switch between them at any time."));
     } else if (step === 2) {
       content.append(h("h3", null, "Give it a name"),
         h("label", { class: "field" }, "Name shown in the app", alias, aliasProblem),
@@ -596,6 +622,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
         content.append(h("label", { class: "field" }, "API key", h("div", { class: "row" }, key, revealButton(key),
             h("button", { type: "button", onclick: async () => { const r = await call<string>("clipboard.read"); if (r.ok && r.data) { key.value = r.data.trim(); checkKey(); } else toast("Nothing to paste. Copy the key first.", "info"); } }, "Paste"))),
           keyHint,
+          isCodex() ? h("p", { class: "small" }, "No key yet? ", h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url: "https://platform.openai.com/api-keys" }); } }, "Create one on the OpenAI dashboard"), ".") :
           h("p", { class: "small" }, "No key yet? ", h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); void call("openExternal", { url: "https://console.anthropic.com/settings/keys" }); } }, "Create one in the Anthropic Console"), ", then copy it and come back."));
         checkKey();
       }
@@ -609,7 +636,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
     busy = true;
     renderNav();
     alias.readOnly = key.readOnly = true;
-    const r = await call("accounts.add", { kind, alias: alias.value.trim(), apiKey: kind === "ApiKey" ? key.value.trim() : null });
+    const r = await call("accounts.add", { kind, provider, alias: alias.value.trim(), apiKey: kind === "ApiKey" ? key.value.trim() : null });
     if (!r.ok) {
       busy = false;
       alias.readOnly = key.readOnly = false;
@@ -636,7 +663,7 @@ export function openAddAccount(S: any, toast: Toast, done?: () => void) {
     const ready = async () => {
       dlg.remove();
       done?.();
-      const added = { id, alias: alias.value.trim(), kind };
+      const added = { id, alias: alias.value.trim(), kind, provider };
       if (keepCurrent) {
         const text = `${added.alias} added. You stay in your current account.`;
         const go = async () => { const r = await switchHook.run(id); if (!r.ok) toast(r.error ?? "Could not switch.", "failure"); };
@@ -1342,11 +1369,12 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
     Accounts: () => [
       ...S.accounts.map((a: any) => {
         const active = a.id === S.activeAccountId;
-        const pays = a.kind === "ExistingLogin" ? "Pays with: your regular Claude Code login (shared with Claude Code outside this app)"
+        const pays = a.provider === "Codex" ? (a.kind === "ApiKey" ? "Pays with: an OpenAI API key, billed per use" : "Pays with: a ChatGPT plan, in its own private sign-in")
+          : a.kind === "ExistingLogin" ? "Pays with: your regular Claude Code login (shared with Claude Code outside this app)"
           : a.kind === "ApiKey" ? "Pays with: an API key, billed per use" : "Pays with: a Claude subscription, in its own private sign-in";
         const warning = signInWarning(a);
         return h("div", { class: `acc-card ${active ? "is-active" : ""}`, style: { "--acc": a.color } },
-          h("div", { class: "title" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), aliasEditor(a, toast),
+          h("div", { class: "title" }, h("span", { class: "acc-dot", "aria-hidden": "true" }), aliasEditor(a, toast), providerBadge(a, S),
             active ? h("span", { class: "badge ok" }, "In use now") : h("span", { class: "grow" }),
             (a.running + a.waiting) > 0 && h("span", { class: "badge" }, `${a.running} running${a.waiting ? ` · ${a.waiting} waiting` : ""}`)),
           a.kind === "ApiKey" ? h("div", { class: "acc-state ok" }, "✓ API key saved") :

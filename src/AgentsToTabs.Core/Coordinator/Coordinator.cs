@@ -18,6 +18,7 @@ public sealed class CoordinatorOptions
     public bool StartTimers { get; init; } = true;
     public string? ClaudeExeOverride { get; init; }
     public string? CodexExeOverride { get; init; }
+    public Func<string, IReadOnlyList<string>, string, IDictionary<string, string>, Providers.Codex.CodexConnection>? CodexConnectionFactory { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
     public bool HardenFolders { get; init; } = true;
     public Func<string, LaunchSpec, ITerminal>? TerminalFactory { get; init; }
