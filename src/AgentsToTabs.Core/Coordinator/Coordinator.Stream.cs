@@ -88,7 +88,7 @@ public sealed partial class Coordinator
             if (rememberForSession && Missions.TryGetValue(missionId, out var asked) && CapabilityProblem(asked, c => c.SessionScopedAllow, "Allow for this session") is { } noSession)
                 return OpResult.Fail(noSession);
             run = RunFor(missionId);
-            if (run is null) return OpResult.Fail("Claude is not running.");
+            if (run is null) return OpResult.Fail($"{ProviderCatalog.Info(Missions.GetValueOrDefault(missionId)?.Provider ?? ProviderId.ClaudeCode).AgentName} is not running.");
             if (run.Worker is not IStructuredSession) return OpResult.Fail("This session cannot be answered here.");
             if (run.PendingAsk is not { } ask || ask.RequestId != requestId) return OpResult.Fail("This question was already answered or withdrawn.");
             var gen = Projects[run.ProjectId].OwnerGeneration;
@@ -139,7 +139,8 @@ public sealed partial class Coordinator
                         run.Model = init.Model;
                         break;
                     case UsageObserved usage:
-                        RecordRateLimit(run, usage.Info);
+                        if (run.Provider.Id == ProviderId.Codex) { if (CodexUsage(run.AccountId, usage.Info, Now, "stream") is { } codexUsage) RecordUsage(codexUsage); }
+                        else RecordRateLimit(run, usage.Info);
                         break;
                     case TurnEnded end:
                         turnEnded = true;

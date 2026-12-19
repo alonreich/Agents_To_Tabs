@@ -1,6 +1,6 @@
 # Providers: Claude Code today, OpenAI Codex planned
 
-Status: **Phase 5 done** (Codex sessions through `codex app-server` with every approval checked by the app; provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
+Status: **Phase 6 done** (Codex usage windows, Revise with Codex and the *Revise with AI uses* setting; Codex sessions through `codex app-server` with every approval checked by the app; provider layer; provider recorded on accounts and sessions; cross-provider refusals; capability flags in host and UI; Codex detection and readiness; Codex accounts with their own `CODEX_HOME`, ChatGPT or device-code sign-in, in-memory API keys and identity checks; see [launch](03-terminal-and-launch.md#provider-layer-coreproviders)). This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
 
 ## Facts checked locally (2026-12-19)
 

@@ -344,6 +344,7 @@ public sealed class AppSettings
     public bool GrammarCheck { get; set; } = true;
     public bool AutoCorrect { get; set; } = true;
     public string SpellingDialect { get; set; } = "american";
+    public string ReviseWith { get; set; } = "auto";
     public List<string> SpellingWords { get; set; } = [];
     public List<string> IgnoredIssues { get; set; } = [];
     public List<string> DisabledGrammarRules { get; set; } = [];

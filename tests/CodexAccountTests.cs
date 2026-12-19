@@ -189,7 +189,7 @@ public class CodexAccountTests
         f.C.ApplyCodexDetection([new CodexInstall(@"C:\c\codex.exe", "PATH", "0.180.0", null)]);
         Assert.Equal("unsupported", f.C.CodexReadinessFor().State);
         Assert.Equal(f.C.CodexReadinessFor().Message, f.C.StartSignIn(id, "chatgpt").Message);
-        Assert.Equal("Usage for Codex accounts is read while a Codex session runs.", f.C.RefreshAccountUsageAsync(id).GetAwaiter().GetResult().Message);
+        Assert.Equal(f.C.CodexReadinessFor().Message, f.C.RefreshAccountUsageAsync(id).GetAwaiter().GetResult().Message);
     }
 
     [Fact]

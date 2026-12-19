@@ -454,6 +454,7 @@ public sealed partial class Coordinator : IDisposable
             copy.EditorFontSize = Math.Clamp(copy.EditorFontSize, 10, 28);
             if (copy.NoteKind is not ("audio" or "text")) copy.NoteKind = "audio";
             if (!SpellingDialects.Contains(copy.SpellingDialect)) copy.SpellingDialect = "american";
+            if (!ReviseEngines.Contains(copy.ReviseWith)) copy.ReviseWith = "auto";
             copy.ExcludePatterns = (copy.ExcludePatterns ?? []).Select(AgentsToTabs.Core.History.ChangeCapture.NormalizeExclude).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             Db.Put("settings", "app", null, copy);
             Settings = copy;
@@ -577,7 +578,7 @@ public sealed partial class Coordinator : IDisposable
 
     private static readonly Dictionary<string, string[]> Groups = new()
     {
-        ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy"],
+        ["General"] = ["DefaultMode", "SimpleMode", "NoteKind", "CloseToTray", "RestoreTabs", "AutoResumeAfterRestart", "IdleNavigateSeconds", "StaggerSeconds", "MaxConcurrentStarts", "ExternalDiscovery", "WindowsNotifications", "OfferOwnCopy", "ReviseWith"],
         [LookSection] = ["Theme", "AmberWorkspace", "ReducedMotion", "CtrlEnterToSend", "WordWrap", "EditorFontSize", "LearnPhrases"],
         [SpellingSection] = ["GrammarCheck", "AutoCorrect", "SpellingDialect", "SpellingWords", "IgnoredIssues", "DisabledGrammarRules"],
         ["Usage"] = ["UsageDecisionsEnabled", "FiveHourThreshold", "FiveHourMinRemainingHours", "WeeklyThreshold", "EarlyHint90"],
@@ -656,10 +657,11 @@ public sealed partial class Coordinator : IDisposable
     }
 
     public static readonly string[] SpellingDialects = ["american", "british", "australian", "canadian", "indian"];
+    public static readonly string[] ReviseEngines = ["auto", "claude", "codex"];
 
     private static bool LegacyValid(AppSettings s) =>
         Enum.IsDefined(s.DefaultMode) && s.Theme is "system" or "light" or "dark" or "contrast" &&
-        s.NoteKind is "text" or "audio" && SpellingDialects.Contains(s.SpellingDialect) && ValidFolders(s.ExcludePatterns) &&
+        s.NoteKind is "text" or "audio" && SpellingDialects.Contains(s.SpellingDialect) && ReviseEngines.Contains(s.ReviseWith) && ValidFolders(s.ExcludePatterns) &&
         s.RetentionHours is >= 1 and <= 168 && s.StorageBudgetBytes is >= 107374182 and <= 214748364800 &&
         s.StaggerSeconds is >= 0 and <= 60 && s.MaxConcurrentStarts is >= 1 and <= 10 &&
         s.IdleNavigateSeconds is >= 0 and <= 120 && s.EditorFontSize is >= 10 and <= 28 &&

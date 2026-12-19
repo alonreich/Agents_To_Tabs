@@ -964,6 +964,9 @@ export async function openSettings(S: any, toast: Toast, section?: string) {
         select("noteKind", "Note button records", [["audio", "Voice memo"], ["text", "Text note"]], {
           help: "What the note button on each session does. Voice memo records your microphone for up to 2 minutes; Text note lets you type or dictate one line. Existing notes stay unchanged.",
         }),
+        select("reviseWith", "Revise with AI uses", [["auto", "The session's own agent"], ["claude", "Claude Code"], ["codex", "Codex"]], {
+          help: "Which AI rewrites your message when you press Revise with AI. The session's own agent means Codex in Codex sessions and Claude in Claude sessions. Another choice uses your first signed-in account of that agent.",
+        }),
         select("idleNavigateSeconds", "Jump to a session when it resumes", [["0", "Never"], ["5", "After 5 s"], ["10", "After 10 s"], ["30", "After 30 s"], ["60", "After 1 min"]], {
           numeric: true, extra: (v) => `After ${v} s`,
           help: "When a waiting session continues, the app can switch to its tab for you. Choose Never to see a suggestion instead. It never switches while you type or a dialog is open.",

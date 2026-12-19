@@ -30,6 +30,66 @@ public sealed partial class Coordinator
         return _opt.CodexConnectionFactory?.Invoke(exe, args, home, env) ?? CodexConnection.Start(exe, args, home, env, name);
     }
 
+    internal static UsageObservation? CodexUsage(string accountId, System.Text.Json.JsonElement limits, DateTimeOffset now, string source)
+    {
+        if (limits.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        var obs = new UsageObservation { AccountId = accountId, ObservedAt = now, Source = source };
+        foreach (var name in new[] { "primary", "secondary" })
+        {
+            if (!limits.TryGetProperty(name, out var w) || w.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+            var pct = Num(w, "usedPercent");
+            var mins = Num(w, "windowDurationMins");
+            var reset = Epoch(w, "resetsAt");
+            if (pct is null || mins is null) continue;
+            if (mins <= 360) { obs.FiveHourPct = pct; obs.FiveHourReset = reset; }
+            else if (mins >= 6 * 24 * 60) { obs.WeeklyPct = pct; obs.WeeklyReset = reset; }
+        }
+        return obs.FiveHourPct is null && obs.WeeklyPct is null ? null : obs;
+    }
+
+    private async Task<OpResult> RefreshCodexUsageAsync(string id)
+    {
+        string exe, home;
+        lock (_gate)
+        {
+            if (ShuttingDown || !Accounts.TryGetValue(id, out var a)) return OpResult.Fail("Choose a subscription account.");
+            if (CodexProblem() is { } problem) return OpResult.Fail(problem);
+            if (a.ConfigDir is null) return OpResult.Fail("This account has no private profile folder.");
+            if (_checkingUsage.Contains(id)) return OpResult.Fail("Already checking usage.");
+            if (Now - _usageChecks.GetValueOrDefault(id) < TimeSpan.FromSeconds(15)) return OpResult.Fail("Wait a few seconds before checking again.");
+            _usageChecks[id] = Now;
+            _checkingUsage.Add(id);
+            _usageProblems.Remove(id);
+            exe = Codex!.Path;
+            home = a.ConfigDir;
+        }
+        Changed();
+        try
+        {
+            UsageObservation? obs = null;
+            try
+            {
+                using var c = OpenCodex(exe, home, false, "usage");
+                await c.InitializeAsync(CodexAnswerWait);
+                var r = await c.Peer.RequestAsync("account/rateLimits/read", null, CodexAnswerWait);
+                if (r.TryGetProperty("rateLimits", out var limits)) obs = CodexUsage(id, limits, Now, "codex");
+            }
+            catch (Exception e) when (e is JsonRpcException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            lock (_gate)
+            {
+                if (ShuttingDown || !Accounts.ContainsKey(id)) return OpResult.Fail("Account changed. Check usage again.");
+                if (obs is null) return OpResult.Fail(_usageProblems[id] = "Usage unavailable. Check the sign-in and your connection, then retry.");
+                RecordUsage(obs);
+                return OpResult.Success(message: "Usage updated.");
+            }
+        }
+        finally
+        {
+            lock (_gate) _checkingUsage.Remove(id);
+            Changed();
+        }
+    }
+
     private async Task<AuthStatus> CodexAuthStatusAsync(Account a, bool checkOnly)
     {
         string exe;

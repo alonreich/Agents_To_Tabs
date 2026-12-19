@@ -68,11 +68,11 @@ public class ProviderBoundaryTests
         Assert.Equal(c.CodexProblem(), c.StartRun(mission, false).Message);
         var revise = await c.ReviseAsync(mission, "fix this text please", null);
         Assert.False(revise.Ok);
-        Assert.Equal("Revise with AI for Codex sessions comes in a later version.", revise.Message);
+        Assert.Equal(c.CodexProblem(), revise.Message);
         var view = c.Workspace(acc).Tabs.Single().ViewId;
         var session = c.AnswerAsk(mission, view, 0, "op1", "req1", true, default, null, rememberForSession: true);
         Assert.Equal("Allow for this session is not available for Codex sessions.", session.Message);
-        Assert.Equal("Claude is not running.", c.AnswerAsk(mission, view, 0, "op2", "req1", true, default, null).Message);
+        Assert.Equal("Codex is not running.", c.AnswerAsk(mission, view, 0, "op2", "req1", true, default, null).Message);
         Assert.Equal(ProviderId.Codex, c.Missions[mission].Provider);
     }
 

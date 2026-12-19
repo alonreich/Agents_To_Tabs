@@ -115,6 +115,13 @@ public sealed partial class Coordinator
 
     public async Task<OpResult> RefreshAccountUsageAsync(string id)
     {
+        bool codex;
+        lock (_gate) codex = Accounts.TryGetValue(id, out var acc) && acc.Provider == Providers.ProviderId.Codex && acc.Kind != AccountKind.ApiKey;
+        return codex ? await RefreshCodexUsageAsync(id) : await RefreshClaudeUsageAsync(id);
+    }
+
+    private async Task<OpResult> RefreshClaudeUsageAsync(string id)
+    {
         string exe;
         string? config;
         string principal;
@@ -124,7 +131,6 @@ public sealed partial class Coordinator
         {
             if (ShuttingDown || !Accounts.TryGetValue(id, out var a) || a.Kind == AccountKind.ApiKey)
                 return OpResult.Fail("Choose a subscription account.");
-            if (a.Provider != Providers.ProviderId.ClaudeCode) return OpResult.Fail("Usage for Codex accounts is read while a Codex session runs.");
             if (Claude is null) return OpResult.Fail("Check Claude Code in Settings › Updates and tools.");
             if (_checkingUsage.Contains(id)) return OpResult.Fail("Already checking usage.");
             if (Now - _usageChecks.GetValueOrDefault(id) < TimeSpan.FromSeconds(15)) return OpResult.Fail("Wait a few seconds before checking again.");

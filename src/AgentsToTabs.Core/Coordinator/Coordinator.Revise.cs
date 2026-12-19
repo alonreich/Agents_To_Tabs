@@ -2,6 +2,7 @@ using System.Text;
 using AgentsToTabs.Core.Domain;
 using AgentsToTabs.Core.Model;
 using AgentsToTabs.Core.Providers;
+using AgentsToTabs.Core.Providers.Codex;
 using AgentsToTabs.Core.Terminal;
 
 namespace AgentsToTabs.Core.Coordinator;
@@ -20,22 +21,45 @@ public sealed partial class Coordinator
         if (RevisePrompt.Problem(draft, answers) is { } problem) return OpResult.Fail(problem);
         Account a;
         string exe;
+        string? codexKey = null;
+        ProviderId engine;
         var cts = new CancellationTokenSource(ReviseTimeout);
         lock (_gate)
         {
             if (!Missions.TryGetValue(missionId, out var m) || !Accounts.TryGetValue(m.AccountId, out a!)) { cts.Dispose(); return OpResult.Fail("This session no longer exists."); }
-            if ((CapabilityProblem(m, c => c.Revise, "Revise with AI") ?? (ProviderFor(m) is null || m.Provider == ProviderId.Codex ? $"Revise with AI for {ProviderName(m.Provider)} sessions comes in a later version." : null)) is { } noRevise)
+            if ((CapabilityProblem(m, c => c.Revise, "Revise with AI") ?? (ProviderFor(m) is null ? $"Revise with AI for {ProviderName(m.Provider)} sessions comes in a later version." : null)) is { } noRevise)
             { cts.Dispose(); return OpResult.Fail(noRevise); }
-            if (Claude is null) { cts.Dispose(); return OpResult.Fail(ClaudeMissingMessage); }
+            engine = ReviseEngineFor(m);
+            if (a.Provider != engine)
+            {
+                var other = Accounts.Values.OrderBy(x => x.Alias, StringComparer.OrdinalIgnoreCase).FirstOrDefault(x => x.Provider == engine && !_signedOut.Contains(x.Id));
+                if (other is null) { cts.Dispose(); return OpResult.Fail($"Add a {ProviderName(engine)} account to revise with {ProviderName(engine)}, or change Revise with AI in Settings › General."); }
+                a = other;
+            }
+            if (engine == ProviderId.Codex)
+            {
+                if (CodexProblem() is { } codexProblem) { cts.Dispose(); return OpResult.Fail(codexProblem); }
+                if (a.ConfigDir is null) { cts.Dispose(); return OpResult.Fail("This account has no private profile folder."); }
+                if (a.Kind == AccountKind.ApiKey && (codexKey = ApiKeyFor(a)) is null) { cts.Dispose(); return OpResult.Fail("No API key is saved for this account."); }
+                exe = Codex!.Path;
+            }
+            else
+            {
+                if (Claude is null) { cts.Dispose(); return OpResult.Fail(ClaudeMissingMessage); }
+                exe = Claude.Path;
+            }
             if (_revisions.ContainsKey(a.Id)) { cts.Dispose(); return OpResult.Fail("A revision is already running for this account. Wait for it or cancel it."); }
-            exe = Claude.Path;
             _revisions[a.Id] = cts;
         }
         try
         {
-            var call = new ReviseCall(exe, ReviseArgs, RevisePrompt.Build(draft, answers), AuthEnvironment(a), Paths.Runtime);
             string stdout;
-            try { stdout = await (_opt.ReviseRunner ?? RunReviseProcessAsync)(call, cts.Token); }
+            try
+            {
+                stdout = engine == ProviderId.Codex
+                    ? await ReviseWithCodexAsync(exe, a.ConfigDir!, codexKey, RevisePrompt.Build(draft, answers), cts.Token)
+                    : await (_opt.ReviseRunner ?? RunReviseProcessAsync)(new ReviseCall(exe, ReviseArgs, RevisePrompt.Build(draft, answers), AuthEnvironment(a), Paths.Runtime), cts.Token);
+            }
             catch (OperationCanceledException)
             {
                 bool byUser;
@@ -54,9 +78,9 @@ public sealed partial class Coordinator
                 account = a.Alias,
             });
         }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or JsonRpcException or KeyNotFoundException)
         {
-            return OpResult.Fail("Claude Code could not be started for the revision: " + e.Message);
+            return OpResult.Fail($"{ProviderName(engine)} could not be started for the revision: " + CodexAppServer.Redact(e.Message));
         }
         finally
         {
@@ -70,6 +94,47 @@ public sealed partial class Coordinator
     }
 
     private readonly HashSet<string> _reviseCanceled = new();
+
+    internal ProviderId ReviseEngineFor(Mission m) => Settings.ReviseWith switch
+    {
+        "claude" => ProviderId.ClaudeCode,
+        "codex" => ProviderId.Codex,
+        _ => m.Provider,
+    };
+
+    private async Task<string> ReviseWithCodexAsync(string exe, string home, string? key, string prompt, CancellationToken ct)
+    {
+        using var c = OpenCodex(exe, home, key is not null, "revise");
+        using var reg = ct.Register(c.Kill);
+        var text = "";
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        c.Peer.Notification += (method, p) =>
+        {
+            if (method == "item/completed" && p.TryGetProperty("item", out var item) && Str(item, "type") == "agentMessage") text = Str(item, "text") ?? text;
+            else if (method == "turn/completed") done.TrySetResult(p.TryGetProperty("turn", out var t) ? Str(t, "status") ?? "completed" : "completed");
+        };
+        c.Peer.ServerRequest += (id, method, _) =>
+        {
+            if (method.EndsWith("/requestApproval", StringComparison.Ordinal)) c.Peer.Respond(id, new System.Text.Json.Nodes.JsonObject { ["decision"] = "decline" });
+            else c.Peer.RespondError(id, -32601, "Not available during a revision.");
+        };
+        c.ExitedEvent += _ => done.TrySetCanceled();
+        await c.InitializeAsync(CodexAnswerWait);
+        if (key is not null) await c.LoginWithKeyAsync(key, CodexAnswerWait);
+        var thread = await c.Peer.RequestAsync("thread/start", new System.Text.Json.Nodes.JsonObject
+        {
+            ["cwd"] = Paths.Runtime, ["approvalPolicy"] = "untrusted", ["sandbox"] = "read-only", ["ephemeral"] = true,
+        }, CodexAnswerWait);
+        var threadId = thread.GetProperty("thread").GetProperty("id").GetString();
+        await c.Peer.RequestAsync("turn/start", new System.Text.Json.Nodes.JsonObject
+        {
+            ["threadId"] = threadId, ["input"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = prompt }),
+        }, CodexAnswerWait);
+        string status;
+        try { status = await done.Task.WaitAsync(ct); }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException("Codex stopped before it answered."); }
+        return System.Text.Json.JsonSerializer.Serialize(new { type = "result", is_error = status != "completed", result = status == "completed" ? text : "Codex could not finish the revision." });
+    }
 
     public OpResult CancelRevise(string missionId)
     {
