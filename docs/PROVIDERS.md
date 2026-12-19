@@ -1,6 +1,6 @@
 # Providers: Claude Code today, OpenAI Codex planned
 
-Status: **Phase 0 (inventory)**. The app runs only Claude Code. This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the decisions still open. Nothing here changes behavior yet.
+Status: **Phase 0 (inventory)**. The app runs only Claude Code. This page lists every place that assumes Claude, what a second provider (OpenAI Codex through `codex app-server`) offers instead, and the user's decisions (below). Nothing here changes behavior yet.
 
 ## Facts checked locally (2026-12-19)
 
@@ -120,16 +120,34 @@ Decision column: **G** generic already · **A** abstract behind the provider int
 | Questions answered only in the app | `item/tool/requestUserInput`, approvals over stdio, checked against the open request id and lease | same |
 | User config cannot widen behavior | Isolated `CODEX_HOME`, `--strict-config`, `-c` overrides; machine-wide managed config may still apply | same, minus managed config |
 | Child processes die with the session | Job object; Windows sandbox helper behavior unverified | B6 |
-| Turbo explicit and consented | Unavailable for Codex | stricter |
+| Turbo explicit and consented | Offered for Codex (`approvalPolicy: never`, `danger-full-access` in `thread/start`; never the CLI bypass flags) after the same one-time waiver and red label | same |
 
-## Blockers and questions for the user
+## Decisions (user, 2026-12-19)
 
-- **B1 Read visibility.** Codex's `untrusted` policy lets "known safe" commands (reads) run without asking, so Project Mode's "no reads outside the project" cannot be enforced through approvals alone. Options: (a) ship Codex Project Mode labeled "reads not checked"; (b) find a config (granular policy or exec-policy rules) that makes every command ask, verified only by a live run; (c) Codex gets Restricted only.
-- **B2 Revise with AI** on Codex accounts (`codex exec --ephemeral`), or Claude only?
-- **B3 Turbo** for Codex: unavailable (recommended), since the only paths are `approvalPolicy: never` + `danger-full-access`.
-- **B4 "Allow for this session"** on Codex: hidden (recommended), because `acceptForSession` stops Codex from asking the app again.
-- **B5 External discovery** of the user's own Codex sessions in `~/.codex`: skip in the first version (recommended), or read through `thread/list` with `CODEX_HOME` pointing at `~/.codex`.
-- **B6 Windows sandbox**: an isolated `CODEX_HOME` may require Codex's own sandbox setup, which can ask for elevation; whether its helper processes stay in the app's job must be tested (live, needs permission).
-- **B7 Env sanitizing for Claude**: dropping `OPENAI_*`/`CODEX_*` from Claude launches changes today's Claude environment. Keep the Claude list unchanged (recommended) or add them?
-- **B8 Existing Codex login** (the user's own `~/.codex`): not offered in the first version (recommended), or offered behind a warning.
-- **B9 Protocol**: `app-server` (experimental, has approvals, interrupt, rate limits) is the only fit for interactive approvals; `exec --json` has no approval round-trip. Confirm `app-server` with a pinned version range.
+### New permission modes, for every provider
+
+The three modes become four, named for people, each with an (i) that explains it in one or two plain lines:
+
+| Mode | Behavior | Replaces |
+|---|---|---|
+| **Restrictive** | Asks for almost everything. | Restricted Mode |
+| **Moderate** (default for new sessions) | Safe actions run; risky or dangerous ones ask you. | New middle ground |
+| **Turbo (this folder only)** | Everything inside the session's folders runs without asking; anything outside is blocked and asks you. | Project Mode: existing Project sessions and defaults migrate here |
+| **Turbo** | No checks. One-time waiver and red label, as today. | Turbo |
+
+This changes Claude behavior too (names, the new Moderate mode, and outside-folder actions asking instead of only being denied). Each change gets its own tests and changelog lines. Codex maps: Restrictive and Moderate → `untrusted` approvals, read-only sandbox, app policy answers each request (safe reads run, as the Moderate wording says); Turbo (this folder only) → approvals answered by the folder policy, writes only inside the session's folders; Turbo → `never` + `danger-full-access` after the waiver.
+
+### Other answers
+
+| # | Question | Decision |
+|---|---|---|
+| B1 | Unchecked reads on Codex | Resolved by the mode redesign: Moderate allows safe reads by definition; Restrictive and Turbo (this folder only) still check every request Codex sends. Verify with a short live run. |
+| B2 | Revise with AI | Uses the session account's provider by default (Codex on Codex, Claude on Claude); a setting lets the user change it. |
+| B3 | Turbo on Codex | Allowed after the one-time warning, like Claude. |
+| B4 | "Allow for this session" | Hidden on Codex. |
+| B5 | Old Codex chats in `~/.codex` | Listed in Sessions. Continuing one makes a copy in the app account; the original stays. Deleting a session deletes it everywhere, from the app and from Codex's own store (same undo window as Claude). This is a user-approved exception to "never write into `~/.codex`", limited to that one session's files. |
+| B6 | Windows sandbox / helper processes | Verify with short live runs. |
+| B7 | Environment | Hide both ways: Claude launches drop OPENAI_*/CODEX_*, Codex launches drop ANTHROPIC_*/CLAUDE_*. |
+| B8 | Existing Codex login | Not offered; each app account signs in fresh in its own profile. |
+| B9 | Protocol | `codex app-server`, pinned to a tested version range. |
+| — | Live tests | Small, short real Codex runs are allowed without asking each time (they use the ChatGPT allowance). Large or paid API runs still need a yes. |
